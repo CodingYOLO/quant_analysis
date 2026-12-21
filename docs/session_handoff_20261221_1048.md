@@ -20,7 +20,7 @@
 
 - `.venv-mcp/bin/python -m pytest -q mcp_server/tests`：**15 passed**。
 - `.venv/bin/python -m pytest -q tests/test_mcp_readonly.py tests/test_mcp_p1_local.py tests/test_trade_calendar.py tests/test_fullpush_parser.py tests/test_realtime_fund.py`：**55 passed**，既有 FastAPI `on_event` 两条弃用警告。`git diff --check`、模块编译及能力目录 JSON 解析通过。旧网站 4 项基线失败未改预期、未重跑。
-- 主工作区仍是 `main`，本地领先远端 135 个历史提交；本轮未改生产、未重启、未执行高负载或真实付费数据查询。独立 `codex/backup` 增量备份本 Handoff 写入时待同步；完成后以 `git ls-remote` 核对远端 SHA 与文件清单，仅备份审查过的本轮文件/补丁，不触碰 `main`。
+- 主工作区仍是 `main`，本地领先远端 135 个历史提交；本轮未改生产、未重启、未执行高负载或真实付费数据查询。本轮成果已在独立 `codex/backup` 增量备份；`git ls-remote` 核对远端分支已推进，远端 `main` 仍为 `4174f3bb9d6cbf90697f3c61adb39dfde7f7f3bf`。只备份审查过的本轮文件/补丁，不触碰本地主工作区 `main` 或其 135 个历史提交。最新备份 SHA 以远端引用为准。
 
 ## 未满足的发布条件
 
