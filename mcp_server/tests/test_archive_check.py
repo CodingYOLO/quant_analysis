@@ -29,6 +29,21 @@ def test_expiry_and_overnight():
     assert ok["data_kind"] == "SITE_ARCHIVE_CHECK"
 
 
+def test_latest_check_has_fresh_verification_without_relaxing_legacy():
+    compile(check.check_script(latest=True), "<latest>", "exec")
+    now = NOW.replace(day=22, hour=1)
+    receipt = [*TIMES[:3], now.isoformat()]
+    result = check.report(receipt, now, latest=True)
+    assert result["historical"] and not result["live"] and not result["available"]
+    assert result["trade_date"] == TIMES[0] and result["verified_at"] == now.isoformat()
+    with pytest.raises(ValueError):
+        check.report(receipt, now)
+    for invalid in (TIMES, receipt + ["bad"], ["2026-12-20", *receipt[1:]],
+                    ["2026-12-23", *receipt[1:]], ["2026-10-20", *receipt[1:]]):
+        with pytest.raises(ValueError):
+            check.report(invalid, now, latest=True)
+
+
 def test_financial_scope_must_be_off(monkeypatch):
     with pytest.raises(Failure):
         runner.check_only({"enabled":False,"archive_enabled":True}, "")

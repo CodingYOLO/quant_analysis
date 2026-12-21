@@ -13,6 +13,10 @@ let reason: String
 switch CommandLine.arguments[1] {
 case "--archive-check":
     reason = "仅当你刚在个人 ChatGPT 查询收盘归档时允许。只返回日期、时间及核验状态，不传涨跌数字。无法核实远端个人身份。"
+case "--latest-check":
+    reason = "仅确认本人刚发起的最近收盘核验。网站按交易日复核，返回归档日期、时刻与核验状态，不传行情数字。"
+case "--rules":
+    reason = "仅确认本人刚发起的筛选规则解释。仅返回网站内置的六条规则和计算方法，不读取行情、命中结果或个人策略。"
 case "--once":
     reason = "仅当你刚刚在个人 ChatGPT 请求市场广度时允许。将读取网站一次并向请求方返回样本统计，无法核实远端个人身份。"
 case "--sector":

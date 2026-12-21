@@ -31,17 +31,33 @@ with contextlib.redirect_stdout(io.StringIO()):
     from mcp_server.close_breadth import SHANGHAI, read_close, project_close
     from mcp_server.verify_breadth import compare_close
     now = datetime.now(SHANGHAI)
-    archive = read_close(Path('data_cache'), now=now)
-    projection = project_close(archive, now=now)
-    if compare_close(archive, projection, now=now) != 'match':
+    cache = Path('data_cache')
+    cutoff = now
+    if latest:
+        from mcp_server.factor_screen_preview import cached_session
+        opened, day = cached_session(cache, now)
+        if opened is None or not day:
+            raise SystemExit(2)
+        # Historical replay is evaluated at the end of its own session day.
+        end = datetime.strptime(day, '%Y%m%d').replace(hour=23, minute=59, second=59,
+                                                      microsecond=999999, tzinfo=SHANGHAI)
+        if end.date() > now.date():
+            raise SystemExit(2)
+        cutoff = min(now, end)
+    archive = read_close(cache, now=cutoff)
+    projection = project_close(archive, now=cutoff)
+    if compare_close(archive, projection, now=cutoff) != 'match':
         raise SystemExit(2)
-    receipt = [now.date().isoformat(), archive['as_of'], archive['saved_at'],
-               now.isoformat(timespec='seconds')]
+    verified = datetime.now(SHANGHAI)
+    if verified.date() != now.date() or (latest and cached_session(cache, verified)[1] != day):
+        raise SystemExit(2)
+    receipt = [archive['trade_date'], archive['as_of'], archive['saved_at'],
+               verified.isoformat(timespec='seconds')]
 print(json.dumps(receipt))
 """
 
 
-def check_script():
+def check_script(*, latest=False):
     sources = {}
     for name, digest in SOURCES.items():
         path = control.ROOT / "mcp_server" / (name + ".py")
@@ -49,10 +65,10 @@ def check_script():
         if path.is_symlink() or hashlib.sha256(data).hexdigest() != digest:
             raise control.Failure("归档校验代码指纹变化，请先审阅。")
         sources[name] = data.decode("utf-8")
-    return ("sources = " + repr(sources) + "\n" + CHECK).encode()
+    return ("latest = " + str(latest is True) + "\nsources = " + repr(sources) + "\n" + CHECK).encode()
 
 
-def collect():
+def collect(*, latest=False):
     """Fixed operation only, after local approval or explicit legacy foreground launch."""
     if "CONTROL_PLANE_API_KEY" in os.environ:
         raise control.Failure("归档核验环境未隔离。")
@@ -62,16 +78,16 @@ def collect():
             "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", SITE_TARGET,
             "cd ~/astock-agent && OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 "
             "ARROW_NUM_THREADS=1 .venv/bin/python -B -"]
-    result = subprocess.run(args, input=check_script(), capture_output=True, timeout=18,
+    result = subprocess.run(args, input=check_script(latest=latest), capture_output=True, timeout=18,
                             env=dict(control.CLEAN, HOME=str(control.HOME)))
     if result.returncode or len(result.stdout) > 128:
         raise control.Failure("当日归档核验未通过，未启动插件。")
     times = json.loads(result.stdout)
-    report(times, datetime.now(SHANGHAI))
+    report(times, datetime.now(SHANGHAI), latest=latest)
     return times
 
 
-def report(times, now):
+def report(times, now, *, latest=False):
     """Emit only operational timestamps, freshly constructed labels and verification state."""
     if (type(times) is not list or len(times) != 4 or not all(type(t) is str for t in times)
             or now.utcoffset() is None):
@@ -79,9 +95,12 @@ def report(times, now):
     day, sample, saved, checked = times
     now = now.astimezone(SHANGHAI)
     stamp = datetime.fromisoformat(checked).astimezone(SHANGHAI)
-    if (stamp.isoformat(timespec="seconds") != checked
-            or day != now.date().isoformat() or stamp.date() != now.date()
-            or now.weekday() > 4 or (stamp.hour, stamp.minute) < (15, 2)
+    session = datetime.strptime(day, "%Y-%m-%d").date()
+    historical = session < now.date()
+    if (stamp.isoformat(timespec="seconds") != checked or day != session.isoformat()
+            or stamp.date() != now.date() or session > now.date() or session.weekday() > 4
+            or (historical and (not latest or (now.date() - session).days > 31))
+            or (not historical and (stamp.hour, stamp.minute) < (15, 2))
             or not 0 <= (now - stamp).total_seconds() <= 900):
         raise ValueError("Invalid verification time")
     def parse(value):
@@ -96,7 +115,9 @@ def report(times, now):
                 archive_verified=True, trade_date=day, market_state="after_close",
                 as_of=origin.isoformat(), archived_board_at=stored.isoformat(),
                 verified_at=checked, live=False, official_close=False, available=False,
-                notice="已收盘，非实时。网站内已复算并核对当日归档。当前只返回核验状态，"
+                historical=historical,
+                notice=("上一已收盘交易日的历史归档。" if historical else "当日已收盘归档。") +
+                       "网站内已核对，非实时。当前只返回核验状态和时点，"
                        "未获确认可向外部模型传输涨跌家数、占比或样本量。"
                        "请在网站「实时盯盘」的收盘回放查看。不可推断强弱、覆盖率或补数。")
 

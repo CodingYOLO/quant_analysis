@@ -4,7 +4,7 @@
 
 普通 ChatGPT 已连接 AStock Real，所有真实工具共用 `astock-real`。Codex 本机 `astock_real` 不变。禁止按工具增建隧道。
 
-**日常使用**　采用[用户级常驻服务](../docs/MCP_REAL_MAC_SERVICE.md)。Mac 登录后由系统启动，可能需要在钥匙串弹窗中仅允许本次访问。正常在线时直接在普通 ChatGPT 网页新对话问“今天网站收盘归档核验通过了吗？给出快照、归档和核验时间”。仅在刚发出请求时确认本机身份。仅返回当日核验状态和时间。数字权限未增加。
+**日常使用**　采用[用户级常驻服务](../docs/MCP_REAL_MAC_SERVICE.md)。Mac 登录后由系统启动，可能需要在钥匙串弹窗中仅允许本次访问。正常在线时直接在普通 ChatGPT 网页新对话问“请核验网站最近已完成的收盘归档，给出交易日、快照、归档和核验时间”。仅在刚发出请求时确认本机身份。标明历史回放与核验时间。也可问“网站 v45 的 RPS120 和站上 MA20 怎么组合”。规则解释不读取命中结果。
 
 [查看状态](tunnel/real_status.command) · [启动](tunnel/real_start.command) · [停止](tunnel/real_stop.command) · [重启](tunnel/real_restart.command) · [禁用自启](tunnel/real_disable.command) · [启用自启](tunnel/real_enable.command)
 
@@ -24,17 +24,17 @@
 5. 配置在 `~/.config/astock-mcp-tunnel/mock.json`，本机恢复副本在 `~/Library/Application Support/astock-agent/TunnelBackup/mock.json`。丢失时核对所有者后从副本恢复，目录 0700、文件 0600。两份只含已有隧道 ID 和本机回环代理地址，不备份密钥。Git 仅含[空白模板](tunnel/mock.example.json)。两份均丢失时从原 Platform 工作区找回原隧道 ID。不得将私有配置放入项目。
 6. 从项目根运行 `.venv-mcp/bin/python -I -B mcp_server/tunnel/control.py check` 离线生成并检查临时模板，不读密钥、不联网。线上计费须以账单为准。不要将本入口改指 `launch_real.py`。
 
-## V1 候选与每日自动更新
+## V1 第二批与每日自动更新
 
 第二批[部署与验收清单](../docs/MCP_BATCH2_PLAN_20261221.md)包含四个网站文件。盘中广度与当日收盘归档分开授权。v45 每次核对目标交易日的因子和日线文件内容，命中缓存前也检查同路径覆盖。只做收盘条件交集计数，不输出名单。
 
-普通 ChatGPT 的候选入口为 [financial_tools.py](tunnel/financial_tools.py)。当前运行副本未替换。新副本仅在私有目录中 `real-permitted.json` 的已核准数据范围与 `real-enabled.json` 的启用范围同时满足时注册对应工具，沿用原有逐次身份确认与共享限流。两个文件均为本机运维专用，不能自行写入许可。无有效交集时沿用原归档核验。工具发现时不创建授权文件、不读取网站。网站侧开关和 Codex 本机工具清单分别管理。
+普通 ChatGPT 的常驻入口为 [financial_tools.py](tunnel/financial_tools.py)。已切换本机副本，注册 latest_check 对应的收盘回执及 rules 对应的规则说明。新副本仅在私有目录中 `real-permitted.json` 的已核准数据范围与 `real-enabled.json` 的启用范围同时满足时注册对应工具，沿用原有逐次身份确认与共享限流。两个文件均为本机运维专用，不能自行写入许可。无有效交集时沿用原归档核验。工具发现时不创建授权文件、不读取网站。网站侧开关和 Codex 本机工具清单分别管理。
 
-V1 只覆盖全站矩阵的首批问题。生产网站目前为 status 与 market，Mac 新增真实范围仍为空。共享 `v1.ENABLED` 仅在获得许可和部署批准时按范围发布，市场、板块、批量和收盘筛选分别为 `market`、`research`、`quotes`、`screen`，概念和指定 ETF 还需 `concept`、`etf`。V1 不注册历史及动态回踩接口。目录随本进程的注册清单生成，不证明远端可用。
+V1 只覆盖全站矩阵的首批问题。生产网站已注册五条鉴权 GET。status 和 market 可用，收盘分支 archive 与全市场计数 screen_count 已启用。Mac 新增金融数值范围为空。共享 `v1.ENABLED` 仅在获得许可和部署批准时按范围发布，市场、板块、批量和收盘筛选分别为 `market`、`research`、`quotes`、`screen`，概念和指定 ETF 还需 `concept`、`etf`。V1 不注册历史及动态回踩接口。目录随本进程的注册清单生成，不证明远端可用。
 
 `freshness.py` 管理时效证据。V1 按上海交易日历选最近已收盘分区，盘中保留前收盘因子时点，通过批量工具独立核对现价。只读校验同日日线和 v45，分区更换自动失效。新分区缺失、断流、休市或数据不足时说明原因。沪深北股票和指定基金按代码区分。板块资金是内外盘净差乘价格的估算，只描述当前样本。日常无需用户记日期或手动刷新。详见[验收与回滚](../docs/MCP_P0_DEPLOY_PLAN_20261221.md)。
 
-**真实投研验收目标**见 [`docs/MCP_REAL_WORLD_ACCEPTANCE_TASK.md`](../docs/MCP_REAL_WORLD_ACCEPTANCE_TASK.md) 和 [能力—工具—接口—场景矩阵](../docs/MCP_DATA_CAPABILITY_AUDIT_20261221.md)。当前 `astock_real` 仍只有单股真实快照；全市场强弱、板块资金持续性、全市场筛选、ETF 多周期及完整复盘尚未通过新会话真实场景验收。本地 `research_preview.py` 与 `factor_screen_preview.py` 分别复用网站板块纯函数和已有 v45 因子缓存，`/api/mcp/research`、`/api/mcp/screen` 位于默认关闭的数据路由内，尚未部署或注册为真实 MCP Tools。MOCK 单测通过不能代替真实授权、质量及生产负载验证。
+**真实投研验收目标**见 [`docs/MCP_REAL_WORLD_ACCEPTANCE_TASK.md`](../docs/MCP_REAL_WORLD_ACCEPTANCE_TASK.md) 和 [能力—工具—接口—场景矩阵](../docs/MCP_DATA_CAPABILITY_AUDIT_20261221.md)。当前 `astock_real` 仍只有单股真实快照；全市场强弱、板块资金持续性、全市场筛选、ETF 多周期及完整复盘尚未通过新会话真实场景验收。本地 `research_preview.py` 与 `factor_screen_preview.py` 分别复用网站板块纯函数和已有 v45 因子缓存，`/api/mcp/research`、`/api/mcp/screen` 均已部署，前者关闭，后者只在网站限全市场计数，均未注册为真实数据工具。MOCK 单测通过不能代替真实授权、质量及生产负载验证。
 
 候选研究/筛选模块依赖网站环境的 pandas 与 pyarrow；其测试在 `tests/test_research_preview.py`、`tests/test_factor_screen_preview.py`，用网站 `.venv` 运行。轻量 `.venv-mcp` 只运行 `mcp_server/tests` 的协议/客户端测试，不为本地候选模块安装网站依赖。
 

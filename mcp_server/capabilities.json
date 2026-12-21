@@ -1,5 +1,5 @@
 {
-  "catalog_version": "2026-12-21-v1-batch2-candidate",
+  "catalog_version": "2026-12-22-v1-batch2",
   "scope": "astock_real local STDIO service; this catalog is metadata only",
   "enabled_tools": [
     {
@@ -31,7 +31,7 @@
       "capability": "Six built-in factor rules",
       "source": "project definitions only",
       "limits": "No financial results or user strategies",
-      "reason": "Separate tool opt-in; see rule_reference in catalog"
+      "reason": "STDIO exposes rule_reference in the catalog. The Mac plugin has a separate read-only rules tool."
     },
     {
       "priority": "P0",
@@ -47,7 +47,7 @@
       "capability": "Top five sectors by mean change and rising fraction",
       "source": "Web L1 and cached sector membership",
       "limits": "Industry: research, themes: concept. Minimum three samples per group. Estimated active flow requires flow. Snapshot only.",
-      "reason": "Batch 2 candidate only. Check membership provenance and eligible samples. Verify lot units independently before enabling active flows."
+      "reason": "Deployed with site and transfer switches off. Verify membership effective date, duplication, funding coverage and units independently."
     },
     {
       "priority": "P0",
@@ -55,15 +55,15 @@
       "capability": "Batch quotes",
       "source": "Web L1",
       "limits": "Up to eight distinct symbols, row timestamps checked, ETF requires its own scope",
-      "reason": "Batch 2 candidate only. Individual price transfer and separate ETF coverage require approval and real per-row verification."
+      "reason": "Deployed but disabled. Historical stock sample matched daily close. Live timing, ETF coverage and external use unverified."
     },
     {
       "priority": "P0",
       "scope": "screen",
       "capability": "Closed-session v45 AND filters",
       "source": "Existing v45 Parquet",
-      "limits": "The next batch permits only screen_count, market-wide, with a verified v45 closed partition. No candidate lists or intraday changes.",
-      "reason": "Batch 2 candidate only. Factor and daily files are fingerprinted on each query. Verify matching counts on site before external use."
+      "limits": "Website only, screen_count on a verified v45 closed partition. No candidates or intraday changes.",
+      "reason": "Two on-site count checks passed. External processing of match counts, lists and details remains separately gated."
     },
     {
       "priority": "P0",
@@ -102,5 +102,14 @@
     "Use get_real_stock_snapshot only for one canonical code; check quote_time_utc and recent_within_5m before analysis.",
     "Never infer missing market-wide, ETF or intraday-history data from the single-stock tool.",
     "Only use astock_mock for explicit simulation tests; do not silently replace missing real data with MOCK or web figures."
-  ]
+  ],
+  "separate_channels": {
+    "snapshot_date_shanghai": "2026-12-22",
+    "website": "Batch 2 deployed. Authenticated status, market with conditional close replay, and full-universe v45 count. Research, concepts, flows, batch quotes and ETFs off.",
+    "mac_registered": {
+      "get_market_overview": "Latest completed session archive verification and timestamps only, never live quotes or breadth counts.",
+      "describe_screen_rules": "Six built-in v45 conditions only. No hits or candidate data."
+    },
+    "note": "Mac registry only. Check ChatGPT plugin refresh and new conversation separately. These entries do not enable STDIO tools."
+  }
 }

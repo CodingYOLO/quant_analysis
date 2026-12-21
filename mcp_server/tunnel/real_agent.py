@@ -195,7 +195,7 @@ def status():
               "changed":"配置改变，已暂停", "busy":"已有实例", "configuration":"启动检查失败"}
     print("AStock Real", labels.get(label, "未知"))
     print("状态记录", time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(data["checked"])))
-    print("仅核验当日收盘归档，逐次确认。通道状态不代表归档已生成。")
+    print("查询逐次确认。通道状态不代表工具已刷新或数据已生成。")
 
 
 def main(action):

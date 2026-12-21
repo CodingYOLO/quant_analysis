@@ -12,11 +12,11 @@ from mcp_types import ToolAnnotations
 
 from mcp_server import batch_output, batch_policy, breadth_only, close_breadth
 from mcp_server.p0_preview import SHANGHAI, market_state
-from mcp_server.tunnel import control as c
-from mcp_server.v1 import FACTORS
+from mcp_server.tunnel import archive_check, control as c
+from mcp_server.v1 import FACTORS, RULES
 
 SECTORS = frozenset({"research", "concept", "flow"})
-LIMIT = batch_policy.SUPPORTED | {"market"}
+LIMIT = batch_policy.SUPPORTED | {"market", "latest_check", "rules"}
 
 
 def permissions():
@@ -91,6 +91,8 @@ def build(guard):
     server = _Server("astock-real", instructions=(
         "本人询问 A 股时优先使用已开放工具。每次查询须 Mac 本人确认。报告来源、北京时间、"
         "交易日和样本范围。已收盘与盘中分开，缺失不可当作零。不得补数、自动重试或循环扫描。"
+        "historical=true 表示最近已完成的历史收盘，不能当作今日行情。archive_verified 只代表"
+        "归档一致。available=false 时不得推断涨跌家数或强弱。解释内置筛选条件不代表执行过选股。"
         "仅分析获准返回的字段。主动资金为估算，不能认定机构流向。"))
     server.exposed = {"get_market_overview"}
     readonly = ToolAnnotations(read_only_hint=True)
@@ -120,14 +122,33 @@ def build(guard):
 
     @server.tool(annotations=readonly, structured_output=True)
     def get_market_overview() -> dict:
-        """本人确认后核验当日收盘归档。仅在相应授权下提供盘中或盘后涨跌家数和样本覆盖。"""
+        """核验网站最近已完成的收盘归档、交易日期和时间。历史回放不代表当前行情。统计数字另需授权。"""
         session = window()
+        active = initial & permissions()
+        if session not in active and "latest_check" in active:
+            with guard.authorized("get_market_overview", "latest_check",
+                                  lambda: "latest_check" in permissions()):
+                receipt = archive_check.collect(latest=True)
+                return archive_check.report(receipt, now(), latest=True)
         if session == "archive" and session not in initial & permissions():
             return guard()
         if session is None:
             raise ToolError("当前时段无可用市场统计")
         project = close_breadth.project_close if session == "archive" else breadth_only.project
         return run("get_market_overview", "breadth", {session}, lambda api: api.market(), project, session)
+
+    if "rules" in initial:
+        server.exposed.add("describe_screen_rules")
+
+        @server.tool(annotations=readonly, structured_output=True)
+        def describe_screen_rules() -> dict:
+            """解释网站 v45 内置的六项收盘筛选规则、交集与缺失处理。无命中数或名单。"""
+            with guard.authorized("describe_screen_rules", "rules", lambda: "rules" in permissions()):
+                return dict(data_kind="RULES", source="astock-agent v45 内置条件", rules=dict(RULES),
+                            combination="AND", ma20_up="MA20 高于三个交易日前的 MA20，两个窗口均需完整",
+                            ranking="RPS120 降序，同分按代码排序，缺少有效 RPS120 或所选字段时不入选",
+                            timing="盘中用上一已收盘日，收盘后须等目标交易日完整缓存",
+                            notice="仅规则说明，未执行筛选，不代表实际命中。")
 
     if initial & {"research", "concept"}:
         server.exposed.add("get_sector_rankings")

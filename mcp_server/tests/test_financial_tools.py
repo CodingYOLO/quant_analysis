@@ -66,6 +66,46 @@ def names(server):
     return {t.name for t in tools_list}
 
 
+def test_latest_receipt_and_own_rules_without_market_scopes(env, monkeypatch):
+    env.now = NOW.replace(day=22, hour=1)
+    env.grant({"rules", "latest_check"})
+    server = svc.build_service()
+    assert names(server) == {"get_market_overview", "describe_screen_rules"}
+    reads = []
+
+    def collect(*, latest):
+        reads.append(latest)
+        return ["2026-12-21", "15:00:31", "15:00:32", env.now.isoformat()]
+
+    monkeypatch.setattr(tools.archive_check, "collect", collect)
+    result = call(server, "get_market_overview")
+    assert "2026-12-21" in result and "historical" in result and "up_ratio" not in result
+    env.now += timedelta(seconds=5)
+    rules = call(server, "describe_screen_rules")
+    assert all(key in rules for key in tools.FACTORS) and "AND" in rules and "matches" not in rules
+    assert reads == [True] and not env.draws
+    assert env.approvals == [{"purpose":"latest_check"}, {"purpose":"rules"}]
+    env.now += timedelta(seconds=5)
+    env.grant(set(), "enabled")
+    for name in names(server):
+        with pytest.raises(ToolError):
+            call(server, name)
+    assert len(env.approvals) == 2 and reads == [True]
+
+
+def test_new_scopes_cannot_read_on_denial_or_accept_parameters(env):
+    env.grant({"rules", "latest_check"})
+    server = svc.build_service()
+    env.decision = False
+    for name in names(server):
+        with pytest.raises(ToolError, match="参数"):
+            call(server, name, day="20261221")
+        with pytest.raises(ToolError, match="本人"):
+            call(server, name)
+        env.now += timedelta(seconds=5)
+    assert not env.draws and len(env.approvals) == 2
+
+
 def test_discovery_needs_both_files_and_cannot_escalate(env, tmp_path):
     legacy = {"get_market_overview"}
     env.grant(tools.LIMIT, "enabled")

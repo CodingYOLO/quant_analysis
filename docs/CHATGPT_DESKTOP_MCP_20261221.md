@@ -1,5 +1,11 @@
 # 普通 ChatGPT 桌面对话与本地 MCP：2026-12-21 核验
 
+## 2026-12-22 第二批 Mac 与 ChatGPT 现场检查
+
+- 已沿用 AStock Real 常驻和本人认证，切换前备份旧启动项。Mac 运行副本名单为 get_market_overview 和 describe_screen_rules，无参数，均为只读。前者支持最近已完成交易日回执，后者只解释规则。操作详见[常驻手册](MCP_REAL_MAC_SERVICE.md)。
+- Mac 控制端于 01:06:08 确认在线。01:07:36 记录一次 get_market_overview verified。当前 Codex 会话仍只有旧插件清单。待确认普通 ChatGPT 刷新后两个工具均可见，以及新对话实际收到的两项结果。
+- 缺外传依据的广度、资金、行情和筛选数字继续限制。归档回执成功与规则问答均不能代替真实市场分析场景。后文为 12 月 21 日历史记录。
+
 ## 19:18 Mac 用户级常驻
 
 当前使用[常驻操作与恢复手册](MCP_REAL_MAC_SERVICE.md)。下文原 10 分钟记录属于前台联调阶段。个人 ChatGPT 仍只返回收盘核验状态和时间。
