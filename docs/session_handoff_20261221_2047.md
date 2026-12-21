@@ -14,4 +14,6 @@
 
 ## GitHub 增量备份
 
-本地开发分支 codex/mcp-v1-research-20261221 保留既有未提交成果。独立 codex/backup 起点 2ba3d06，远端 main 4174f3b，本地 main 7fe9d39，135 个历史提交不变。限本轮 17 件代码、测试与文档，不含在产文件副本、私有 SSH 配置、运行目录、密钥或金融数据。待当前提交推送完成后核对远端。
+本地开发分支 codex/mcp-v1-research-20261221 保留既有未提交成果。独立 codex/backup 起点 2ba3d06，远端 main 4174f3b，本地 main 7fe9d39，135 个历史提交不变。限本轮 17 件代码、测试与文档，不含在产文件副本、私有 SSH 配置、运行目录、密钥或金融数据。开发提交 `443c26fb4b860282f3063f76f5042839fe9113de` 已在 GitHub 验证。其唯一父提交为 2ba3d06，17 件白名单与本地逐字节一致，敏感模式扫描无命中。远端 main 未变。
+
+本回执仅更新此交接。最终回执版本用 `git log -1 codex/backup -- docs/session_handoff_20261221_2047.md` 查阅，必要时用 `git ls-remote --heads origin main codex/backup` 复核。
