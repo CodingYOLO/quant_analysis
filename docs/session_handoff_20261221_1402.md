@@ -20,3 +20,7 @@
 ## 测试、版本与下一步
 
 本轮只有无凭据 TLS 握手与公开文档/仓库审计，无业务代码、依赖、生产文件更改；未进行带凭据金融数据测试。主工作区 `main` 仍领先远端 135 个历史提交，既有未提交文件保持原样。按用户已确认的独立 `codex/backup` worktree 仅备份本轮三份经审查文档及本 Handoff，Commit、Push 后核对远端 SHA/文件清单和 `main` 不变；最终备份 SHA 以后续核验为准。供应商书面答复或控制台权益证据到位后续测，不需要反复重试明文接口。
+
+## 已完成的 GitHub 备份核验
+
+独立 worktree 提交 `Document HTTP minute K credential and billing gates`，SHA `f3cee41c73dab38caf4256138a8ee74be6a88675`，仅涉及 `docs/MUSHUJU_API_COVERAGE_AUDIT.md`、`docs/MCP_DATA_AUTHORIZATION_MATRIX_20261221.md`、`docs/MCP_VENDOR_AUTHORIZATION_REQUESTS_20261221.md` 及本 Handoff。Push 到 `codex/backup` 成功，`git ls-remote` 复核远端同 SHA，远端 `main` 仍为 `4174f3bb9d6cbf90697f3c61adb39dfde7f7f3bf`。本段核验记录自身将单独增量备份，最终远端引用再核一次。
