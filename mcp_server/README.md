@@ -13,7 +13,7 @@
 
 ## V1 候选与每日自动更新
 
-V1 只覆盖全站矩阵的首批问题。生产和 Mac 默认新增范围为空。共享 `v1.ENABLED` 仅在获得许可和部署批准时按范围发布，市场、板块、批量和收盘筛选分别为 `market`、`research`、`quotes`、`screen`，概念和指定 ETF 还需 `concept`、`etf`。V1 不注册历史及动态回踩接口。目录随本进程的注册清单生成，不证明远端可用。
+V1 只覆盖全站矩阵的首批问题。生产网站目前为 status 与 market，Mac 新增真实范围仍为空。共享 `v1.ENABLED` 仅在获得许可和部署批准时按范围发布，市场、板块、批量和收盘筛选分别为 `market`、`research`、`quotes`、`screen`，概念和指定 ETF 还需 `concept`、`etf`。V1 不注册历史及动态回踩接口。目录随本进程的注册清单生成，不证明远端可用。
 
 `freshness.py` 管理时效证据。V1 按上海交易日历选最近已收盘分区，盘中保留前收盘因子时点，通过批量工具独立核对现价。只读校验同日日线和 v45，分区更换自动失效。新分区缺失、断流、休市或数据不足时说明原因。沪深北股票和指定基金按代码区分。板块资金是内外盘净差乘价格的估算，只描述当前样本。日常无需用户记日期或手动刷新。详见[验收与回滚](../docs/MCP_P0_DEPLOY_PLAN_20261221.md)。
 
@@ -72,4 +72,8 @@ Mac 和 Git 备份中的默认 `ENABLED` 仍为空。重建本地进程后，原
 
 ## ChatGPT 市场广度候选
 
-[单工具发布与验收](../docs/MCP_P0_DEPLOY_PLAN_20261221.md#market-only)使用独立的 `launch_breadth.py`，默认在 SSH 建连前退出。只有精准匹配 `market` 的隔离发布副本才可启动。普通 `build_real_server` 同时提供单股和能力目录，不用作此入口。专用工具只返回网站 A 股合格样本的涨跌平、比例、覆盖、来源与时效。缺少交易日证据、非连续交易、断流或过期时不返回统计值。未连接真实插件，未扩大既有授权。仅在另行批准后对真实网站与工具输出调用 `verify_breadth.compare_sample`。保留 MOCK 和真实服务的隔离。
+[个人广度配置及验证](../docs/CHATGPT_DESKTOP_MCP_20261221.md)采用独立 STDIO 子进程和逐次 Mac 系统确认。复用官方客户端、受限 Key 的钥匙串读取方法和代理。必须单独配置私有 Tunnel ID，不能挪用 MOCK 插件。旧 `launch_breadth.py` 已禁用。真实工具尚未开通，启动前需要按批准范围准备独立副本，默认 `ENABLED` 为空。
+
+- [本机身份自测](tunnel/test_owner.command) 不联网。离线组件和开关检查可在项目根执行 `.venv-mcp/bin/python -I -B mcp_server/tunnel/breadth_control.py check`。本机依赖现有 Swift 编译器和系统 LocalAuthentication，不新增 Python 包。
+- 仅批准后使用[启动](tunnel/start_breadth.command)及[停止](tunnel/stop_breadth.command)。每个查询由 Mac 本人批准，拒绝与超时均不发起 Web 请求。插件关联的远端账号不由此机制鉴别，限个人独占使用。
+- [第二批网站候选](../docs/MCP_BATCH2_PLAN_20261221.md)可读当天已验证的收盘归档。盘中、收盘样本分开标注，收盘样本不声称实时或正式全市场统计。只读比对使用 `verify_breadth.compare_sample` 与 `compare_close`。真实广度和归档传输均未启用。

@@ -1,4 +1,4 @@
-"""macOS foreground supervisor for the existing AStock Mock plugin only."""
+"""Mock-only CLI. Shared helpers for the isolated foreground STDIO supervisors."""
 from __future__ import annotations
 
 import argparse
@@ -68,9 +68,15 @@ def profile(directory, cfg):
     if not all(re.fullmatch(r"[/A-Za-z0-9_.-]+", str(p)) for p in (PYTHON, TARGET)):
         raise Failure("请使用无空格、仅含英文数字及常规路径符号的项目路径。")
     command = f"/usr/bin/env -i PATH=/usr/bin:/bin {PYTHON} -I -B {TARGET}"
-    path = directory / "mock.yaml"
+    return stdio_profile(directory, cfg, command, "mock")
+
+
+def stdio_profile(directory, cfg, command, name):
+    if name not in ("mock", "breadth"):
+        raise Failure("未知隧道配置。")
+    path = directory / (name + ".yaml")
     subprocess.run([CLIENT, "init", "--sample", "sample_mcp_stdio_local",
-                    "--profile", "mock", "--profile-dir", directory,
+                    "--profile", name, "--profile-dir", directory,
                     "--tunnel-id", cfg["tunnel_id"], "--health-listen-addr", "127.0.0.1:0",
                     "--mcp-command", command], cwd=directory, env=dict(CLEAN, HOME=str(directory)),
                    capture_output=True, check=True, timeout=10)
@@ -147,7 +153,7 @@ def ready(directory):
         return False
 
 
-def serve(directory, path, cfg, stop):
+def serve(directory, path, cfg, stop, *, personal=False):
     args = [CLIENT, "run", "--profile-file", path, "--health.url-file", directory / "health.url",
             "--mcp.stdio-send-initialized-notification", "--control-plane.initial-poll-timeout", "3s",
             "--control-plane.max-inflight", "2", "--mcp.max-concurrent-requests", "2",
@@ -179,14 +185,15 @@ def serve(directory, path, cfg, stop):
             if now >= next_probe:
                 online = ready(directory)
                 if online != last_ready:
-                    print("本地就绪，请在 ChatGPT 验证 AStock Mock。仅模拟，最长 10 分钟。"
-                          if online else "正在等待本地就绪…", flush=True)
+                    message = ("本地广度客户端就绪。仅批准本人刚发起的请求，最长 10 分钟。"
+                               if personal else "本地就绪，请在 ChatGPT 验证 AStock Mock。仅模拟，最长 10 分钟。")
+                    print(message if online else "正在等待本地就绪…", flush=True)
                     last_ready = online
                 if not online and now - started >= 45:
                     raise Failure("客户端未就绪。")
                 next_probe = now + 2
             marker = directory / "calls"
-            if marker.exists():
+            if not personal and marker.exists():
                 data = marker.read_bytes()
                 current = data.count(b"M"), data.count(b"Q")
                 if current != counts:

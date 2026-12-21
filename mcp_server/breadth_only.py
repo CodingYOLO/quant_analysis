@@ -51,6 +51,8 @@ def project(body, *, now: datetime, mock: bool = False):
     output = dict(data_kind=kind, source=source, available=False, live=False,
                   checked_at=local.isoformat(timespec="seconds"), market_state=phase,
                   unit="stocks", scope="A-share sample in Web memory, not a listing census")
+    if phase == "after_close" and status.get("market_state") == phase and body.get("trade_date") == day:
+        return dict(output, trade_date=day, reason="已收盘，未取得已验证的收盘归档。不可用实时统计。")
     if trade is not True or phase not in ("continuous_am", "continuous_pm"):
         return dict(output, reason="Trading day unconfirmed or outside continuous trading")
     if (body.get("trade_date") != day or status.get("market_state") != phase
@@ -89,7 +91,7 @@ def project(body, *, now: datetime, mock: bool = False):
                 partial=(total != n or missing > 0))
 
 
-def build_breadth_server(access, *, features=ENABLED, mock=False, clock=None):
+def build_breadth_server(access, *, features=ENABLED, mock=False, clock=None, allow_close=False):
     """Separate from build_real_server, which also registers snapshot and catalog."""
     if validate(features) != {"market"}:
         raise ValueError("Only the separately approved market scope is allowed")
@@ -98,13 +100,15 @@ def build_breadth_server(access, *, features=ENABLED, mock=False, clock=None):
     server = _BreadthServer("astock-breadth-mock" if mock else "astock-breadth",
                        instructions="Read-only A-share sample breadth. State data kind, source, time, "
                        "provisional nature and coverage. Ratios use 0–1. State unknown volume. "
-                       "Never infer full-market totals or fill missing results. No individual quotes.")
+                       "Never infer full-market totals or fill missing results. No individual quotes. "
+                       "For a replay, report trade_date, as_of, 已收盘 and 网站归档样本. "
+                       "Never present it as live or official. Do not combine with a live sample.")
     lock = threading.Lock()
     last = -math.inf
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True), structured_output=True)
     def get_market_overview() -> dict:
-        """Return advancing, declining and flat counts only for a verified live sample."""
+        """Read sample breadth. Clearly distinguish verified live data and approved close replay."""
         nonlocal last
         if not lock.acquire(blocking=False):
             raise ToolError("Breadth request already running")
@@ -114,7 +118,11 @@ def build_breadth_server(access, *, features=ENABLED, mock=False, clock=None):
             last = time.monotonic()
             try:
                 body = access.market()
-                return project(body, now=clock() if clock else datetime.now(timezone.utc), mock=mock)
+                now = clock() if clock else datetime.now(timezone.utc)
+                if allow_close is True and "schema" in body:
+                    from mcp_server.close_breadth import project_close
+                    return project_close(body, now=now, mock=mock)
+                return project(body, now=now, mock=mock)
             except Exception:
                 # Never pass Web, SSH, validation payloads or exception text to a caller.
                 raise ToolError("Breadth unavailable or response validation failed") from None

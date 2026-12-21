@@ -1,0 +1,6 @@
+{
+  "enabled": false,
+  "archive_enabled": false,
+  "tunnel_id": "",
+  "https_proxy": "http://127.0.0.1:7897"
+}

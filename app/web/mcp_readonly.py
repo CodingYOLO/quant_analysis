@@ -15,6 +15,9 @@ from mcp_server.p0_preview import CODE, SHANGHAI, batch_quotes, market_overview,
 from mcp_server.v1 import ENABLED, FACTORS, RULES, screen_view, validate
 
 _WEB_KIND = "REAL"  # tests inject MOCK only in an isolated interpreter
+# Empty even when the original market route is enabled. Set a reviewed ceiling
+# only in a separate website release copy. Mac/client approval is independent.
+BATCH_MAX: frozenset[str] = frozenset()
 _market_cache = (0.0, {})
 _research_cache = (0.0, {})
 _screen_cache = (None, 0.0, {})
@@ -369,8 +372,36 @@ def _screen_response(keys, industry, concept, limit, view, changes):
     return base
 
 
-def make_router(auth: Callable, *, features=ENABLED) -> APIRouter:
+def _market_with_archive():
+    from mcp_server.close_breadth import read_close
+
+    now = datetime.now(SHANGHAI)
+    if now.weekday() < 5 and (now.hour, now.minute) >= (15, 2) and _session(now)[0] is True:
+        # The original live cache must not be used for an archive response.
+        with _lock:
+            return read_close(_cache_dir(), now=now, mock=_WEB_KIND == "MOCK")
+    return _market()
+
+
+def make_router(auth: Callable, *, features=ENABLED, batch_max=BATCH_MAX) -> APIRouter:
     scopes = validate(features)
+    ceiling = frozenset(batch_max)
+    if ceiling:
+        from mcp_server import batch_policy
+        batch_policy.checked(ceiling)
+        if scopes != {"market"}:
+            raise ValueError("The second batch requires the market-only baseline")
+    registered = scopes | ceiling
+
+    def active():
+        return scopes | batch_policy.current(ceiling) if ceiling else scopes
+
+    async def guarded(selected, fn, *args):
+        result = await read(fn, *args)
+        if ceiling and selected != active():
+            raise HTTPException(503, "Release policy changed during read")
+        return result
+
     slots = threading.BoundedSemaphore(2)
     last_screen = [0.0]
     rate_lock = threading.Lock()
@@ -412,43 +443,55 @@ def make_router(auth: Callable, *, features=ENABLED) -> APIRouter:
             if request.query_params:
                 raise HTTPException(422, "market accepts no parameters")
             throttle("market")
-            return await read(_market)
+            selected = active()
+            return await guarded(selected, _market_with_archive if "archive" in selected else _market)
 
-    if scopes & {"research", "concept"}:
+    if registered & {"research", "concept"}:
         @router.get("/research")
         async def research(request: Request) -> dict:
+            selected = active()
+            if not selected & {"research", "concept"}:
+                raise HTTPException(404, "Not Found")
             if request.query_params:
                 raise HTTPException(422, "research accepts no parameters")
             throttle("research")
-            return await read(_research, scopes)
+            return await guarded(selected, _research, selected)
 
-    if "quotes" in scopes:
+    if "quotes" in registered:
         @router.get("/quotes")
         async def quotes(codes: list[str] = Query(default=[])) -> dict:
+            selected = active()
+            if "quotes" not in selected:
+                raise HTTPException(404, "Not Found")
             symbols = [c.strip().upper() for c in codes]
             if (not 1 <= len(symbols) <= 8 or len(set(symbols)) != len(symbols)
                     or any(not c.isascii() or not CODE.fullmatch(c) for c in symbols)
-                    or not _eligible_quotes(symbols, "etf" in scopes)):
+                    or not _eligible_quotes(symbols, "etf" in selected)):
                 raise HTTPException(422, "invalid batch")
             throttle("quotes")
-            return await read(_quotes, symbols, "etf" in scopes)
+            return await guarded(selected, _quotes, symbols, "etf" in selected)
 
-    if screen_view(scopes):
+    if screen_view(registered):
         @router.get("/screen")
         async def screen(mode: str = "factor", keys: list[str] = Query(default=[]),
                          industry: str = "", concept: str = "",
                          limit: int = Query(8, ge=1, le=10), view: str = "detail",
                          changes: bool = False) -> dict:
-            if view != screen_view(scopes) or changes != ("screen_changes" in scopes):
+            selected = active()
+            if not screen_view(selected):
+                raise HTTPException(404, "Not Found")
+            if view != screen_view(selected) or changes != ("screen_changes" in selected):
                 raise HTTPException(403, "screen disclosure scope disabled")
+            if ceiling and (industry or concept):
+                raise HTTPException(403, "Batch count is market-wide only")
             if (mode != "factor" or not 1 <= len(keys) <= 6 or len(set(keys)) != len(keys)
                     or not set(keys).issubset(FACTORS) or max(len(industry), len(concept)) > 40
-                    or (concept and ("concept" not in scopes or industry))):
+                    or (concept and ("concept" not in selected or industry))):
                 raise HTTPException(422, "invalid screen request")
             with rate_lock:
                 if last_screen[0] and time.monotonic() - last_screen[0] < 2:
                     raise HTTPException(429, "wait two seconds before screening again")
                 last_screen[0] = time.monotonic()
-            return await read(_screen_response, keys, industry, concept, limit, view, changes)
+            return await guarded(selected, _screen_response, keys, industry, concept, limit, view, changes)
 
     return router

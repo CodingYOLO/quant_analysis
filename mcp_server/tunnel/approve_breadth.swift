@@ -1,0 +1,39 @@
+// The OS handles authentication. Never read or store a biometric or passcode.
+import Foundation
+import LocalAuthentication
+import AppKit
+
+let context = LAContext()
+context.touchIDAuthenticationAllowableReuseDuration = 0
+context.localizedCancelTitle = "拒绝"
+guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { exit(2) }
+if CommandLine.arguments.dropFirst().elementsEqual(["--check"]) { exit(0) }
+guard CommandLine.arguments.count == 2 else { exit(2) }
+let reason: String
+switch CommandLine.arguments[1] {
+case "--once":
+    reason = "仅当你刚刚在个人 ChatGPT 请求市场广度时允许。将读取网站一次并向请求方返回样本统计，无法核实远端个人身份。"
+case "--test":
+    reason = "本机 AStock 身份验证测试。不会访问网站或联网。"
+default:
+    exit(2)
+}
+let app = NSApplication.shared
+guard app.setActivationPolicy(.regular) else { exit(4) }
+DispatchQueue.main.async {
+    app.activate(ignoringOtherApps: true)
+    context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { granted, error in
+        if granted { exit(0) }
+        switch (error as? LAError)?.code {
+        case .notInteractive: exit(4)
+        case .userCancel: exit(5)
+        case .systemCancel, .appCancel: exit(6)
+        default: exit(1)
+        }
+    }
+}
+DispatchQueue.main.asyncAfter(deadline: .now() + (CommandLine.arguments[1] == "--test" ? 50 : 22)) {
+    exit(3)
+}
+app.run()
+exit(1)
