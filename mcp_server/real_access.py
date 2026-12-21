@@ -1,0 +1,121 @@
+"""Narrow, read-only adapter to the existing Web process over a local SSH tunnel."""
+
+from __future__ import annotations
+
+import base64
+import http.client
+import json
+import os
+import re
+import urllib.parse
+from datetime import datetime, timezone
+from pathlib import Path
+
+from dotenv import dotenv_values
+
+
+_CODE = re.compile(r"\d{6}\.(?:SH|SZ|BJ)\Z")
+_FIELDS = ("name", "price", "pct_chg", "open", "high", "low", "prev_close", "vol", "amount", "ts")
+_ROOT = Path(__file__).resolve().parents[1]
+
+
+class RealSnapshotAccess:
+    """One GET endpoint, one canonical symbol, no provider construction or Web imports."""
+
+    def __init__(self, *, port: int | None = None, env_file: Path | None = None) -> None:
+        raw_port = port if port is not None else int(os.environ.get("ASTOCK_MCP_TUNNEL_PORT", "18764"))
+        if not 1 <= raw_port <= 65535:
+            raise ValueError("Invalid local tunnel port")
+        self._port = raw_port
+        self._env_file = env_file or _ROOT / ".env"
+
+    def stock_quote(self, code: str) -> dict:
+        symbol = code.strip().upper()
+        if not _CODE.fullmatch(symbol):
+            raise ValueError("Use one canonical A-share code, such as 600000.SH")
+        path = f"/api/realtime/raw?{urllib.parse.urlencode({'codes': symbol})}"
+        body = self._read_web(path)
+        try:
+            raw = body["data"][symbol]
+        except (KeyError, TypeError):
+            raise RuntimeError("Unexpected Web API response") from None
+        observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if raw is None:
+            return {"data_kind": "REAL", "source": "existing Web in-memory realtime snapshot",
+                    "symbol": symbol, "observed_at_utc": observed, "available": False,
+                    "notice": "No quote in the current Web process snapshot; no fallback or paid-data request was made."}
+        if not isinstance(raw, dict):
+            raise RuntimeError("Unexpected Web API quote type")
+        quote = {key: raw[key] for key in _FIELDS if key in raw}
+        quote_time = None
+        age_seconds = None
+        raw_ts = quote.get("ts")
+        if isinstance(raw_ts, (int, float)) and not isinstance(raw_ts, bool) and 1577836800 <= raw_ts <= 2051222400:
+            quote_time = datetime.fromtimestamp(raw_ts, timezone.utc)
+            age_seconds = max(0, int((datetime.now(timezone.utc) - quote_time).total_seconds()))
+        recent = age_seconds is not None and age_seconds <= 300
+        return {"data_kind": "REAL", "source": "existing Web in-memory realtime snapshot",
+                "symbol": symbol, "observed_at_utc": observed, "available": True,
+                "quote": quote,
+                "quote_time_utc": quote_time.isoformat(timespec="seconds") if quote_time else None,
+                "snapshot_age_seconds": age_seconds, "recent_within_5m": recent,
+                "units": {"price": "CNY/share", "pct_chg": "%", "vol": "upstream raw units", "amount": "upstream raw units"},
+                "notice": ("Quote timestamp is within five minutes; this alone does not prove the market is open."
+                           if recent else "Quote is older than five minutes or its timestamp is unknown; do not describe it as live.")}
+
+    def _read_web(self, path: str) -> dict:
+        """Read one internally constructed GET path through the existing loopback tunnel."""
+        secrets = dotenv_values(self._env_file)
+        username, password = secrets.get("WEB_USERNAME"), secrets.get("WEB_PASSWORD")
+        if not username or not password:
+            raise RuntimeError("Local Web credentials are unavailable")
+        auth = base64.b64encode(f"{username}:{password}".encode()).decode("ascii")
+        connection = http.client.HTTPConnection("127.0.0.1", self._port, timeout=5)
+        try:
+            connection.request("GET", path, headers={"Authorization": f"Basic {auth}", "Accept": "application/json"})
+            response = connection.getresponse()
+            if response.status != 200:
+                raise RuntimeError(f"Web API returned HTTP {response.status}; check tunnel and local credentials")
+            payload = response.read(65537)
+        except OSError:
+            raise RuntimeError("Local SSH tunnel to Web API is unavailable") from None
+        finally:
+            connection.close()
+        if len(payload) > 65536:
+            raise RuntimeError("Web API response exceeded the one-symbol limit")
+        try:
+            body = json.loads(payload)
+        except ValueError:
+            raise RuntimeError("Unexpected Web API response") from None
+        if not isinstance(body, dict):
+            raise RuntimeError("Unexpected Web API response")
+        return body
+
+
+class P0RealAccess(RealSnapshotAccess):
+    """Candidate client for new Web routes; not registered as REAL MCP tools yet."""
+
+    def status(self) -> dict:
+        return self._read_web("/api/mcp/status")
+
+    def market(self) -> dict:
+        return self._read_web("/api/mcp/market")
+
+    def history(self, kind: str, minutes: int, names: list[str] | None = None,
+                limit: int = 64) -> dict:
+        if kind not in ("industry", "breadth") or not 1 <= minutes <= 60 or not 1 <= limit <= 64:
+            raise ValueError("invalid history request")
+        selected = names or []
+        if len(selected) > 5 or any(not name or len(name) > 40 for name in selected):
+            raise ValueError("invalid history names")
+        query = urllib.parse.urlencode({"kind": kind, "minutes": minutes, "names": selected,
+                                        "limit": limit}, doseq=True)
+        return self._read_web(f"/api/mcp/history?{query}")
+
+    def quotes(self, codes: list[str]) -> dict:
+        symbols = [code.strip().upper() for code in codes]
+        if not 1 <= len(symbols) <= 8 or len(set(symbols)) != len(symbols) or any(
+                not _CODE.fullmatch(code) for code in symbols):
+            raise ValueError("use 1..8 distinct canonical codes")
+        query = urllib.parse.urlencode({"codes": symbols}, doseq=True)
+        return self._read_web(f"/api/mcp/quotes?{query}")

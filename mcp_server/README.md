@@ -1,0 +1,33 @@
+# astock-agent 本地 MCP
+
+此目录与网站业务进程隔离。`launch.py` 仍是纯模拟服务：`MockDataAccess` 的结果均有 `data_kind: MOCK`、`SYNTHETIC` 时间和模拟来源；`MOCK-A`、`MOCK-B` 不是实际证券。模拟服务不读取 `.env`、付费数据或 `data_cache/`，不发网络请求，不监听端口。
+
+`launch_real.py` 是单独的真实数据服务。`get_real_stock_snapshot` 通过已有 SSH 权限自动建立仅绑定 Mac 回环地址的临时转发，向现有生产 Web 的 `/api/realtime/raw` 发起单只股票 GET 请求；Web 进程仅读取内存快照，不触发新的 TuShare 查询。认证读取本地已有 `.env` 的 `WEB_USERNAME` / `WEB_PASSWORD`，不将凭据写入 MCP 配置或日志。工具只返回少量行情字段，拒绝股票代码列表、名称搜索和任意 URL；请求超时 5 秒、响应上限 64 KiB。进程结束时关闭其 SSH 转发，连接中断时尝试重建一次。没有新增服务器、域名、公网监听端口或数据购买。
+
+`get_data_capabilities` 只读取随服务打包的 `capabilities.json`，列出已开放工具和 P0–P3 尚未开放的能力，不访问生产或金融数据，也不启动 SSH。完整审计和待批准的接口设计见 `docs/MCP_DATA_CAPABILITY_AUDIT_20261221.md`。能力目录只把真实实现标为已开放；新增工具时须同步更新目录和测试。
+
+本项目的一般 A 股金融提问默认由客户端选择 `astock_real` 工具，并按需组合；无需在问题中指定 MCP 或工具名称。仅用户明确要求模拟测试时使用 `astock_mock`。当前真实工具只覆盖单股快照及能力目录；市场、ETF、资金流、指标、选股和历史数据未开放时须说明限制，不得用模拟值或网页数字静默补齐。用户明确要求外部来源时另行注明来源与口径。普通查询只读，不触发代码、配置或生产部署改动。
+
+真实行情可能在休市或断流时陈旧；`observed_at_utc` 是读取时间，`quote.ts` 是上游行情时间戳，两者不可混同。适配器提供 `quote_time_utc`、`snapshot_age_seconds` 和 `recent_within_5m`；超过五分钟或时间戳未知时，不得描述为实时。即使五分钟内，也仍需结合交易时段判断。返回 `available: false` 时不能编造价格。当前仅实现单只股票快照，市场概览和历史分析须逐个审查候选接口后再扩展。
+
+现有 `.venv-mcp` 已含 `mcp==2.4.0`。需要在新环境复现时，可按 `requirements.txt` / `requirements-dev.txt` 安装；不要装到网站的 `.venv`。
+
+```bash
+.venv-mcp/bin/python -m pytest -q mcp_server/tests
+codex mcp add astock_mock -- /绝对路径/astock-agent/.venv-mcp/bin/python /绝对路径/astock-agent/mcp_server/launch.py
+codex mcp get astock_mock
+codex mcp add astock_real -- /绝对路径/astock-agent/.venv-mcp/bin/python /绝对路径/astock-agent/mcp_server/launch_real.py
+codex mcp get astock_real
+```
+
+CLI 实测成功调用 MOCK、REAL 快照和静态能力目录工具。桌面端通常需在设置里重启 MCP 连接或新开会话后查看工具；当前会话无法直接操控桌面 app UI，因此桌面端实际调用仍待独立复核。真实快照依赖现有 SSH 免交互登录和本地 `.env` 中与网站匹配的 Web 凭据；任何一项失效都会返回错误，不会自动改用付费数据源。
+
+后续增加真实数据工具时继续沿独立的数据访问层实现，逐个核对鉴权、缓存未命中、写入、LLM 费用、字段单位与供应商授权；不得直接导入会初始化 Tushare 或启动后台任务的网站模块。现有 `vol`、`amount` 暂标为上游原始单位，不据此推断成交量或成交额口径。
+
+## P0 盘中进展（2026-12-21）
+
+已用一只 A 股在交易时段低频验证现有真实单股链路：上游行情时间连续推进，约 1–2 秒延迟；与同源网站原始只读接口字段及涨跌幅计算一致。此结果不能外推到全市场或 ETF。详见 [`docs/MCP_P0_LOCAL_CONTRACT_20261221.md`](../docs/MCP_P0_LOCAL_CONTRACT_20261221.md)。
+
+`p0_preview.py` 是**未连接生产、未注册为 REAL MCP Tools** 的本地 MOCK 输入合同，覆盖市场状态/来源新鲜度、市场广度、L1 主动资金估算、板块资金、有限盘中历史和最多 8 只代码的快照白名单。测试命令仍为上方 `pytest`；`capabilities.json` 将这些能力继续列在 `not_enabled`。下一步需核准供应商转传许可及生产窄只读接口，非交易时段获批后才部署。普通 ChatGPT 桌面对话与 Codex 使用本地 STDIO 的区别见 [`docs/CHATGPT_DESKTOP_MCP_20261221.md`](../docs/CHATGPT_DESKTOP_MCP_20261221.md)。
+
+后续已在本地加入候选网站只读路由 `app/web/mcp_readonly.py` 和固定路径客户端 `P0RealAccess`，但**生产未部署、真实 MCP Tools 未注册**。候选接口包括状态、市场/行业与缓存概念聚合、有限历史及最多 8 只代码；交易日历缓存缺失返回未知，概念映射缓存缺失返回空，ETF 覆盖未验证。部署文件、授权闸门、鉴权与回滚见 [`docs/MCP_P0_DEPLOY_PLAN_20261221.md`](../docs/MCP_P0_DEPLOY_PLAN_20261221.md)。

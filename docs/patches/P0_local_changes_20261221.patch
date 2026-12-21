@@ -1,0 +1,80 @@
+diff --git a/.gitignore b/.gitignore
+index 7edcdf6..1477aac 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -8,6 +8,7 @@ __pycache__/
+ *.pyc
+ *.pyo
+ .venv/
++.venv-mcp/
+ venv/
+ *.egg-info/
+ dist/
+diff --git a/README.md b/README.md
+index 833a584..854e2b1 100644
+--- a/README.md
++++ b/README.md
+@@ -1,5 +1,13 @@
+ # A股多Agent选股系统
+ 
++## Codex 本地金融数据 MCP
++
++项目现有 `astock_real` 通过本机 STDIO、既有 SSH 通道读取网站进程内**单只 A 股**快照，普通金融提问默认优先调用真实工具并注明来源与行情时间；其他 P0 金融能力仍在本地 MOCK 验证阶段，不能当作已开放真实数据。现有 `astock_mock` 只供明确的模拟测试。参见 [MCP 说明](mcp_server/README.md)、[能力审计](docs/MCP_DATA_CAPABILITY_AUDIT_20261221.md)和[最新 P0 本地合同](docs/MCP_P0_LOCAL_CONTRACT_20261221.md)。普通 ChatGPT 桌面对话是否能直连本地服务见[独立核验](docs/CHATGPT_DESKTOP_MCP_20261221.md)。
++
++P0 网站只读接口已有本地候选实现，**尚未部署到生产**；新增真实工具仍未开放。收盘部署清单见 [P0 部署方案](docs/MCP_P0_DEPLOY_PLAN_20261221.md)，P1 与供应商许可分别见 [P1 设计](docs/MCP_P1_DESIGN_20261221.md)和[数据授权矩阵](docs/MCP_DATA_AUTHORIZATION_MATRIX_20261221.md)。
++
++开发和生产部署按 [AGENTS.md](AGENTS.md) 及 [运维手册](docs/Codex接管与运维手册.md)执行；本地 MCP 开发无需重新部署网站。
++
+ 每日盘后自动运行的选股简报系统，产出「市场状态 + 候选股 + 理由 + 风险」推送到微信。
+ 
+ ## 快速开始
+diff --git a/app/data/fullpush/snapshot.py b/app/data/fullpush/snapshot.py
+index 6bb8a21..8f1b6a7 100644
+--- a/app/data/fullpush/snapshot.py
++++ b/app/data/fullpush/snapshot.py
+@@ -81,6 +81,12 @@ class MarketSnapshot:
+         with self._lock:
+             return len(self._data)
+ 
++    def read_status(self) -> dict:
++        """Return feed metadata atomically; never start a feed or copy quote rows."""
++        with self._lock:
++            return {"source": self._source, "updated_at": self._updated_at,
++                    "fullpush_at": self._fullpush_at, "count": len(self._data)}
++
+     def prices(self) -> dict[str, float]:
+         """{ts_code: 现价} 轻量快照（供急拉/涨速采样）。"""
+         with self._lock:
+diff --git a/app/strategy/trade_calendar.py b/app/strategy/trade_calendar.py
+index 0e4334f..46b70b7 100644
+--- a/app/strategy/trade_calendar.py
++++ b/app/strategy/trade_calendar.py
+@@ -46,6 +46,13 @@ def is_trading_day(date: str | None = None) -> bool:
+     return _dt.datetime.strptime(d, _FMT).weekday() < 5      # 降级：周一~五视为交易日
+ 
+ 
++def cached_trading_day(date: str) -> bool | None:
++    """Read an already loaded calendar only; unknown never triggers a supplier call."""
++    if _CACHE["key"] != date or not _CACHE["open"]:
++        return None
++    return date in _CACHE["open"]
++
++
+ def next_trading_day(date: str | None = None) -> str:
+     """date 之后最近的交易日；查不到返回空串。"""
+     d = _dt.datetime.strptime(date or _today(), _FMT).date()
+diff --git a/app/web/main.py b/app/web/main.py
+index 210edc2..ef6f04f 100644
+--- a/app/web/main.py
++++ b/app/web/main.py
+@@ -4104,6 +4104,10 @@ async def api_tracking(_user: str = Depends(require_auth)):
+ # 启动
+ # ──────────────────────────────────────────────
+ 
++# Narrow in-memory MCP reads; production release requires separate approval.
++from app.web.mcp_readonly import make_router as _make_mcp_readonly_router
++app.include_router(_make_mcp_readonly_router(require_auth))
++
+ def start_server(host: str = "0.0.0.0", port: int = 8000) -> None:
+     import uvicorn
+     logger.info("Web UI 启动: http://%s:%d", host, port)

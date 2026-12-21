@@ -1,0 +1,44 @@
+{
+  "catalog_version": "2026-12-21-p0b-candidate-routes",
+  "scope": "astock_real local STDIO service; this catalog is metadata only",
+  "enabled_tools": [
+    {
+      "name": "get_data_capabilities",
+      "data": "MCP implementation status, sources, limits and known gaps",
+      "source": "bundled static capability catalog",
+      "upstream": null,
+      "coverage": "astock_real only",
+      "max_records": 1,
+      "additional_data_cost": "none",
+      "limitations": "Planned features are not callable; catalog does not inspect live production health"
+    },
+    {
+      "name": "get_real_stock_snapshot",
+      "data": "single A-share in-memory quote: raw name, price, percent change, OHLC, previous close, raw volume/amount, upstream timestamp",
+      "source": "existing Web MarketSnapshot, fed by Mushuju L1 or possible Sina fallback",
+      "upstream": "GET /api/realtime/raw?codes=<canonical-code> over loopback SSH",
+      "coverage": "one 6-digit .SH/.SZ/.BJ code per call; ETF and index coverage unverified",
+      "max_records": 1,
+      "additional_data_cost": "no new subscription; reuses existing Web memory",
+      "authorization": "vendor permission for transfer to third-party AI remains to be confirmed",
+      "limitations": "may be stale; no source-specific per-symbol health; vol and amount units unverified"
+    }
+  ],
+  "not_enabled": [
+    {"priority": "P0", "capability": "market/data status and trading calendar", "reason": "candidate authenticated Web route and local client only; not deployed; calendar may be unknown if cache is not loaded"},
+    {"priority": "P0", "capability": "market overview, breadth and sector active flow", "reason": "candidate bounded memory-only Web route and local client only; not deployed; AI-transfer permission unresolved"},
+    {"priority": "P0", "capability": "index quote", "reason": "candidate Web paths may access Sina or Tushare; no side-effect-free source and timestamp validation"},
+    {"priority": "P0", "capability": "intraday rolling history", "reason": "candidate bounded memory-only Web route and local client only; not deployed; deque has less than 60 minutes actual coverage"},
+    {"priority": "P0", "capability": "batch stocks and ETF quotes", "reason": "candidate authenticated eight-code Web route and local client only; not deployed; ETF coverage and AI-transfer permission unverified"},
+    {"priority": "P1", "capability": "multiperiod K-line, indicators and screening", "reason": "adjustment, cache miss and screen-history writes need isolation"},
+    {"priority": "P2", "capability": "fundamentals, chip, margin and research datasets", "reason": "permissions, data caliber, cold-fetch and personal-data checks pending"},
+    {"priority": "P3", "capability": "persistent monitoring or alerts", "reason": "not part of on-demand MCP; needs separate design and approval"}
+  ],
+  "recommended_usage": [
+    "For ordinary A-share finance questions, choose available astock_real tools automatically; the user need not name MCP or a tool.",
+    "Call get_data_capabilities before assuming a financial dataset is available.",
+    "Use get_real_stock_snapshot only for one canonical code; check quote_time_utc and recent_within_5m before analysis.",
+    "Never infer missing market-wide, ETF or intraday-history data from the single-stock tool.",
+    "Only use astock_mock for explicit simulation tests; do not silently replace missing real data with MOCK or web figures."
+  ]
+}
