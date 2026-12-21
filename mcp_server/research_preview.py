@@ -113,7 +113,7 @@ def summarize_market_research(
     }
 
 
-def scoped_rankings(rows, industry_map, concept_map, *, now_epoch, flow=False, history=()):
+def scoped_rankings(rows, industry_map, concept_map, *, now_epoch, flow=False, history=(), weakest=False):
     """Price samples need no order-flow permission. Inputs are filtered L1 copies.
 
     History must be verified by the caller, never the mixed-origin Web deque.
@@ -123,13 +123,24 @@ def scoped_rankings(rows, industry_map, concept_map, *, now_epoch, flow=False, h
     if len(rows) > 10000 or len(history) > 1024:
         raise ValueError("oversized ranking inputs")
     by_code = {r["ts_code"]: r for r in rows}
+    if len(by_code) != len(rows):
+        raise ValueError("duplicate quote in sample")
+    if concept_map is not None:
+        # The website's weekly reader produces lists, sometimes with repeated
+        # codes. Use exactly the same distinct members in price and flow ranks.
+        concept_map = {name: tuple(dict.fromkeys(members))
+                       for name, members in concept_map.items()}
     result = {"history": "snapshot only, persistence unknown",
               "coverage": {"recent_quote_rows": len(rows)},
               "caliber": "Equal-weight pct change; eligible / mapped members. Concepts may overlap."}
     valid = []
     if flow:
         current = datetime.fromtimestamp(now_epoch, timezone.utc)
-        valid = [{**r, "name": ""} for r in rows if tick_evidence(current, r, kind="active_flow")["usable"]]
+        valid = [{**r, "name": ""} for r in rows
+                 if tick_evidence(current, r, kind="active_flow")["usable"]
+                 and r["inner"] > 0 and r["outer"] > 0]
+        # The existing parser also maps a missing side to 0. Do not infer a
+        # one-sided trade or capital flow from an ambiguous zero.
         result["coverage"]["valid_flow_rows"] = len(valid)
         result["flow_caliber"] = ("Estimated active net (100 million CNY) = sum((outer - inner) * price / 1e6), "
                                   "assuming lots of 100. Not institutional flow. Price sample may differ.")
@@ -165,7 +176,8 @@ def scoped_rankings(rows, industry_map, concept_map, *, now_epoch, flow=False, h
                             price_flow="unknown" if not net or not avg else
                             "aligned" if net * avg > 0 else "divergent")
             ranked.append(item)
-        result[key + "_strength"] = sorted(ranked, key=lambda r: (-r["avg_pct"], r[key]))[:5]
+        direction = 1 if weakest else -1
+        result[key + "_strength"] = sorted(ranked, key=lambda r: (direction*r["avg_pct"], r[key]))[:5]
         result["coverage"][key + "_groups"] = len(groups)
         result["coverage"][key + "_rankable"] = len(ranked)
         if flow:

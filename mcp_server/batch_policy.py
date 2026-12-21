@@ -9,13 +9,22 @@ from pathlib import Path
 from mcp_server.v1 import validate
 
 SUPPORTED = frozenset({"archive", "research", "concept", "flow", "quotes", "etf", "screen_count"})
+CLOSE_SECTORS = frozenset({"close_industry", "close_concept", "close_flow"})
+DAILY = frozenset({"daily_bars", "daily_indicators"})
+EXTENDED = SUPPORTED | CLOSE_SECTORS | DAILY | {"last_breadth", "screen_candidates", "screen_changes", "weakest"}
 PATH = Path.home() / ".config" / "astock-agent" / "mcp-batch.json"
 
 
 def checked(options):
-    if not options <= SUPPORTED:
+    if not options <= EXTENDED:
         raise ValueError("Unreviewed batch scope")
-    validate(options - {"archive"})
+    validate((options & SUPPORTED) - {"archive"})
+    if "weakest" in options and not options & {"research", "concept", "close_industry", "close_concept"}:
+        raise ValueError("Ranking order requires a sector")
+    for child, parent in (("screen_candidates", "screen_count"), ("screen_changes", "screen_candidates"),
+                          ("close_flow", "close_industry")):
+        if child in options and parent not in options:
+            raise ValueError("Missing research scope")
     return options
 
 

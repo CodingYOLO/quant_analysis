@@ -1,6 +1,6 @@
 """P1 K-line/indicator preview: local or injected bars only, no provider or network.
 
-No route or REAL MCP Tool imports this module yet. All callers must label synthetic
+The opt-in website daily study reuses build_local_kline. Callers must label synthetic
 inputs MOCK and must verify upstream AI-transfer permission before real exposure.
 """
 

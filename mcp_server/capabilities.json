@@ -1,5 +1,5 @@
 {
-  "catalog_version": "2026-12-22-v1-batch2",
+  "catalog_version": "2026-12-22-v1-research-candidate",
   "scope": "astock_real local STDIO service; this catalog is metadata only",
   "enabled_tools": [
     {
@@ -47,7 +47,7 @@
       "capability": "Top five sectors by mean change and rising fraction",
       "source": "Web L1 and cached sector membership",
       "limits": "Industry: research, themes: concept. Minimum three samples per group. Estimated active flow requires flow. Snapshot only.",
-      "reason": "Deployed with site and transfer switches off. Verify membership effective date, duplication, funding coverage and units independently."
+      "reason": "Live scopes deployed but disabled. Undeployed closed-session industry leaders, laggards and two-point estimates checked inside site. No valid theme mapping as of sampled close. AI permission pending."
     },
     {
       "priority": "P0",
@@ -63,7 +63,7 @@
       "capability": "Closed-session v45 AND filters",
       "source": "Existing v45 Parquet",
       "limits": "Website only, screen_count on a verified v45 closed partition. No candidates or intraday changes.",
-      "reason": "Two on-site count checks passed. External processing of match counts, lists and details remains separately gated."
+      "reason": "On-site count and top five order independently checked. Candidates and intraday observations are undeployed. AI use of counts, codes and observations must be reviewed separately."
     },
     {
       "priority": "P0",
@@ -78,7 +78,7 @@
     {
       "priority": "P1",
       "capability": "stock/ETF D-W-M K-line and batch MA/MACD/BOLL/KDJ",
-      "reason": "Local only. Verified cutoff applied before qfq and D/W/M resampling. Stock cache only, no fallback. Real ETF source, AI-transfer permission and production API unverified"
+      "reason": "Undeployed daily study cross-checked on site for one A-share. 65 closed sessions, raw prices and indicators gated separately. No external transfer. ETF history, D/W/M batch outputs and intraday bars unavailable."
     },
     {
       "priority": "P2",
@@ -110,6 +110,6 @@
       "get_market_overview": "Latest completed session archive verification and timestamps only, never live quotes or breadth counts.",
       "describe_screen_rules": "Six built-in v45 conditions only. No hits or candidate data."
     },
-    "note": "Mac registry only. Check ChatGPT plugin refresh and new conversation separately. These entries do not enable STDIO tools."
+    "note": "Owner confirmed both calls in ordinary ChatGPT. Receipts and methods only. No external research result accepted. STDIO unchanged."
   }
 }

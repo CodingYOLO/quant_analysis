@@ -26,9 +26,9 @@ TARGET = {
 CEILING = ("archive", "research", "concept", "flow", "quotes", "etf", "screen_count")
 
 
-def assemble():
+def assemble(*, target=TARGET, ceiling=CEILING):
     files = {}
-    for name, digest in TARGET.items():
+    for name, digest in target.items():
         path = ROOT / name
         if path.resolve() != path or not path.is_file():
             raise ValueError(f"Missing or redirected input: {name}")
@@ -37,7 +37,7 @@ def assemble():
             needle = b"BATCH_MAX: frozenset[str] = frozenset()"
             if raw.count(needle) != 1:
                 raise ValueError("Unexpected default ceiling")
-            selected = b", ".join(json.dumps(s).encode() for s in CEILING)
+            selected = b", ".join(json.dumps(s).encode() for s in ceiling)
             raw = raw.replace(needle, needle[:-1] + b"{" + selected + b"})")
         if sha256(raw).hexdigest() != digest:
             raise ValueError(f"Review changed candidate before staging: {name}")
@@ -46,20 +46,20 @@ def assemble():
     return files
 
 
-def stage():
-    files = assemble()
-    directory = Path(tempfile.mkdtemp(prefix="astock-batch2-"))
+def stage(*, baseline=BASE, target=TARGET, ceiling=CEILING, prefix="astock-batch2-"):
+    files = assemble(target=target, ceiling=ceiling)
+    directory = Path(tempfile.mkdtemp(prefix=prefix))
     for name, raw in files.items():
         dest = directory / "payload" / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         with dest.open("xb") as out:
             out.write(raw)
-        if sha256(dest.read_bytes()).hexdigest() != TARGET[name]:
+        if sha256(dest.read_bytes()).hexdigest() != target[name]:
             raise ValueError("Staging verification failed")
     manifest = {
-        "local_candidate_only": True, "baseline": BASE,
-        "require_absent": sorted(set(TARGET) - set(BASE)), "replace": [ROUTER],
-        "payload": TARGET, "maximum": CEILING, "initial_additions": [],
+        "local_candidate_only": True, "baseline": baseline,
+        "require_absent": sorted(set(target) - set(baseline)), "replace": sorted(set(target) & set(baseline)),
+        "payload": target, "maximum": ceiling, "initial_additions": [],
         "requires_separate_approval": True,
     }
     with (directory / "manifest.json").open("x", encoding="utf-8") as out:

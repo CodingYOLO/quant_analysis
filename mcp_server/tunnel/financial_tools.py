@@ -16,7 +16,7 @@ from mcp_server.tunnel import archive_check, control as c
 from mcp_server.v1 import FACTORS, RULES
 
 SECTORS = frozenset({"research", "concept", "flow"})
-LIMIT = batch_policy.SUPPORTED | {"market", "latest_check", "rules"}
+LIMIT = batch_policy.EXTENDED | {"market", "latest_check", "rules"}
 
 
 def permissions():
@@ -27,6 +27,12 @@ def permissions():
         scopes -= {"etf"}
     if not scopes & {"research", "concept"}:
         scopes -= {"flow"}
+    if "close_industry" not in scopes:
+        scopes -= {"close_flow"}
+    if "screen_count" not in scopes:
+        scopes -= {"screen_candidates"}
+    if "screen_candidates" not in scopes:
+        scopes -= {"screen_changes"}
     return scopes
 
 
@@ -72,11 +78,18 @@ class _Server(MCPServer):
         return tools
 
     async def call_tool(self, name, arguments, context=None):
-        arg = {"get_batch_quotes": "codes", "screen_cached_stocks": "keys"}.get(name)
+        arg = {"get_batch_quotes": "codes", "screen_cached_stocks": "keys",
+               "get_stock_technical": "code"}.get(name)
+        extra = {"screen_cached_stocks":{"candidates", "changes"}, "get_stock_technical":{"bars","indicators"},
+                 "get_sector_rankings":{"weakest","last_close"}, "get_market_overview":{"last_close"}}.get(name,set())
         if (name not in self.exposed or type(arguments) is not dict
-                or set(arguments) != ({arg} if arg else set())):
+                or set(arguments) - extra != ({arg} if arg else set())
+                or any(type(arguments[k]) is not bool for k in extra & arguments.keys())):
             raise ToolError("工具或参数未开放")
-        if arg:
+        if arg == "code":
+            if type(arguments[arg]) is not str or len(arguments[arg]) != 9:
+                raise ToolError("请指定一只股票")
+        elif arg:
             values = arguments[arg]
             if (type(values) is not list or not 1 <= len(values) <= 8
                     or any(type(x) is not str or len(x) > 32 for x in values)
@@ -121,10 +134,13 @@ def build(guard):
             return project(body, now=now())
 
     @server.tool(annotations=readonly, structured_output=True)
-    def get_market_overview() -> dict:
-        """核验网站最近已完成的收盘归档、交易日期和时间。历史回放不代表当前行情。统计数字另需授权。"""
+    def get_market_overview(last_close: bool = False) -> dict:
+        """查询市场涨跌平家数、上涨占比和净上涨家数。last_close=true 指定最近已完成收盘。仅获核验权限时只返回归档回执。"""
         session = window()
         active = initial & permissions()
+        if last_close or ("last_breadth" in active and (session != "market" or "market" not in active)):
+            return run("get_market_overview", "breadth", {"last_breadth"}, lambda api: api.last_close(),
+                       lambda body, now: batch_output.closed(body, {"last_breadth"}, now))
         if session not in active and "latest_check" in active:
             with guard.authorized("get_market_overview", "latest_check",
                                   lambda: "latest_check" in permissions()):
@@ -135,7 +151,8 @@ def build(guard):
         if session is None:
             raise ToolError("当前时段无可用市场统计")
         project = close_breadth.project_close if session == "archive" else breadth_only.project
-        return run("get_market_overview", "breadth", {session}, lambda api: api.market(), project, session)
+        return run("get_market_overview", "breadth", {session}, lambda api: api.market(),
+                   lambda body, now: batch_output.breadth_metrics(project(body, now=now)), session)
 
     if "rules" in initial:
         server.exposed.add("describe_screen_rules")
@@ -150,15 +167,26 @@ def build(guard):
                             timing="盘中用上一已收盘日，收盘后须等目标交易日完整缓存",
                             notice="仅规则说明，未执行筛选，不代表实际命中。")
 
-    if initial & {"research", "concept"}:
+    if initial & {"research", "concept", "close_industry", "close_concept"}:
         server.exposed.add("get_sector_rankings")
 
         @server.tool(annotations=readonly, structured_output=True)
-        def get_sector_rankings() -> dict:
-            """盘中行业或概念等权涨幅前五、上涨比例及样本覆盖。独立授权后可含主动净流入流出估算。"""
-            scopes = initial & permissions() & SECTORS
+        def get_sector_rankings(weakest: bool = False, last_close: bool = False) -> dict:
+            """行业、概念等权涨幅前五，weakest=true 取最弱五组。last_close=true 指定最近收盘。获准时含资金估算或尾盘变化。"""
+            active = initial & permissions()
+            scopes = active & SECTORS
+            closed = active & batch_policy.CLOSE_SECTORS
+            if last_close or (closed and (window() != "market" or not scopes)):
+                if not closed:
+                    raise ToolError("未开放收盘排名")
+                if weakest:
+                    closed = (closed - {"close_flow"}) | {"weakest"}
+                return run("get_sector_rankings", "sector", closed, lambda api: api.research(closed),
+                           lambda body, now: batch_output.closed(body, closed, now))
             if not scopes & {"research", "concept"}:
                 raise ToolError("板块范围未开放")
+            if weakest:
+                scopes = (scopes - {"flow"}) | {"weakest"}
             return run("get_sector_rankings", "sector", scopes, lambda api: api.research(scopes),
                        lambda body, now: batch_output.rankings(body, scopes, now), "market")
 
@@ -178,15 +206,43 @@ def build(guard):
             return run("get_batch_quotes", "quotes", required, lambda api: api.quotes(symbols),
                        lambda body, now: batch_output.quotes(body, symbols, now), "market")
 
+    if initial & batch_policy.DAILY:
+        server.exposed.add("get_stock_technical")
+
+        @server.tool(annotations=readonly, structured_output=True)
+        def get_stock_technical(code: str, bars: bool = False, indicators: bool = True) -> dict:
+            """单股最新已收盘未复权日线。indicators 取 MA、MACD、BOLL、KDJ，bars 另取最近十根日K。两项单独授权。"""
+            try:
+                symbol = batch_output.symbols_for([code], set())[0]
+            except ValueError:
+                raise ToolError("仅限单只 A 股") from None
+            scopes = {key for key, yes in (("daily_bars",bars), ("daily_indicators",indicators)) if yes}
+            if not scopes:
+                raise ToolError("须选择日线或指标")
+            purpose = "daily_both" if len(scopes) == 2 else next(iter(scopes))
+            return run("get_stock_technical", purpose, scopes, lambda api: api.technical(symbol,scopes),
+                       lambda body, now: batch_output.daily(body, symbol, scopes, now))
+
     if "screen_count" in initial:
         server.exposed.add("screen_cached_stocks")
 
         @server.tool(annotations=readonly, structured_output=True)
         def screen_cached_stocks(keys: list[Literal["rps120_ge70", "rps50_ge70", "ma20_up",
-                                                    "above_ma20", "ma_bull_full", "sector_strong"]]) -> dict:
-            """按 1 至 6 条规则同时满足筛选，限全市场 v45 收盘命中数和覆盖。盘中用上一交易日，无名单。"""
+                                                    "above_ma20", "ma_bull_full", "sector_strong"]],
+                                 candidates: bool = False, changes: bool = False) -> dict:
+            """按给定条件的交集执行 v45 筛选。默认只计数。获准后 candidates=true 取前五，另加 changes=true 比较盘中价与前收盘 MA20。"""
             if not 1 <= len(keys) <= len(FACTORS) or len(set(keys)) != len(keys) or not set(keys) <= set(FACTORS):
                 raise ToolError("请选择互异的已开放因子")
+            if changes and not candidates:
+                raise ToolError("盘中观察须明确选择候选")
+            if candidates:
+                required = {"screen_count", "screen_candidates"}
+                if changes:
+                    required.add("screen_changes")
+                return run("screen_cached_stocks", "changes" if changes else "candidates", required,
+                           lambda api: api.screen(mode="factor", keys=keys, view="candidates",
+                                                  limit=5, changes=changes),
+                           lambda body, now: batch_output.candidates(body, keys, now, changes))
             return run("screen_cached_stocks", "count", {"screen_count"},
                        lambda api: api.screen(mode="factor", keys=keys, view="count", limit=1, changes=False),
                        batch_output.count)

@@ -112,11 +112,26 @@ class P0RealAccess(RealSnapshotAccess):
     def market(self) -> dict:
         return self._read_web("/api/mcp/market")
 
+    def last_close(self) -> dict:
+        return self._read_web("/api/mcp/market?view=last_close")
+
+    def technical(self, code, scopes):
+        from mcp_server.batch_output import symbols_for
+        from mcp_server.batch_policy import DAILY
+        if not scopes or not scopes <= DAILY or symbols_for([code], set()) != [code]:
+            raise ValueError("invalid daily selection")
+        return self._read_web("/api/mcp/technical?" +
+                              urllib.parse.urlencode({"code":code,"scope":sorted(scopes)}, doseq=True))
+
     def research(self, scopes=None) -> dict:
-        """Candidate only: the Web route is disabled and no REAL tool is registered."""
+        """Keep live and closed requests disjoint."""
         if scopes is None:
             return self._read_web("/api/mcp/research")
-        if not scopes <= {"research", "concept", "flow"} or not scopes & {"research", "concept"}:
+        from mcp_server.batch_policy import CLOSE_SECTORS
+        live = scopes <= {"research", "concept", "flow", "weakest"} and scopes & {"research", "concept"}
+        closed = (scopes <= CLOSE_SECTORS | {"weakest"} and scopes & {"close_industry", "close_concept"}
+                  and ("close_flow" not in scopes or "close_industry" in scopes))
+        if not live and not closed:
             raise ValueError("invalid sector selection")
         return self._read_web("/api/mcp/research?" +
                               urllib.parse.urlencode({"scope": sorted(scopes)}, doseq=True))

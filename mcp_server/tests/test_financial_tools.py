@@ -244,3 +244,107 @@ def test_approved_access_is_one_short_lived_handle_with_no_copied_secret(tmp_pat
         with tools.website():
             pytest.fail("redirected secret path")
     assert calls == ["opened","closed"]
+
+
+def test_screen_results_are_opt_in_and_restricted_to_codes(env):
+    keys = ["ma20_up"]
+    name = "screen_cached_stocks"
+    env.grant({"screen_count"})
+    count_only = svc.build_service()
+    env.grant({"screen_count","screen_candidates"})
+    for args in (dict(candidates=True),dict(candidates="true"),dict(changes=True)):
+        with pytest.raises(ToolError):
+            call(count_only,name,keys=keys,**args)
+    server = svc.build_service()
+    with pytest.raises(ToolError):
+        call(server,name,keys=keys,candidates=True,changes=True)
+    assert not env.draws and not env.approvals
+    data = screening()
+    data.update(view="candidates")
+    rows = [dict(ts_code=f"60000{i}.SH", matched=[tools.RULES[keys[0]]],
+                 price=SECRET, observation=SECRET) for i in range(5)]
+    data["screen"].update(rows=rows,record_count=len(rows))
+    env.api.screen = lambda **kw: data
+    out = call(server,name,keys=keys,candidates=True)
+    assert "600000.SH" in out and SECRET not in out and "observation" not in out
+    assert env.approvals == [{"purpose":"candidates"}]
+    rows[0]["ts_code"] = rows[1]["ts_code"]
+    with pytest.raises(ValueError):
+        tools.batch_output.candidates(data,keys,env.now)
+
+
+def test_previous_close_is_explicit_and_never_fallback_on_live_failure(env):
+    env.now = NOW.replace(day=22,hour=8)
+    stats = dict(schema="web_close_replay_v1",data_kind="REAL",session="after_close",
+                 trade_date="2026-12-21",as_of="15:00:31",saved_at="15:00:32",live=False,
+                 total=1000,up=600,down=350,flat=50)
+    body = dict(source="Web closed session v1", scopes=["last_breadth"], data_kind="REAL", live=False,
+                trade_date="2026-12-21", required_day="20261221", as_of="2026-12-21T15:00:31+08:00",
+                query_time=env.now.isoformat(),today_open=True,archive=stats)
+    env.grant({"market","last_breadth","close_industry"})
+    server = svc.build_service()
+    env.api.last_close = lambda: body
+    out = call(server,"get_market_overview")
+    assert "historical" in out and "up_percent" in out and "net_advances" in out
+    env.now += timedelta(seconds=5)
+    env.api.research = lambda scopes: dict(body,scopes=sorted(scopes),rankings=dict(
+        industry_strength=[dict(industry="MOCK",n=5,avg_pct=1,up_ratio=.6,coverage_ratio=.5,extra=SECRET)]))
+    out = call(server,"get_sector_rankings")
+    assert "MOCK" in out and "archive" not in out and SECRET not in out and "net_advances" not in out
+    env.now = env.now.replace(hour=10)
+    def outage():
+        raise TimeoutError
+    env.api.market = outage
+    with pytest.raises(ToolError):
+        call(server,"get_market_overview")
+    assert env.draws == 3
+
+
+def test_quote_inconsistent_price_is_not_live():
+    value = batch()
+    value["rows"][0]["quote"]["pct_chg"] = -10
+    out = tools.batch_output.quotes(value,["600001.SH","600002.SH"],NOW)
+    assert not out["available"] and "price" not in str(out["rows"])
+
+
+def test_indicator_grant_never_includes_bars_or_etfs(env):
+    env.grant({"daily_indicators"})
+    server=svc.build_service()
+    name="get_stock_technical"
+    assert name in names(server)
+    for args in (dict(code="510300.SH"),dict(code="600001.SH",bars=True),dict(code="600001.SH",bars=1),
+                 dict(code="600001.SH",indicators=False),dict(code="600001.SH",frequency="D")):
+        with pytest.raises(ToolError):
+            call(server,name,**args)
+    assert not env.draws and not env.approvals
+    def technical(symbol,scopes):
+        assert scopes=={"daily_indicators"}
+        return dict(data_kind="REAL",source="Web Tushare closed daily cache",code=symbol,scopes=sorted(scopes),
+                    frequency="D",adjustment="none",live=False,trade_date="2026-12-18",required_day="20261218",
+                    query_time=env.now.isoformat(),today_open=True,sessions=65,bars=[SECRET],
+                    generated_at="2026-12-18T16:00:00+08:00",indicators=dict(
+                        ma=dict(ma5=2,ma10=2,ma20=2,ma60=3,extra=SECRET),
+                        macd_12_26_9=dict(dif=1,dea=1,hist=0),
+                        boll_20_2=dict(mid=2,upper=3,lower=1),
+                        kdj_9_3_3=dict(k=1,d=1,j=1)))
+    env.api.technical = technical
+    result=call(server,name,code="600001.SH")
+    assert "ma60" in result and "bars" not in result and SECRET not in result
+    assert env.approvals == [{"purpose":"daily_indicators"}]
+
+
+def test_explicit_last_close_and_weak_ranks_never_escalate(env):
+    env.grant({"market","research","flow"})
+    server=svc.build_service()
+    with pytest.raises(ToolError):
+        call(server, "get_market_overview", last_close=True)
+    with pytest.raises(ToolError):
+        call(server, "get_sector_rankings", weakest=True)
+    assert not env.draws and not env.approvals
+    env.grant({"research","flow","weakest"})
+    def fetch(scopes):
+        assert scopes == {"research","weakest"}
+        return dict(sector(),sector_scopes=sorted(scopes))
+    env.api.research = fetch
+    out=call(svc.build_service(),"get_sector_rankings",weakest=True)
+    assert "weakest" in out and "net_yi" not in out

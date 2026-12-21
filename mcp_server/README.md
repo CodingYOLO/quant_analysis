@@ -1,5 +1,16 @@
 # astock-agent 本地 MCP
 
+## 2026-12-22 研究功能候选
+
+用户已确认普通 ChatGPT 能调用归档核验和规则说明。当前没有向该插件新增数字、报价、排名、技术指标或候选。继续走原网站、常驻服务和本人逐次确认，不新增本地展示。以[增量发布清单](../docs/MCP_BATCH2_PLAN_20261221.md)和[按输出核准的范围](../docs/MCP_DATA_AUTHORIZATION_MATRIX_20261221.md)为准。
+
+- get_market_overview 在获准统计范围内计算上涨、下跌、平盘、上涨占比、净上涨家数。可用 last_close 明确选最近已收盘日，查实时失败不得自动补上历史数字。
+- get_sector_rankings 在同一价格样本上按等权涨跌幅取强或弱五组。weakest 单独受控。资金估算采用独立样本。盘后两点仅支持行业，无法从单帧确认连续流入。get_batch_quotes 继续限连续交易、最多八只，ETF 需单独允许。
+- screen_cached_stocks 默认只取命中统计。candidates 额外取按 RPS120 降序、同分代码升序的前五及共同条件。changes 需同时选择候选，给出盘中对前一收盘日 MA20 的相对状态，缺失时保留收盘候选。
+- get_stock_technical 只查一只股票，indicators 和 bars 分开选择。日线不复权，分别提供网站指标和十根日 K 的开高低收。周月、ETF 历史及分钟线尚未接入。
+
+以上为待审批代码的调用约定。未经授权不能通过编辑开关试取数据。技术验收使用 tests/test_mcp_research_delivery.py 与 mcp_server/tests/test_financial_tools.py，普通 ChatGPT 验收需另做真实问答。
+
 ## 统一真实 Tunnel
 
 普通 ChatGPT 已连接 AStock Real，所有真实工具共用 `astock-real`。Codex 本机 `astock_real` 不变。禁止按工具增建隧道。

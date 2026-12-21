@@ -203,7 +203,7 @@ def _research(scopes=frozenset({"research"})) -> dict:
     from app.strategy import realtime_hub as hub
     from mcp_server.research_preview import scoped_rankings
 
-    enabled = sorted(set(scopes) & {"research", "concept", "flow"})
+    enabled = sorted(set(scopes) & {"research", "concept", "flow", "weakest"})
     with _lock:
         cached = _cached(_research_cache, 10)
         if cached is not None and cached["sector_scopes"] == enabled:
@@ -213,7 +213,7 @@ def _research(scopes=frozenset({"research"})) -> dict:
         concepts = (hub._CONCEPT_MAP or {}) if "concept" in scopes else None
         # No per-frame origin in the production history. Never infer continuous flow.
         summary = scoped_rankings(rows, industries, concepts, now_epoch=result["sample_at_epoch"],
-                                  flow="flow" in scopes)
+                                  flow="flow" in scopes, weakest="weakest" in scopes)
         for key, mapping in (("industry", industries), ("concept", concepts)):
             if mapping is not None and not mapping:
                 result["warnings"].append(key + " membership missing")
@@ -401,6 +401,7 @@ def _screen_response(keys, industry, concept, limit, view, changes):
         base["reference"] = "previous closed unadjusted MA20; not a recalculated intraday indicator"
         if (status.get("freshness") != "live" or status.get("market_state") not in
                 {"continuous_am", "continuous_pm"} or base["required_day"] >= now.strftime("%Y%m%d")
+                or base["trade_day_confirmed"] is not True
                 or base["query_time_shanghai"][:10] != now.date().isoformat()):
             base["changes_unavailable"] = "requires continuous trading and verified prior close"
         else:
@@ -420,6 +421,41 @@ def _market_with_archive():
         with _lock:
             return read_close(_cache_dir(), now=now, mock=_WEB_KIND == "MOCK")
     return _market()
+
+
+def _closed_read(scopes):
+    from mcp_server.closed_research import read_research
+    from mcp_server.factor_screen_preview import cached_session
+
+    with _lock:
+        root = _cache_dir()
+        now = datetime.now(SHANGHAI)
+        body = read_research(root, scopes, now=now, mock=_WEB_KIND == "MOCK")
+        after = datetime.now(SHANGHAI)
+        if after.date() != now.date() or cached_session(root, after) != (body["today_open"], body["required_day"]):
+            raise ValueError("Session changed while reading")
+        return body
+
+
+_daily_slot = threading.BoundedSemaphore(1)
+
+
+def _daily_read(code, scopes):
+    from mcp_server.daily_research import read_daily
+    from mcp_server.factor_screen_preview import cached_session
+
+    if not _daily_slot.acquire(blocking=False):
+        raise HTTPException(429, "Daily cache busy")
+    try:
+        cache = _cache_dir()
+        now = datetime.now(SHANGHAI)
+        body = read_daily(cache, code, scopes, now=now, mock=_WEB_KIND == "MOCK")
+        after = datetime.now(SHANGHAI)
+        if now.date() != after.date() or cached_session(cache, after) != (body["today_open"], body["required_day"]):
+            raise ValueError("Session changed while reading")
+        return body
+    finally:
+        _daily_slot.release()
 
 
 def make_router(auth: Callable, *, features=ENABLED, batch_max=BATCH_MAX) -> APIRouter:
@@ -479,28 +515,58 @@ def make_router(auth: Callable, *, features=ENABLED, batch_max=BATCH_MAX) -> API
     if "market" in scopes:
         @router.get("/market")
         async def market(request: Request) -> dict:
+            selected = active()
+            if request.query_params.multi_items() == [("view", "last_close")]:
+                if "last_breadth" not in selected:
+                    raise HTTPException(403, "Closed session scope disabled")
+                throttle("market")
+                return await guarded(selected, _closed_read, {"last_breadth"})
             if request.query_params:
                 raise HTTPException(422, "market accepts no parameters")
             throttle("market")
-            selected = active()
             return await guarded(selected, _market_with_archive if "archive" in selected else _market)
 
-    if registered & {"research", "concept"}:
+    if registered & {"research", "concept", "close_industry", "close_concept"}:
         @router.get("/research")
         async def research(request: Request, scope: list[str] = Query(default=[])) -> dict:
             selected = active()
+            if set(scope) & {"close_industry", "close_concept", "close_flow"}:
+                closed = frozenset(scope)
+                if (len(scope) != len(closed) or set(request.query_params) != {"scope"}
+                        or not closed <= {"close_industry", "close_concept", "close_flow", "weakest"}
+                        or ("close_flow" in closed and "close_industry" not in closed)):
+                    raise HTTPException(422, "invalid close selection")
+                if not closed <= selected:
+                    raise HTTPException(403, "Close scope disabled")
+                throttle("research", 2)
+                return await guarded(selected, _closed_read, closed)
             if not selected & {"research", "concept"}:
                 raise HTTPException(404, "Not Found")
             if set(request.query_params) - {"scope"}:
                 raise HTTPException(422, "unexpected research parameter")
-            requested = frozenset(scope) if scope else selected
-            if scope and (len(scope) != len(requested) or not requested <= {"research", "concept", "flow"}
+            requested = frozenset(scope) if scope else selected - {"weakest"}
+            if scope and (len(scope) != len(requested) or not requested <= {"research", "concept", "flow", "weakest"}
                           or not requested & {"research", "concept"}):
                 raise HTTPException(422, "invalid research scope")
             if not requested <= selected:
                 raise HTTPException(403, "research scope disabled")
             throttle("research")
             return await guarded(selected, _research, requested)
+
+    if registered & {"daily_bars", "daily_indicators"}:
+        @router.get("/technical")
+        async def technical(request: Request, code: str, scope: list[str] = Query(default=[])) -> dict:
+            selected = active()
+            requested = frozenset(scope)
+            if (set(request.query_params) != {"code","scope"} or len(request.query_params.getlist("code")) != 1
+                    or not requested or len(scope) != len(requested)
+                    or not requested <= {"daily_bars","daily_indicators"}
+                    or not code.isascii() or not CODE.fullmatch(code) or not _eligible_quotes([code],False)):
+                raise HTTPException(422, "invalid daily selection")
+            if not requested <= selected:
+                raise HTTPException(403, "Daily scope disabled")
+            throttle("technical", 10)
+            return await guarded(selected, _daily_read, code, requested)
 
     if "quotes" in registered:
         @router.get("/quotes")
@@ -531,7 +597,14 @@ def make_router(auth: Callable, *, features=ENABLED, batch_max=BATCH_MAX) -> API
             if (set(params) - {"mode", "keys", "industry", "concept", "limit", "view", "changes"}
                     or any(len(params.getlist(k)) != 1 for k in set(params) - {"keys"})):
                 raise HTTPException(422, "unexpected screen parameter")
-            if view != screen_view(selected) or changes != ("screen_changes" in selected):
+            if ceiling:
+                # Higher disclosure always requires explicit opt-in at both ends.
+                if (view not in {"count", "candidates"} or "screen_" + view not in selected
+                        or (changes and (view != "candidates" or "screen_changes" not in selected))):
+                    raise HTTPException(403, "screen disclosure scope disabled")
+                if view == "candidates" and limit > 5:
+                    raise HTTPException(422, "at most five candidates")
+            elif view != screen_view(selected) or changes != ("screen_changes" in selected):
                 raise HTTPException(403, "screen disclosure scope disabled")
             if ceiling and (industry or concept):
                 raise HTTPException(403, "Batch count is market-wide only")
