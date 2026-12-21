@@ -86,3 +86,34 @@ def test_candidate_p0_client_builds_only_bounded_read_paths(tmp_path) -> None:
     assert paths == ["/api/mcp/status", "/api/mcp/market",
                      "/api/mcp/history?kind=industry&minutes=15&names=MOCK%E8%A1%8C%E4%B8%9A&limit=16",
                      "/api/mcp/quotes?codes=600001.SH&codes=510300.SH"]
+
+
+@pytest.mark.parametrize("status,payload,error", [
+    (503, b"{}", "HTTP 503"),
+    (200, b"{" * 65537, "exceeded"),
+    (200, b"not-json", "Unexpected"),
+])
+def test_candidate_p0_client_rejects_faults_without_fallback(tmp_path, status, payload, error):
+    env_file = tmp_path / ".env"
+    env_file.write_text("WEB_USERNAME=tester\nWEB_PASSWORD=dummy\n", encoding="utf-8")
+    access = P0RealAccess(port=18764, env_file=env_file)
+
+    class Response:
+        def __init__(self):
+            self.status = status
+        def read(self, size):
+            return payload[:size]
+
+    class Connection:
+        def __init__(self, *_args, **_kwargs):
+            pass
+        def request(self, method, path, headers):
+            assert method == "GET" and path == "/api/mcp/status"
+        def getresponse(self):
+            return Response()
+        def close(self):
+            pass
+
+    with patch("mcp_server.real_access.http.client.HTTPConnection", Connection):
+        with pytest.raises(RuntimeError, match=error):
+            access.status()

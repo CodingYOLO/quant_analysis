@@ -2,6 +2,7 @@
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+import pytest
 
 from app.data.fullpush.snapshot import MarketSnapshot
 from app.strategy import trade_calendar
@@ -109,3 +110,26 @@ def test_market_concurrent_misses_make_one_snapshot_copy(monkeypatch):
         results = list(pool.map(lambda _: mcp_readonly._market(), range(8)))
     assert copies == [1]
     assert all(result == results[0] for result in results)
+
+
+def test_market_failure_does_not_poison_cache(monkeypatch):
+    import pandas as pd
+    from app.strategy import realtime_hub as hub
+
+    attempts = []
+    class Snapshot:
+        def to_df(self):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise RuntimeError("MOCK snapshot copy failed")
+            return pd.DataFrame()
+
+    monkeypatch.setattr(hub, "snapshot", lambda: Snapshot())
+    monkeypatch.setattr(hub, "_IND_MAP", {})
+    monkeypatch.setattr(hub, "_CONCEPT_MAP", {})
+    monkeypatch.setattr(mcp_readonly, "_status", lambda: {"data_kind": "MOCK"})
+    monkeypatch.setattr(mcp_readonly, "_market_cache", (0.0, {}))
+    with pytest.raises(RuntimeError, match="MOCK snapshot"):
+        mcp_readonly._market()
+    assert mcp_readonly._market()["overview"]["stock_count"] == 0
+    assert len(attempts) == 2

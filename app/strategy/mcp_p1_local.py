@@ -1,0 +1,161 @@
+"""P1 K-line/indicator preview: local or injected bars only, no provider or network.
+
+No route or REAL MCP Tool imports this module yet. All callers must label synthetic
+inputs MOCK and must verify upstream AI-transfer permission before real exposure.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from pathlib import Path
+from typing import Callable
+
+import pandas as pd
+
+from app.data.kline_loader import apply_qfq
+from app.factors import core as factors
+from app.strategy.stock_profile import _resample_ohlc
+
+
+CODE = re.compile(r"\d{6}\.(?:SH|SZ|BJ)\Z")
+DATE = re.compile(r"\d{8}\Z")
+FREQUENCIES = {"D": None, "W": "W-FRI", "M": "ME"}
+OHLC = ("open", "high", "low", "close")
+MAX_SYMBOLS = 5
+MAX_OUTPUT_BARS = 120
+
+
+def exact_cache_bars(cache_root: Path, symbol: str, start: str, end: str,
+                     *, adjustment: str) -> tuple[pd.DataFrame | None, pd.DataFrame | None]:
+    """Read only existing Tushare stock cache files; no mkdir, provider, or fallback."""
+    _validate_symbol_date(symbol, start, end)
+    from app.strategy.realtime_hub import _is_a_stock
+    if not _is_a_stock(symbol):
+        raise ValueError("stock daily cache is not an ETF or index source")
+    if adjustment not in ("none", "qfq"):
+        raise ValueError("adjustment must be none or qfq")
+    key = f"{symbol}_{start}_{end}.parquet"
+    daily_path = cache_root / "tushare_stock_daily" / key
+    if not daily_path.is_file():
+        return None, None
+    daily = pd.read_parquet(daily_path)
+    if adjustment == "none":
+        return daily, None
+    adj_path = cache_root / "tushare_stock_adj" / key
+    return daily, pd.read_parquet(adj_path) if adj_path.is_file() else None
+
+
+def _validate_symbol_date(symbol: str, start: str, end: str) -> None:
+    if not CODE.fullmatch(symbol) or not DATE.fullmatch(start) or not DATE.fullmatch(end) or start > end:
+        raise ValueError("use canonical symbol and ordered YYYYMMDD dates")
+
+
+def _validated_daily(daily: pd.DataFrame) -> pd.DataFrame:
+    if not isinstance(daily, pd.DataFrame) or daily.empty:
+        raise ValueError("daily bars unavailable")
+    required = {"trade_date", *OHLC, "vol"}
+    if not required <= set(daily.columns):
+        raise ValueError("daily bars missing required columns")
+    frame = daily.copy()
+    frame["trade_date"] = frame["trade_date"].astype(str)
+    if frame["trade_date"].duplicated().any() or not frame["trade_date"].map(lambda x: bool(DATE.fullmatch(x))).all():
+        raise ValueError("daily dates must be unique YYYYMMDD values")
+    frame = frame.sort_values("trade_date").reset_index(drop=True)
+    for col in (*OHLC, "vol"):
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+        if frame[col].isna().any() or not frame[col].map(math.isfinite).all():
+            raise ValueError("daily bars contain missing or nonfinite OHLCV")
+    if ((frame["low"] > frame[["open", "close", "high"]].min(axis=1)) |
+            (frame["high"] < frame[["open", "close", "low"]].max(axis=1)) |
+            (frame[list(OHLC)] <= 0).any(axis=1) | (frame["vol"] < 0)).any():
+        raise ValueError("daily OHLCV bounds are inconsistent")
+    return frame
+
+
+def _qfq_or_error(daily: pd.DataFrame, adj: pd.DataFrame | None) -> pd.DataFrame:
+    if not isinstance(adj, pd.DataFrame) or adj.empty or not {"trade_date", "adj_factor"} <= set(adj.columns):
+        raise ValueError("complete adjustment factors required for qfq")
+    clean_adj = adj.drop_duplicates("trade_date").copy()
+    clean_adj["trade_date"] = clean_adj["trade_date"].astype(str)
+    factors_by_day = clean_adj.set_index("trade_date")["adj_factor"]
+    matched = pd.to_numeric(daily["trade_date"].map(factors_by_day), errors="coerce")
+    if matched.isna().any() or (matched <= 0).any():
+        raise ValueError("qfq factor coverage incomplete; no raw-price fallback")
+    return apply_qfq(daily, adj)
+
+
+def _last_number(series: pd.Series) -> float | None:
+    value = series.iloc[-1]
+    return round(float(value), 4) if pd.notna(value) and math.isfinite(float(value)) else None
+
+
+def indicator_snapshot(bars: pd.DataFrame) -> dict:
+    """Reuse existing project MA/MACD/KDJ formulas; add standard BOLL 20/2."""
+    close = bars["close"].astype(float).reset_index(drop=True)
+    high = bars["high"].astype(float).reset_index(drop=True)
+    low = bars["low"].astype(float).reset_index(drop=True)
+    ma_values = {f"ma{window}": _last_number(factors.ma(close, window)) for window in (5, 10, 20, 60)}
+    macd = factors.macd(close)
+    kdj = factors.kdj(close, high, low)
+    mid = factors.ma(close, 20)
+    sigma = close.rolling(20, min_periods=20).std(ddof=0)
+    return {"ma": ma_values,
+            "macd_12_26_9": {key: _last_number(macd[key]) for key in ("dif", "dea", "hist")},
+            "boll_20_2": {"mid": _last_number(mid), "upper": _last_number(mid + 2 * sigma),
+                          "lower": _last_number(mid - 2 * sigma)},
+            "kdj_9_3_3": ({key: _last_number(kdj[key]) for key in ("k", "d", "j")}
+                           if len(close) >= 9 else {"k": None, "d": None, "j": None}),
+            "warmup_bars": {"ma60": 60, "macd": 34, "boll": 20, "kdj": 9}}
+
+
+def build_local_kline(symbol: str, asset_type: str, daily: pd.DataFrame | None,
+                      adj: pd.DataFrame | None, *, frequency: str, adjustment: str,
+                      closed_through: str | None = None, output_bars: int = MAX_OUTPUT_BARS) -> dict:
+    """Build bounded D/W/M bars and latest indicators from supplied rows only."""
+    if not CODE.fullmatch(symbol) or asset_type not in ("stock", "ETF"):
+        raise ValueError("invalid symbol or asset type")
+    if frequency not in FREQUENCIES or adjustment not in ("none", "qfq") or not 1 <= output_bars <= MAX_OUTPUT_BARS:
+        raise ValueError("invalid frequency, adjustment or output limit")
+    if asset_type == "ETF" and adjustment != "none":
+        raise ValueError("ETF adjustment requires a verified fund-specific factor source")
+    if closed_through is not None and not DATE.fullmatch(closed_through):
+        raise ValueError("closed_through must be YYYYMMDD")
+    if daily is None:
+        return {"data_kind": "MOCK", "symbol": symbol, "asset_type": asset_type,
+                "available": False, "reason": "no authorized cache or injected bars"}
+    frame = _validated_daily(daily)
+    if adjustment == "qfq":
+        frame = _qfq_or_error(frame, adj)
+    rule = FREQUENCIES[frequency]
+    if rule:
+        frame = _resample_ohlc(frame, rule)
+    selected = frame.tail(output_bars)
+    items = [{"period_end": str(row["trade_date"]),
+              **{col: round(float(row[col]), 4) for col in OHLC},
+              "vol": round(float(row["vol"]), 4)} for _, row in selected.iterrows()]
+    latest_date = str(daily["trade_date"].astype(str).max())
+    return {"data_kind": "MOCK", "symbol": symbol, "asset_type": asset_type,
+            "available": True, "frequency": frequency, "adjustment": adjustment,
+            "bars": items, "record_count": len(items), "source_daily_last_date": latest_date,
+            "closed_through": closed_through,
+            "last_bar_closed": bool(closed_through and frequency == "D" and latest_date <= closed_through),
+            "period_close_note": "weekly/monthly last period is unconfirmed without an exchange calendar" if rule else None,
+            "indicators": indicator_snapshot(frame),
+            "caliber": "reuse app.factors.core MA/MACD/KDJ and stock_profile D/W/M resampling; BOLL uses 20 bars, population std, 2 sigma"}
+
+
+def batch_local_indicators(symbols: list[str], load: Callable[[str], tuple[str, pd.DataFrame | None, pd.DataFrame | None]],
+                           *, frequency: str, adjustment: str, closed_through: str | None = None) -> dict:
+    """Up to five injected symbols, no fallback fetch; preserve individual gaps."""
+    if not 1 <= len(symbols) <= MAX_SYMBOLS or len(set(symbols)) != len(symbols) or any(
+            not CODE.fullmatch(symbol) for symbol in symbols):
+        raise ValueError("use 1..5 distinct canonical symbols")
+    rows = []
+    for symbol in symbols:
+        asset_type, daily, adj = load(symbol)
+        rows.append(build_local_kline(symbol, asset_type, daily, adj, frequency=frequency,
+                                      adjustment=adjustment, closed_through=closed_through,
+                                      output_bars=1))
+    return {"data_kind": "MOCK", "rows": rows, "record_count": len(rows),
+            "note": "local preview; loader must not fetch or write"}

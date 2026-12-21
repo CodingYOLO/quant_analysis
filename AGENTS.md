@@ -37,5 +37,6 @@
 - MCP 新增或修改工具时同步更新 `mcp_server/capabilities.json`、README、审计/验收记录和 Handoff；目录仅将已经实现且验证的能力标为开放。市场状态、盘中时效、复权及估算口径必须有来源证据，未知时明示未知。
 - P0 本地 MOCK 合同位于 `mcp_server/p0_preview.py`，仅供未上线功能的响应与边界测试；不得因为本地测试通过就将其登记为 `astock_real` 已开放工具。生产现有 `/api/realtime/raw` 仅按已授权单股低频验证；市场聚合、历史和真实批量须先核准窄只读接口、数据转传授权和负载，再于非交易时段取得部署批准。盘中严禁生产改文件、重启、重负载查询或干扰采集。
 - P0 候选网站路由代码位于 `app/web/mcp_readonly.py`，已在本地 `app/web/main.py` 注册，仅待非交易时段另行批准后才可精准部署。路由是否存在于本地代码不代表生产已经发布；`P0RealAccess` 也尚未注册为 REAL MCP Tools。概念映射缓存缺失、交易日历未加载或 ETF 无快照时必须明确返回未知/缺失。数据许可状态以 `docs/MCP_DATA_AUTHORIZATION_MATRIX_20261221.md` 为准。
+- P1 本地多周期 K 线/指标预览位于 `app/strategy/mcp_p1_local.py`，当前只标 MOCK；个股仅允许精确缓存命中，ETF 仅接受经确认来源的注入日线，复权因子缺失不得静默回退。MA/MACD/KDJ 复用 `app.factors.core`，周/月复用既有重采样；BOLL 新增口径须在开放前验证。供应商许可询问文案见 `docs/MCP_VENDOR_AUTHORIZATION_REQUESTS_20261221.md`，未经许可不注册 REAL Tools。
 - 当前开发优先级为 Mac 本地 MCP 对现有网站真实金融数据的安全只读接入；复用已有生产服务和已购买数据，不新增 VPS、域名、公网端口或费用。GitHub 的历史差异不阻塞该工作，但后续正式开发仍须按上述方案完成 GitHub 增量备份。
 - 额外费用、敏感配置、破坏性操作、重大架构调整和超出既定范围的生产操作需要单独批准。当前阶段的具体授权以用户任务为准。

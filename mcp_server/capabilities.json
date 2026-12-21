@@ -1,5 +1,5 @@
 {
-  "catalog_version": "2026-12-21-p0b-candidate-routes",
+  "catalog_version": "2026-12-21-p1-local-preview",
   "scope": "astock_real local STDIO service; this catalog is metadata only",
   "enabled_tools": [
     {
@@ -30,7 +30,8 @@
     {"priority": "P0", "capability": "index quote", "reason": "candidate Web paths may access Sina or Tushare; no side-effect-free source and timestamp validation"},
     {"priority": "P0", "capability": "intraday rolling history", "reason": "candidate bounded memory-only Web route and local client only; not deployed; deque has less than 60 minutes actual coverage"},
     {"priority": "P0", "capability": "batch stocks and ETF quotes", "reason": "candidate authenticated eight-code Web route and local client only; not deployed; ETF coverage and AI-transfer permission unverified"},
-    {"priority": "P1", "capability": "multiperiod K-line, indicators and screening", "reason": "adjustment, cache miss and screen-history writes need isolation"},
+    {"priority": "P1", "capability": "stock/ETF D-W-M K-line and batch MA/MACD/BOLL/KDJ", "reason": "MOCK-tested local module only; stock exact-cache reader has no fallback; real ETF source, AI-transfer permission and production API unverified"},
+    {"priority": "P1", "capability": "screening and multicyle trend comparison", "reason": "screen writes history and may cold-build factors; read-only factor-table view and adjustment consistency pending"},
     {"priority": "P2", "capability": "fundamentals, chip, margin and research datasets", "reason": "permissions, data caliber, cold-fetch and personal-data checks pending"},
     {"priority": "P3", "capability": "persistent monitoring or alerts", "reason": "not part of on-demand MCP; needs separate design and approval"}
   ],

@@ -12,3 +12,9 @@
 | 多周期趋势比较 | `stock_profile.py` 已有多周期结构描述 | 建议对同一调整口径、同一数据截止日的 D/W/M K 纯函数汇总；缺周期或样本不足明示，不用 LLM 补值 |
 
 P1 建议顺序：先把缓存命中、复权和时间质量合同做成纯函数与 MOCK 测试；再接只读缓存视图；逐类完成供应商 AI 转传授权后才注册 REAL Tool。任何新付费分钟权限、冷回源、LLM 调用都不在默认查询路径。现阶段未进行新的真实付费接口调用。
+
+## 2026-12-21 本地实现进展
+
+`app/strategy/mcp_p1_local.py` 已实现只接受注入日线的个股/ETF D/W/M K 线及最新 MA5/10/20/60、MACD(12,26,9)、BOLL(20,2)、KDJ(9,3,3)，批量最多 5 只、每只最多 120 根输出。MA/MACD/KDJ 直接调用 `app.factors.core`，周/月直接调用 `stock_profile._resample_ohlc`；BOLL 为新增纯计算，使用总体标准差 `ddof=0`。因子未预热时返回空值，不冒充可用指标。ETF 仅以注入的 MOCK 日线验证计算，不把股票缓存当 ETF 真实数据源。
+
+个股缓存读取器只读 `data_cache/tushare_stock_daily/<code>_<start>_<end>.parquet` 和匹配的 `tushare_stock_adj` 精确路径；未命中返回缺失，不构建 `CompositeProvider`，不创建目录，不触发 `cached_daily` 的付费回源。前复权前必须逐日核对因子完整且为正，缺失就报错，不沿用 `apply_qfq` 原有的静默原价回退。周/月最后一根在无交易日历证明时标为未确认完整。测试均为合成数据，**未注册 REAL Tool，未读取真实付费 K 线**。
