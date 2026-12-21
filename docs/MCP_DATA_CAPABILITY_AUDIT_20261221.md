@@ -2,17 +2,17 @@
 
 ## 全网站金融功能覆盖矩阵与路线图
 
-2026-12-21 V1 候选版。按业务问题分 57 行。已开放 1 行，部分开放 1 行，已开发待部署 7 行，尚未开发 27 行，授权阻塞 14 行，不适合开放 7 行。前两行共享单股链路，只有 1 个金融工具，另有静态目录。即使四个候选工具全部通过，仍有 41 行待开发或优先核权，另外 7 行隔离。八个综合场景通过 0 项。分组不代表工作量，不按路由数计算用户覆盖率。
+2026-12-21 17:40 更新，按用户可用的 MCP 能力统计。按业务问题分 57 行。已开放 1 行，部分开放 1 行，网站已部署但 MCP 未开放 1 行，已开发待部署 6 行，尚未开发 27 行，授权阻塞 14 行，不适合开放 7 行。前两行共享单股链路，只有 1 个金融工具，另有静态目录。即使四个候选工具全部通过，仍有 41 行待开发或优先核权，另外 7 行隔离。八个综合场景通过 0 项。分组不代表工作量，不按路由数计算用户覆盖率。
 
-核对本地与生产一致的 main.py、share.py、guba_audit/router.py，按方法和路径枚举 251 条业务路由（201 GET、50 POST），均已归入下表。静态资源、框架文档和未上线的 /api/mcp 路由另计。相同路径可支持多个场景。未逐一在生产调用。已开发待部署指本地候选，另有许可和验收条件。尚未开发包括只有算法或预览的项目。授权阻塞指优先厘清数据许可。待核表示第三方传输许可仍需核实。幕指幕数据，T 指 TuShare。除明确写 POST 外均为 GET。写接口只用于定位能力。
+发布前核对 main.py、share.py、guba_audit/router.py，按方法和路径枚举 251 条业务路由（201 GET、50 POST），均已归入下表。静态资源和框架文档另计。独立路由模块另增两个网站内部鉴权 GET，/api/mcp/status 提供时效，/api/mcp/market 提供广度。相同路径可支持多个场景。未逐一在生产调用。已开发待部署指本地候选，另有许可和验收条件。尚未开发包括只有算法或预览的项目。授权阻塞指优先厘清数据许可。待核表示第三方传输许可仍需核实。幕指幕数据，T 指 TuShare。除明确写 POST 外均为 GET。写接口只用于定位能力。
 
-03–09 为第一批。market 对应 get_market_overview，research 对应 get_sector_rankings，quotes 对应 get_batch_quotes，screen 对应 screen_cached_stocks。concept 与 etf 为额外范围。第二批补滚动、详细行情、多周期技术、筹码及风险。第三批接入其余可用策略、归因、财务、宏观和完整复盘。分钟数据独立验证后接入。各批次遵循[时效与发布验收](MCP_P0_DEPLOY_PLAN_20261221.md)及[来源授权矩阵](MCP_DATA_AUTHORIZATION_MATRIX_20261221.md)。普通 ChatGPT 已于 17:09 完成[独立 MOCK 验收](CHATGPT_DESKTOP_MCP_20261221.md)，两种模拟工具共五次调用，含空白新对话自动选择。真实接入和八项真实验收进度不变。[仅广度的 ChatGPT 入口](MCP_P0_DEPLOY_PLAN_20261221.md#market-only)已在本地使用合成内存快照验证，默认关闭，生产路由不存在。
+03–09 为第一批。market 对应 get_market_overview，research 对应 get_sector_rankings，quotes 对应 get_batch_quotes，screen 对应 screen_cached_stocks。concept 与 etf 为额外范围。第二批补滚动、详细行情、多周期技术、筹码及风险。第三批接入其余可用策略、归因、财务、宏观和完整复盘。分钟数据独立验证后接入。各批次遵循[时效与发布验收](MCP_P0_DEPLOY_PLAN_20261221.md)及[来源授权矩阵](MCP_DATA_AUTHORIZATION_MATRIX_20261221.md)。普通 ChatGPT 已于 17:09 完成[独立 MOCK 验收](CHATGPT_DESKTOP_MCP_20261221.md)，两种模拟工具共五次调用，含空白新对话自动选择。真实接入和八项真实验收进度不变。[仅广度的 ChatGPT 入口](MCP_P0_DEPLOY_PLAN_20261221.md#market-only)已在本地使用合成内存快照验证，Mac 入口默认关闭。网站内部路由已发布，盘后缺样本保护已核，盘中恢复和同样本核验待完成。
 
 | 功能 | 实际状态及许可 | 网站入口 | 来源、缓存或模块 | 接入方案 | 自然语言验收要点 |
 |---|---|---|---|---|---|
 | 01 单股快照 | 已开放 · 原范围 | `/api/realtime/raw` | 幕 L1 或新浪兜底，Web 内存 | 现有 get_real_stock_snapshot 单代码，复核逐股源及转传边界 | 查询单股时返回行情时刻及陈旧标记 |
 | 02 原始批量接口 | 部分开放 · 原范围 | `/api/realtime/raw` | 同一接口支持多代码 | 当前仅单股白名单，禁止循环替代全市场 | 两只证券应明确当前限制 |
-| 03 市场概览与广度 | 已开发待部署 · 待核 | `/api/realtime/board` `/realtime` | 幕，MarketSnapshot | market 排除混源及过期，未核实总成交额留空 | 涨跌平缺失之和等于入样数 |
+| 03 市场概览与广度 | 网站已部署 · MCP 未开放，转传待核 | `/api/realtime/board` `/realtime` | 幕，MarketSnapshot | market 排除混源及过期，未核实总成交额留空 | 涨跌平之和等于入样数，剔除项另计，空样本不报涨跌比例 |
 | 04 行业强度及主动资金 | 已开发待部署 · 待核 | `/api/realtime/board` | 幕＋T 申万，realtime_fund | research 按均涨和估算净额分别排序 | 前五行业及流出榜附样本数 |
 | 05 概念强度及主动资金 | 已开发待部署 · 待核 | `/api/realtime/board` | 幕＋T 同花顺成员缓存 | research + concept，按网站规则去重叠 | 缺映射时不生成题材榜 |
 | 06 批量股票行情 | 已开发待部署 · 待核 | `/api/realtime/raw` | 幕，Web 内存 | quotes 单次最多八只，检查各自时间 | 验证正常、缺失及过期混合批次 |
@@ -141,7 +141,7 @@
 
 | 用户场景 / 验收问题 | 现有网站数据与计算 | MCP 工具及生产只读接口 | 当前证据 / 状态 | 发布前置条件与批次 |
 | --- | --- | --- | --- | --- |
-| 1 今天市场整体强弱 | `MarketSnapshot` 内存、`realtime_fund.sector_board`、广度/成交聚合 | 本地候选 `P0RealAccess.market/research` → `/api/mcp/market`、`/research` | 本地 MOCK 汇总与网站纯函数排名一致；线上仅单股，**未通过** | 真实样本覆盖、量额单位、鉴权/负载、AI 转传许可；第一批 |
+| 1 今天市场整体强弱 | `MarketSnapshot` 内存、`realtime_fund.sector_board`、广度/成交聚合 | 网站内部 `/api/mcp/market` 已上线，research 仍关闭 | 盘后已验证缺样本时不可用，真实 MCP 仅单股，**未通过** | 真实样本覆盖、量额单位、鉴权/负载、AI 转传许可；第一批 |
 | 2 最强五板块 | 申万行业与缓存概念映射、`sector_board` / `concept_flow_ranking` | 候选 `/api/mcp/research` 返回限量强度与资金榜 | 本地 MOCK 通过；概念映射缓存缺失则无概念榜；**未通过** | 真实板块成分及覆盖核对、概念重叠说明；第一批 |
 | 3 持续流入与兑现 | Web `_SECTOR_HISTORY` 最多 64 帧约 32 分钟、L1 内外盘估算 | 候选 `/api/mcp/history` 与 `/research` | MOCK 能保留时间点并提示缺口；不代表完整盘中连续性；**未通过** | 真实历史覆盖、重启缺口、估算口径校验；第一批 |
 | 4 相对强势个股 | v45 因子表、RPS/涨幅；Web 内存快照 | 本地候选 `P0RealAccess.screen` → `/api/mcp/screen`，随后批量 `/quotes` | 生产现有缓存元数据 20261218、5578 行/189 列；未读生产行；MOCK 测试通过；**未通过** | 缓存时效与字段、全市场覆盖、只读筛选负载、授权；第一批 |

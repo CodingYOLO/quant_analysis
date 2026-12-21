@@ -49,15 +49,15 @@ CLI 实测成功调用 MOCK、REAL 快照和静态能力目录工具。桌面端
 
 已用一只 A 股在交易时段低频验证现有真实单股链路：上游行情时间连续推进，约 1–2 秒延迟；与同源网站原始只读接口字段及涨跌幅计算一致。此结果不能外推到全市场或 ETF。详见 [`docs/MCP_P0_LOCAL_CONTRACT_20261221.md`](../docs/MCP_P0_LOCAL_CONTRACT_20261221.md)。
 
-`p0_preview.py` 是**未连接生产、未注册为 REAL MCP Tools** 的本地 MOCK 输入合同，覆盖市场状态/来源新鲜度、市场广度、L1 主动资金估算、板块资金、有限盘中历史和最多 8 只代码的快照白名单。测试命令仍为上方 `pytest`；`capabilities.json` 将这些能力继续列在 `not_enabled`。下一步需核准供应商转传许可及生产窄只读接口，非交易时段获批后才部署。普通 ChatGPT 桌面对话与 Codex 使用本地 STDIO 的区别见 [`docs/CHATGPT_DESKTOP_MCP_20261221.md`](../docs/CHATGPT_DESKTOP_MCP_20261221.md)。
+`p0_preview.py` 提供共用纯计算函数，网站已复用时钟和广度部分。本地 MOCK 测试覆盖市场状态/来源新鲜度、市场广度、L1 主动资金估算、板块资金、有限盘中历史和最多 8 只代码的快照白名单。测试命令仍为上方 `pytest`；`capabilities.json` 将这些能力继续列在 `not_enabled`。对外开放前仍需核准实际传输范围并完成盘中验收。普通 ChatGPT 桌面对话与 Codex 使用本地 STDIO 的区别见 [`docs/CHATGPT_DESKTOP_MCP_20261221.md`](../docs/CHATGPT_DESKTOP_MCP_20261221.md)。
 
-后续已在本地加入候选网站只读路由 `app/web/mcp_readonly.py` 和固定路径客户端 `P0RealAccess`，但**生产未部署、真实 MCP Tools 未注册**。候选接口包括状态、市场/行业与缓存概念聚合、有限历史及最多 8 只代码；交易日历缓存缺失返回未知，概念映射缓存缺失返回空，ETF 覆盖未验证。部署文件、授权闸门、鉴权与回滚见 [`docs/MCP_P0_DEPLOY_PLAN_20261221.md`](../docs/MCP_P0_DEPLOY_PLAN_20261221.md)。
+2026-12-21 17:40，网站 `app/web/mcp_readonly.py` 仅启用内部鉴权 GET `/api/mcp/status` 与 `/api/mcp/market`。网站副本开关仅含 market。本地客户端 `P0RealAccess` 未开启新工具。盘后空快照时只报告不可用，交易日历缺失返回未知。板块、批量、历史和筛选未开放。部署文件、授权闸门、鉴权与回滚见 [`docs/MCP_P0_DEPLOY_PLAN_20261221.md`](../docs/MCP_P0_DEPLOY_PLAN_20261221.md)。
 
 P1 个股/ETF 多周期 K 线及批量指标的本地 MOCK 计算层位于 `app/strategy/mcp_p1_local.py`，只复用精确或单个覆盖日期区间的现有个股日线缓存，或显式注入日线；不回源、不把股票缓存用于 ETF。此模块尚未通过网站 API 或 REAL MCP 对外开放，详见 [`docs/MCP_P1_DESIGN_20261221.md`](../docs/MCP_P1_DESIGN_20261221.md)。供应商询问草稿见 [`docs/MCP_VENDOR_AUTHORIZATION_REQUESTS_20261221.md`](../docs/MCP_VENDOR_AUTHORIZATION_REQUESTS_20261221.md)。
 
 ## 2026-12-21 下一阶段增量
 
-默认 `ENABLED` 仍为空。重建本地进程后，原 `get_data_capabilities` 的 `rule_reference` 可直接解释六个网站内置条件，无需生产更新。独立 `describe_screen_rules` 的 `rules` 开关只读项目定义。规则说明不表明行情或选股已经开放。合成测试经隔离服务注入，无需改用户配置。
+Mac 和 Git 备份中的默认 `ENABLED` 仍为空。重建本地进程后，原 `get_data_capabilities` 的 `rule_reference` 可直接解释六个网站内置条件，无需生产更新。独立 `describe_screen_rules` 的 `rules` 开关只读项目定义。规则说明不表明行情或选股已经开放。合成测试经隔离服务注入，无需改用户配置。
 
 | 候选 | 独立开关与边界 |
 |---|---|
