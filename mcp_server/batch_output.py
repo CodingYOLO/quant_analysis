@@ -6,6 +6,8 @@ import re
 from mcp_server.freshness import tick_evidence
 from mcp_server.p0_preview import SHANGHAI, market_state
 
+ETF_CODES = frozenset({"510300.SH", "159915.SZ", "588000.SH"})
+
 
 def _require(condition):
     if not condition:
@@ -38,8 +40,7 @@ def symbols_for(codes, scopes):
     for code in codes:
         stock = re.fullmatch(r"(?:(?:600|601|603|605|688|689)[0-9]{3}\.SH|"
                              r"(?:000|001|002|003|300|301)[0-9]{3}\.SZ|(?:4|8|920)[0-9]+\.BJ)", code)
-        _require(len(code) == 9 and (stock or ("etf" in scopes and code in
-                                              {"510300.SH","159915.SZ","588000.SH"})))
+        _require(len(code) == 9 and (stock or ("etf" in scopes and code in ETF_CODES)))
     return codes
 
 
@@ -74,6 +75,8 @@ def rankings(body, scopes, now):
              and now.timestamp()-latest <= 15 and
              market_state(datetime.fromtimestamp(oldest, SHANGHAI), True)["market_state"] == result["market_state"])
     result.update(sampled_at=datetime.fromtimestamp(sample, SHANGHAI).isoformat(),
+                  oldest_at=datetime.fromtimestamp(oldest, SHANGHAI).isoformat(),
+                  newest_at=datetime.fromtimestamp(latest, SHANGHAI).isoformat(),
                   live=True, history=False, membership_date=None, sector_scopes=sorted(enabled))
     summary = body["research"]
     fields = {}
@@ -106,9 +109,15 @@ def rankings(body, scopes, now):
                 outputs.append(output)
             fields[key] = outputs
     if "flow" in enabled:
-        result["flow_note"] = "Estimated active net in 100 million CNY. No institutional or continuous-flow inference."
+        evidence = summary.get("coverage", {})
+        valid, recent = evidence.get("valid_flow_rows"), evidence.get("recent_quote_rows")
+        if valid is not None or recent is not None:
+            _require(type(valid) is int and type(recent) is int and 0 <= valid <= recent <= 10000)
+            result["flow_coverage"] = dict(valid=valid, sampled=recent)
+        result["flow_note"] = ("Estimated active net in 100 million CNY assuming 100 shares per lot. "
+                               "Use each ranking's sample size. No institutional or continuous-flow inference.")
     return dict(result, available=any(fields.values()), rankings=fields,
-                note="Equal-weight percentage changes. Concepts can overlap. At least three samples per group.")
+                note="Equal-weight percent change. Membership date unknown. Concepts may overlap. Min 3 per group.")
 
 
 def count(body, now):
@@ -141,4 +150,6 @@ def count(body, now):
     total, complete, matched = [info["coverage"][k] for k in ("factor_rows","complete_rows","factor_matches")]
     _require(all(type(n) is int for n in (total,complete,matched)) and 0 <= matched <= complete <= total)
     return dict(base, available=True, factor_date=actual, generated_at=generated.isoformat(),
+                time_basis="File modification time, closed daily factors only",
+                checked_at=local.isoformat(timespec="seconds"),
                 factor_rows=total, complete_rows=complete, count=matched)

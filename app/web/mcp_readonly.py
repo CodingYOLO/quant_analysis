@@ -1,7 +1,10 @@
 """Authenticated V1 reads. Financial routes are opt-in per approved release."""
 from __future__ import annotations
 
+import hashlib
 import math
+import os
+import stat
 import threading
 import time
 from datetime import datetime, timezone
@@ -237,7 +240,14 @@ def _quotes(codes: list[str], etf=False) -> dict:
     if not _eligible_quotes(normalized, etf):
         raise HTTPException(422, "instrument outside batch scope")
     data, external = hub.snapshot().read_l1(normalized)
-    batch = batch_quotes(normalized, lambda code: None if code in external else data.get(code))
+    def eligible(code):
+        row = data.get(code)
+        if (code in external or not isinstance(row, dict) or row.get("ts_code", code) != code
+                or row.get("suspended") or ("vol" in row and (not _valid(row["vol"]) or row["vol"] <= 0))):
+            return None
+        return row
+
+    batch = batch_quotes(normalized, eligible)
     now = time.time()
     for item in batch["rows"]:
         q = item["quote"] or {}
@@ -266,6 +276,38 @@ def _quotes(codes: list[str], etf=False) -> dict:
             "units": "CNY per share or fund unit, unadjusted, change in percent", **batch}
 
 
+def _metadata(st):
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _partition_signature(path):
+    """A writer can reuse an inode, length and mtime. Check bounded contents too."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= 32 * 1024**2:
+            raise ValueError("invalid cache partition")
+        digest = hashlib.sha256()
+        remaining = before.st_size
+        while remaining:
+            block = source.read(min(remaining, 256 * 1024))
+            if not block:
+                raise ValueError("truncated cache partition")
+            digest.update(block)
+            remaining -= len(block)
+        if _metadata(before) != _metadata(os.fstat(fd)):
+            raise ValueError("cache partition changed")
+    return _metadata(before), digest.digest()
+
+
+def _screen_signature(files):
+    signatures = tuple(_partition_signature(p) for p in files)
+    # Detect replacement of the first file while fingerprinting the second.
+    if any(_metadata(path.lstat()) != sig[0] for path, sig in zip(files, signatures)):
+        raise ValueError("cache pair changed")
+    return signatures
+
+
 def _screen(keys, industry, concept, limit):
     global _screen_cache
     from app.strategy import realtime_hub as hub
@@ -281,15 +323,12 @@ def _screen(keys, industry, concept, limit):
     root = _cache_dir()
     files = [root / "factor_table" / f"{required}_v45.parquet",
              root / "tushare_daily" / f"{required}.parquet"]
-    def fingerprint():
-        return tuple((st.st_ino, st.st_mtime_ns, st.st_size) for st in (p.stat() for p in files))
-
-    try:
-        signature = fingerprint()
-    except OSError:
-        return {**base, "available": False, "reason": "target partition absent or generation failed"}
-    key = (now.date(), required, signature, tuple(sorted(keys)), industry, concept, limit)
     with _lock:
+        try:
+            signature = _screen_signature(files)
+        except (OSError, ValueError):
+            return {**base, "available": False, "reason": "target partition absent or generation failed"}
+        key = (now.date(), required, signature, tuple(sorted(keys)), industry, concept, limit)
         if _screen_cache[0] == key and time.monotonic() - _screen_cache[1] < 30:
             return {**_screen_cache[2], **base, "cached": True}
         members = (hub._CONCEPT_MAP or {}).get(concept) if concept else None
@@ -306,7 +345,7 @@ def _screen(keys, industry, concept, limit):
                                actual_day=meta["factor_date"].replace("-", ""))
         result = {**base, "available": screen["available"], "cache": meta, "time_evidence": evidence,
                   "concept": concept or None, "screen": screen}
-        if signature != fingerprint():
+        if signature != _screen_signature(files):
             return {**base, "available": False, "reason": "cache changed during read"}
         _screen_cache = key, time.monotonic(), result
         return result
@@ -448,21 +487,29 @@ def make_router(auth: Callable, *, features=ENABLED, batch_max=BATCH_MAX) -> API
 
     if registered & {"research", "concept"}:
         @router.get("/research")
-        async def research(request: Request) -> dict:
+        async def research(request: Request, scope: list[str] = Query(default=[])) -> dict:
             selected = active()
             if not selected & {"research", "concept"}:
                 raise HTTPException(404, "Not Found")
-            if request.query_params:
-                raise HTTPException(422, "research accepts no parameters")
+            if set(request.query_params) - {"scope"}:
+                raise HTTPException(422, "unexpected research parameter")
+            requested = frozenset(scope) if scope else selected
+            if scope and (len(scope) != len(requested) or not requested <= {"research", "concept", "flow"}
+                          or not requested & {"research", "concept"}):
+                raise HTTPException(422, "invalid research scope")
+            if not requested <= selected:
+                raise HTTPException(403, "research scope disabled")
             throttle("research")
-            return await guarded(selected, _research, selected)
+            return await guarded(selected, _research, requested)
 
     if "quotes" in registered:
         @router.get("/quotes")
-        async def quotes(codes: list[str] = Query(default=[])) -> dict:
+        async def quotes(request: Request, codes: list[str] = Query(default=[])) -> dict:
             selected = active()
             if "quotes" not in selected:
                 raise HTTPException(404, "Not Found")
+            if set(request.query_params) - {"codes"}:
+                raise HTTPException(422, "unexpected quotes parameter")
             symbols = [c.strip().upper() for c in codes]
             if (not 1 <= len(symbols) <= 8 or len(set(symbols)) != len(symbols)
                     or any(not c.isascii() or not CODE.fullmatch(c) for c in symbols)
@@ -473,13 +520,17 @@ def make_router(auth: Callable, *, features=ENABLED, batch_max=BATCH_MAX) -> API
 
     if screen_view(registered):
         @router.get("/screen")
-        async def screen(mode: str = "factor", keys: list[str] = Query(default=[]),
+        async def screen(request: Request, mode: str = "factor", keys: list[str] = Query(default=[]),
                          industry: str = "", concept: str = "",
                          limit: int = Query(8, ge=1, le=10), view: str = "detail",
                          changes: bool = False) -> dict:
             selected = active()
             if not screen_view(selected):
                 raise HTTPException(404, "Not Found")
+            params = request.query_params
+            if (set(params) - {"mode", "keys", "industry", "concept", "limit", "view", "changes"}
+                    or any(len(params.getlist(k)) != 1 for k in set(params) - {"keys"})):
+                raise HTTPException(422, "unexpected screen parameter")
             if view != screen_view(selected) or changes != ("screen_changes" in selected):
                 raise HTTPException(403, "screen disclosure scope disabled")
             if ceiling and (industry or concept):

@@ -123,6 +123,22 @@ def test_single_process_switches_and_immediate_revocation(flags,monkeypatch):
     assert http.get(paths[0]).status_code==404
 
 
+def test_sector_request_can_only_narrow_site_scopes(flags, monkeypatch):
+    _, write = flags
+    http = client(policy.SUPPORTED)
+    path = "/api/mcp/research?scope=research"
+    write(["research", "concept", "flow"])
+    assert http.get(path).status_code == 401
+    http.headers.update({"X-Test": "MOCK"})
+    monkeypatch.setattr(web, "_research", lambda s: {"scopes": sorted(s)})
+    for query in ("scope=flow", "scope=market", "scope=research&scope=research", "debug=true"):
+        assert http.get("/api/mcp/research?" + query).status_code == 422
+    assert http.get(path).json() == {"scopes": ["research"]}
+    write(["research"])
+    for extra in ("concept", "flow"):
+        assert http.get(path + "&scope=" + extra).status_code == 403
+
+
 def test_malformed_or_overbroad_policy_is_off(flags):
     path,write=flags
     for value in (["flow"],["etf"],["screen_candidates"],["quotes"]*2,["market"],[True],{}):
@@ -171,3 +187,60 @@ def test_active_market_with_real_clock_mocked_uses_approved_archive(flags,archiv
     response=archive_client(archive[0],flags[1],monkeypatch).get("/api/mcp/market",headers={"X-Test":"MOCK"})
     assert response.status_code==200 and response.json()["live"] is False
     assert response.json()["data_kind"]=="MOCK" and "PRIVATE" not in response.text
+
+
+def test_reject_extra_parameters_before_access(flags):
+    _, write = flags
+    write(["quotes", "screen_count"])
+    http = client(policy.SUPPORTED)
+    http.headers.update({"X-Test": "MOCK"})
+    assert http.get("/api/mcp/quotes?codes=600000.SH&raw=true").status_code == 422
+    screen = "/api/mcp/screen?keys=ma20_up&view=count"
+    assert http.get(screen + "&view=count").status_code == 422
+    assert http.get(screen + "&fields=rows").status_code == 422
+
+
+def test_batch_routes_feed_numeric_projections_with_synthetic_memory(flags, monkeypatch):
+    """Use synthetic rows in the production schema. No real feed, credentials or IO."""
+    from types import SimpleNamespace
+
+    from app.data.fullpush.snapshot import MarketSnapshot
+    from app.strategy import realtime_hub as hub
+    from mcp_server import batch_output
+    from mcp_server.p0_preview import source_status
+
+    now = STAMP.replace(hour=10)
+    epoch = now.timestamp()
+    snap = MarketSnapshot()
+    symbols = [f"60000{i}.SH" for i in range(5)]
+    rows = [dict(ts_code=code, price=11., prev_close=10., vol=100, pct_chg=10.,
+                 ts=epoch-1, inner=1., outer=100001., private="PRIVATE") for code in symbols]
+    rows[3].pop("inner")
+    rows[4]["vol"] = 0
+    snap.update_many(rows)
+    snap.update(dict(rows[0], ts_code="510300.SH"))
+    monkeypatch.setattr(web, "time", SimpleNamespace(time=lambda: epoch, monotonic=lambda: epoch))
+    monkeypatch.setattr(web, "_status", lambda: dict(data_kind="REAL", **source_status(
+        now=now, trade_day=True, running=True, source="全推",
+        snapshot_updated_at=epoch, fullpush_updated_at=epoch)))
+    monkeypatch.setattr(web, "_research_cache", (0., {}))
+    monkeypatch.setattr(hub, "snapshot", lambda: snap)
+    monkeypatch.setattr(hub, "_IND_MAP", {c:"MOCK行业" for c in symbols})
+    monkeypatch.setattr(hub, "_CONCEPT_MAP", {"MOCK题材":set(symbols)})
+    _, write = flags
+    write(["research", "concept", "flow", "quotes", "etf"])
+    http = client(policy.SUPPORTED)
+    http.headers.update({"X-Test": "MOCK"})
+    scopes = {"research", "concept", "flow"}
+    body = http.get("/api/mcp/research", params={"scope":sorted(scopes)}).json()
+    result = batch_output.rankings(body, scopes, now)
+    assert result["flow_coverage"] == {"valid":3, "sampled":4}
+    assert result["rankings"]["concept_strength"][0]["n"] == 4
+    assert result["rankings"]["industry_active_inflow"][0]["n"] == 3
+    assert result["rankings"]["concept_active_flow"][0]["net_yi"] == 3.3
+    assert "PRIVATE" not in str(result) and symbols[0] not in str(result)
+    codes = [symbols[0], symbols[4], "510300.SH"]
+    quotes = http.get("/api/mcp/quotes", params={"codes":codes}).json()
+    prices = batch_output.quotes(quotes, codes, now)
+    assert [r["available"] for r in prices["rows"]] == [True,False,True]
+    assert "PRIVATE" not in str(prices) and "outer" not in str(prices)

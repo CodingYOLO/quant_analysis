@@ -18,9 +18,9 @@ BASE = {
     "mcp_server/freshness.py": "f910fa6ab0136b2c214382f9b3eaaec74e8d3c19e2e8430ce0c367d450833347",
 }
 TARGET = {
-    ROUTER: "ab2b619c9c5dc25fdc87c96b7276572a9fbb324e3e0a2fa74516ab5aece0f77c",
+    ROUTER: "8bcb3bcf6ac304b586ac0f575d9879724051bdbe0999840d291e570154c58fa4",
     "mcp_server/close_breadth.py": "8c9234c6329964a5a698da60458648cb436e070663a0b548e60adc5d168e0ac6",
-    "mcp_server/batch_policy.py": "317ec02e198cc390d5a4b5af8109b1c1010ce52ec56313a6dcc8948cfd9463ca",
+    "mcp_server/batch_policy.py": "1631de916cae79fd81f9f214678041d26f8971bf7d75a4fe6b1f5f7273e4918d",
     "mcp_server/research_preview.py": "cc16dbf0e77297255111f5513276651a38eca7f85a8071d3f0e637ca2c3739b3",
 }
 CEILING = ("archive", "research", "concept", "flow", "quotes", "etf", "screen_count")

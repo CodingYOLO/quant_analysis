@@ -85,3 +85,71 @@ def test_scoped_screen_projection_and_reference(scenario):
     assert rows[0]["observation"]["quote_at_shanghai"].startswith("2026-12-21")
     assert "observation" not in request({"screen_candidates"}, "candidates").text
     assert "observation" not in request({"screen"}, "detail").text
+
+
+@pytest.mark.parametrize("partition", ["factor_table/20261218_v45", "tushare_daily/20261218"])
+def test_count_rechecks_in_place_overwrite_with_identical_metadata(scenario, tmp_path, partition):
+    """Simulate a writer preserving inode, length and nanosecond mtime during the TTL."""
+    path = tmp_path / (partition + ".parquet")
+    frame = pd.read_parquet(path)
+    def write(close):
+        frame["close"] = close
+        frame.to_parquet(path, compression=None, index=False, use_dictionary=False)
+    write(11.)
+    # Use a valid post-close timestamp relative to the fixture's frozen clock.
+    stamp = datetime(2026,12,18,19,30,tzinfo=web.SHANGHAI).timestamp()
+    os.utime(path, (stamp,stamp))
+    def read():
+        return web._screen(["rps120_ge70"], "", "", 3)
+    assert read()["available"] and read()["cached"]
+    before = path.stat()
+    write(12.)
+    os.utime(path, ns=(before.st_atime_ns,before.st_mtime_ns))
+    after = path.stat()
+    assert (after.st_ino, after.st_size, after.st_mtime_ns) == (before.st_ino, before.st_size, before.st_mtime_ns)
+    assert not read()["available"]
+    write(11.)
+    os.utime(path, ns=(before.st_atime_ns,before.st_mtime_ns))
+    assert read()["available"]
+
+
+def test_valid_factor_rewrite_recomputes_count_and_rejects_mid_read_swap(scenario, tmp_path, monkeypatch):
+    factor = tmp_path / "factor_table/20261218_v45.parquet"
+    frame = pd.read_parquet(factor)
+    stamp = factor.stat().st_mtime_ns
+
+    def save(rps):
+        frame.loc[frame.ts_code == "600005.SH", "rps120"] = rps
+        frame.to_parquet(factor, compression=None, index=False, use_dictionary=False)
+        os.utime(factor, ns=(stamp, stamp))
+
+    def query():
+        return web._screen_response(["rps120_ge70"], "", "", 1, "count", False)
+
+    save(78.)
+    assert query()["screen"]["coverage"]["factor_matches"] == 3
+    before = factor.stat()
+    save(58.)
+    assert factor.stat().st_size == before.st_size and factor.stat().st_ino == before.st_ino
+    assert query()["screen"]["coverage"]["factor_matches"] == 2
+    signature = web._partition_signature
+
+    def change_first_while_reading_second(path):
+        if path.parent.name == "tushare_daily":
+            save(78.)
+        return signature(path)
+
+    monkeypatch.setattr(web, "_partition_signature", change_first_while_reading_second)
+    assert not query()["available"]
+
+
+def test_aggregate_from_route_passes_closed_day_client_checks(scenario, monkeypatch):
+    """All values are synthetic, including the REAL wire-format discriminator."""
+    from mcp_server import batch_output
+
+    monkeypatch.setattr(web, "_WEB_KIND", "REAL")
+    body = request({"screen_count"}, "count").json()
+    result = batch_output.count(body, web.datetime.now(web.SHANGHAI))
+    assert result["factor_date"] == "20261218" and not result["live"]
+    assert result["complete_rows"] == result["count"] == 3
+    assert "60000" not in str(result) and "matched" not in result

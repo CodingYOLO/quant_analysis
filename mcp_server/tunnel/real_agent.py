@@ -27,9 +27,10 @@ BASE = c.HOME / ".local" / "share" / "astock-real"
 PLIST = c.HOME / "Library" / "LaunchAgents" / (LABEL + ".plist")
 SAVED = BASE / (LABEL + ".plist")
 MODULES = ("__init__.py", "p0_preview.py", "v1.py", "breadth_only.py", "close_breadth.py",
+           "batch_output.py", "batch_policy.py",
            "verify_breadth.py", "real_access.py", "ssh_tunnel.py", "freshness.py")
 TUNNEL = ("control.py", "real_channel.py", "real_service.py", "archive_check.py",
-          "breadth_control.py", "breadth.example.json", "observed_mock.py")
+          "breadth_control.py", "breadth.example.json", "observed_mock.py", "financial_tools.py")
 
 
 def spec(root):
@@ -50,6 +51,10 @@ def prepare():
     if PLIST.exists() or PLIST.is_symlink() or loaded():
         raise c.Failure("请先禁用原常驻任务，再升级。")
     root = Path(tempfile.mkdtemp(prefix="release-", dir=BASE))
+    # Only a reference. Never copy the project's credentials into a release.
+    with (root/"project-root").open("x") as ref:
+        os.fchmod(ref.fileno(), 0o600)
+        ref.write(str(c.ROOT))
     target = root/"mcp_server"
     (target/"tunnel").mkdir(parents=True)
     for rel in [*MODULES, *("tunnel/" + x for x in TUNNEL)]:
@@ -72,7 +77,7 @@ def prepare():
                     "import sys; sys.path.insert(0,'.'); import mcp_server.ssh_tunnel; "
                     "from mcp_server.tunnel import real_service as s; "
                     "s.c.preflight(); s.archive.check_script(); s.c.private(s.APPROVE); "
-                    "s.archive.server_for(s.ArchiveRequest(s.policy()))"],
+                    "s.build_service()"],
                    cwd=root, env=dict(c.CLEAN, HOME=str(c.HOME)), timeout=20, check=True)
     with tempfile.NamedTemporaryFile(dir=BASE, delete=False) as f:
         plistlib.dump(config, f)

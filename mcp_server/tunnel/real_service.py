@@ -1,6 +1,7 @@
 """Private Mac REAL service. Transport retries never read a website or replay a query."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime
 import json
 import logging
@@ -70,14 +71,15 @@ class ArchiveRequest:
     def valid(self):
         return not stopped() and policy() == self.cfg
 
-    def __call__(self):
+    @contextmanager
+    def authorized(self, tool, purpose=None, allowed=lambda: True):
         from mcp.server.mcpserver.exceptions import ToolError
         reason = "access_denied"
         try:
-            if not self.valid():
+            if not self.valid() or not allowed():
                 raise PermissionError
             now = datetime.now(archive.SHANGHAI)
-            if now.weekday() > 4 or (now.hour, now.minute) < (15, 2):
+            if purpose is None and (now.weekday() > 4 or (now.hour, now.minute) < (15, 2)):
                 reason = "outside_close"
                 raise ValueError
             # Serialize prompts across STDIO child replacements and reserve before approval.
@@ -98,30 +100,45 @@ class ArchiveRequest:
                     raise PermissionError
                 save(path, history)
                 reason = "owner_denied"
-                if owner.confirm(APPROVE, archive_check=True) is not True or not self.valid():
+                options = {"archive_check": True} if purpose is None else {"purpose": purpose}
+                if owner.confirm(APPROVE, **options) is not True:
                     raise PermissionError
-                reason = "archive_unavailable"
-                after = datetime.now(archive.SHANGHAI)
-                if after.date() != now.date():
-                    raise ValueError
-                try:
-                    archive.report(self.receipt, after)
-                except ValueError:
-                    self.receipt = None
-                    self.receipt = archive.collect()
                 reason = "access_denied"
-                if not self.valid():
+                after = datetime.now(archive.SHANGHAI)
+                if after.date() != now.date() or not self.valid() or not allowed():
                     raise PermissionError
-                result = archive.report(self.receipt, datetime.now(archive.SHANGHAI))
-                log.info("get_market_overview verified")
-                return result
+                reason = "archive_unavailable" if purpose is None else "data_unavailable"
+                yield after
+                reason = "access_denied"
+                if (not self.valid() or not allowed()
+                        or datetime.now(archive.SHANGHAI).date() != now.date()):
+                    raise PermissionError
+                log.info("%s verified", tool)
         except Exception:
-            log.info("get_market_overview %s", reason)
+            log.info("%s %s", tool, reason)
             message = {"outside_close": "当前不在当日收盘核验时段",
                        "rate_limited": "已有请求或达到滚动限流",
                        "owner_denied": "本人未确认或确认超时",
+                       "data_unavailable": "数据源、交易时段、时效或覆盖未通过验证",
                        "archive_unavailable": "当日归档暂时无法核验"}.get(reason, "访问条件未满足")
             raise ToolError(message + "，无可用数字，勿自动重试。") from None
+
+    def __call__(self):
+        with self.authorized("get_market_overview") as after:
+            try:
+                archive.report(self.receipt, after)
+            except ValueError:
+                self.receipt = None
+                self.receipt = archive.collect()
+            return archive.report(self.receipt, datetime.now(archive.SHANGHAI))
+
+
+def build_service():
+    from mcp_server.tunnel import financial_tools
+    guard = ArchiveRequest(policy())
+    if not financial_tools.permissions():
+        return archive.server_for(guard)
+    return financial_tools.build(guard)
 
 
 def child():
@@ -130,7 +147,7 @@ def child():
     c.private(c.STATE, True)
     c.private(APPROVE)
     configure_log("access")
-    archive.server_for(ArchiveRequest(policy())).run(transport="stdio")
+    build_service().run(transport="stdio")
 
 
 def profile(directory, cfg):

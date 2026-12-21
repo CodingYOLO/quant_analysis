@@ -50,10 +50,12 @@ def compile_helper(directory):
     return binary
 
 
-def confirm(binary, *, offline=False, archive_check=False):
+def confirm(binary, *, offline=False, archive_check=False, purpose=None):
     control.private(binary)
     try:
         action = "--test" if offline else ("--archive-check" if archive_check else "--once")
+        if purpose is not None:
+            action = {"sector": "--sector", "quotes":"--quotes", "count":"--count", "breadth":"--once"}[purpose]
         code = subprocess.run([binary, action], timeout=55 if offline else 26,
                               stdin=subprocess.DEVNULL, capture_output=True,
                               env=dict(control.CLEAN, HOME=str(control.HOME))).returncode

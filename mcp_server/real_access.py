@@ -112,9 +112,14 @@ class P0RealAccess(RealSnapshotAccess):
     def market(self) -> dict:
         return self._read_web("/api/mcp/market")
 
-    def research(self) -> dict:
+    def research(self, scopes=None) -> dict:
         """Candidate only: the Web route is disabled and no REAL tool is registered."""
-        return self._read_web("/api/mcp/research")
+        if scopes is None:
+            return self._read_web("/api/mcp/research")
+        if not scopes <= {"research", "concept", "flow"} or not scopes & {"research", "concept"}:
+            raise ValueError("invalid sector selection")
+        return self._read_web("/api/mcp/research?" +
+                              urllib.parse.urlencode({"scope": sorted(scopes)}, doseq=True))
 
     def screen(self, *, mode: str, keys: list[str] | None = None,
                industry: str = "", concept: str = "", limit: int = 10,

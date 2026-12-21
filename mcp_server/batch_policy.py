@@ -19,7 +19,7 @@ def checked(options):
     return options
 
 
-def current(maximum, path=PATH):
+def read_scopes(maximum, path):
     """Untrusted, absent or inconsistent policy disables *all* additions."""
     try:
         directory = path.parent.lstat()
@@ -43,6 +43,13 @@ def current(maximum, path=PATH):
         options = frozenset(entries)
         if len(entries) != len(options) or not options <= maximum:
             return frozenset()
-        return checked(options)
+        return options
     except (OSError, ValueError, RecursionError, RuntimeError):
+        return frozenset()
+
+
+def current(maximum, path=PATH):
+    try:
+        return checked(read_scopes(maximum, path))
+    except ValueError:
         return frozenset()
