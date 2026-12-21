@@ -6,7 +6,7 @@
 
 ## 本地 P1 进展
 
-- 新增 `app/strategy/mcp_p1_local.py`，只接受注入的日线或精确命中的个股 parquet 缓存；缓存缺失返回不可用，绝不构建 provider、创建缓存目录或付费回源。ETF 只用注入的 MOCK 日线验证计算，不把股票日线缓存当真实 ETF 数据源。
+- 新增 `app/strategy/mcp_p1_local.py`，只接受注入的日线或精确/单个覆盖区间的既有个股 parquet 缓存；缓存缺失返回不可用，绝不构建 provider、创建缓存目录或付费回源。真实本地缓存标 REAL_LOCAL_CACHE，合成数据标 MOCK，缺失/混合批量另行标记；ETF 只用注入的 MOCK 日线验证计算，不把股票日线缓存当真实 ETF 数据源。
 - 支持个股/ETF D/W/M K 线，最多 120 根；MA5/10/20/60、MACD(12,26,9)、KDJ(9,3,3) 复用 `app.factors.core`，周/月 K 复用 `stock_profile._resample_ohlc`；BOLL 新增纯计算，参数 20/2，`ddof=0`。不足预热样本返回空值。批量指标最多 5 个规范且不重复代码；真实数据缺失保留缺失。前复权因子必须逐日完整且为正，缺失即报错，不静默改原价。周/月末根完整性无交易日历证据时标未确认。
 - `tests/test_mcp_p1_local.py` 使用合成数据验收 D/W/M、指标复用、复权缺失、ETF 不复权、缓存只读与批量边界。未读取真实付费 K 线、未开发分钟 K、未注册 REAL Tool。
 
@@ -19,7 +19,7 @@
 ## 测试与版本状态
 
 - `.venv-mcp/bin/python -m pytest -q mcp_server/tests`：**15 passed**。
-- `.venv/bin/python -m pytest -q tests/test_mcp_readonly.py tests/test_mcp_p1_local.py tests/test_trade_calendar.py tests/test_fullpush_parser.py tests/test_realtime_fund.py`：**54 passed**，既有 FastAPI `on_event` 两条弃用警告。`git diff --check`、模块编译及能力目录 JSON 解析通过。旧网站 4 项基线失败未改预期、未重跑。
+- `.venv/bin/python -m pytest -q tests/test_mcp_readonly.py tests/test_mcp_p1_local.py tests/test_trade_calendar.py tests/test_fullpush_parser.py tests/test_realtime_fund.py`：**55 passed**，既有 FastAPI `on_event` 两条弃用警告。`git diff --check`、模块编译及能力目录 JSON 解析通过。旧网站 4 项基线失败未改预期、未重跑。
 - 主工作区仍是 `main`，本地领先远端 135 个历史提交；本轮未改生产、未重启、未执行高负载或真实付费数据查询。独立 `codex/backup` 增量备份本 Handoff 写入时待同步；完成后以 `git ls-remote` 核对远端 SHA 与文件清单，仅备份审查过的本轮文件/补丁，不触碰 `main`。
 
 ## 未满足的发布条件

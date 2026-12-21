@@ -11,7 +11,7 @@ index 7edcdf6..1477aac 100644
  *.egg-info/
  dist/
 diff --git a/README.md b/README.md
-index 833a584..7f0856e 100644
+index 833a584..fe1e162 100644
 --- a/README.md
 +++ b/README.md
 @@ -1,5 +1,15 @@
@@ -23,7 +23,7 @@ index 833a584..7f0856e 100644
 +
 +P0 网站只读接口已有本地候选实现，**尚未部署到生产**；新增真实工具仍未开放。收盘部署清单见 [P0 部署方案](docs/MCP_P0_DEPLOY_PLAN_20261221.md)，P1 与供应商许可分别见 [P1 设计](docs/MCP_P1_DESIGN_20261221.md)和[数据授权矩阵](docs/MCP_DATA_AUTHORIZATION_MATRIX_20261221.md)。
 +
-+P1 多周期 K 线和批量指标已有仅使用 MOCK/精确本地缓存的计算层；ETF 真实历史来源与第三方 AI 转传权限仍待确认。[供应商询问草稿](docs/MCP_VENDOR_AUTHORIZATION_REQUESTS_20261221.md)尚未发送。
++P1 多周期 K 线和批量指标已有仅使用注入数据或现有本地缓存的计算层；ETF 真实历史来源与第三方 AI 转传权限仍待确认。[供应商询问草稿](docs/MCP_VENDOR_AUTHORIZATION_REQUESTS_20261221.md)尚未发送。
 +
 +开发和生产部署按 [AGENTS.md](AGENTS.md) 及 [运维手册](docs/Codex接管与运维手册.md)执行；本地 MCP 开发无需重新部署网站。
 +

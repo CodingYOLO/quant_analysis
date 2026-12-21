@@ -32,4 +32,4 @@ CLI 实测成功调用 MOCK、REAL 快照和静态能力目录工具。桌面端
 
 后续已在本地加入候选网站只读路由 `app/web/mcp_readonly.py` 和固定路径客户端 `P0RealAccess`，但**生产未部署、真实 MCP Tools 未注册**。候选接口包括状态、市场/行业与缓存概念聚合、有限历史及最多 8 只代码；交易日历缓存缺失返回未知，概念映射缓存缺失返回空，ETF 覆盖未验证。部署文件、授权闸门、鉴权与回滚见 [`docs/MCP_P0_DEPLOY_PLAN_20261221.md`](../docs/MCP_P0_DEPLOY_PLAN_20261221.md)。
 
-P1 个股/ETF 多周期 K 线及批量指标的本地 MOCK 计算层位于 `app/strategy/mcp_p1_local.py`，只复用精确已存在的个股日线缓存或显式注入日线；不回源、不把股票缓存用于 ETF。此模块尚未通过网站 API 或 REAL MCP 对外开放，详见 [`docs/MCP_P1_DESIGN_20261221.md`](../docs/MCP_P1_DESIGN_20261221.md)。供应商询问草稿见 [`docs/MCP_VENDOR_AUTHORIZATION_REQUESTS_20261221.md`](../docs/MCP_VENDOR_AUTHORIZATION_REQUESTS_20261221.md)。
+P1 个股/ETF 多周期 K 线及批量指标的本地 MOCK 计算层位于 `app/strategy/mcp_p1_local.py`，只复用精确或单个覆盖日期区间的现有个股日线缓存，或显式注入日线；不回源、不把股票缓存用于 ETF。此模块尚未通过网站 API 或 REAL MCP 对外开放，详见 [`docs/MCP_P1_DESIGN_20261221.md`](../docs/MCP_P1_DESIGN_20261221.md)。供应商询问草稿见 [`docs/MCP_VENDOR_AUTHORIZATION_REQUESTS_20261221.md`](../docs/MCP_VENDOR_AUTHORIZATION_REQUESTS_20261221.md)。

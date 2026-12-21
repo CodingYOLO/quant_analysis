@@ -5,7 +5,7 @@ import pytest
 
 from app.factors import core as factors
 from app.strategy.mcp_p1_local import (
-    batch_local_indicators, build_local_kline, exact_cache_bars,
+    batch_local_indicators, build_local_kline, covering_cache_bars, exact_cache_bars,
 )
 
 
@@ -65,7 +65,7 @@ def test_batch_preserves_missing_and_rejects_unbounded_requests():
 
     result = batch_local_indicators(["600001.SH", "510300.SH"], loader,
                                     frequency="D", adjustment="none")
-    assert result["data_kind"] == "MOCK" and calls == ["600001.SH", "510300.SH"]
+    assert result["data_kind"] == "MIXED_LOCAL" and calls == ["600001.SH", "510300.SH"]
     assert result["rows"][1]["available"] is False
     with pytest.raises(ValueError):
         batch_local_indicators(["600001.SH"] * 6, loader, frequency="D", adjustment="none")
@@ -81,6 +81,31 @@ def test_exact_stock_cache_only_reads_existing_files(tmp_path):
     daily.to_parquet(path, index=False)
     first, adj = exact_cache_bars(tmp_path, "600001.SH", "20260101", "20260131", adjustment="none")
     assert len(first) == 5 and adj is None
+    assert first.attrs["data_kind"] == "REAL_LOCAL_CACHE"
+    assert build_local_kline("600001.SH", "stock", first, None,
+                             frequency="D", adjustment="none")["data_kind"] == "REAL_LOCAL_CACHE"
     assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
     with pytest.raises(ValueError, match="not an ETF"):
         exact_cache_bars(tmp_path, "510300.SH", "20260101", "20260131", adjustment="none")
+
+
+def test_covering_cache_reuses_existing_range_and_never_fetches(tmp_path):
+    daily = mock_daily(40)
+    folder = tmp_path / "tushare_stock_daily"
+    folder.mkdir()
+    daily.to_parquet(folder / "600001.SH_20260101_20260331.parquet", index=False)
+    selected, adj = covering_cache_bars(tmp_path, "600001.SH", "20260112", "20260206",
+                                        adjustment="none")
+    assert adj is None and selected is not None
+    assert selected["trade_date"].min() >= "20260112"
+    assert selected["trade_date"].max() <= "20260206"
+    assert selected.attrs["data_kind"] == "REAL_LOCAL_CACHE"
+    assert covering_cache_bars(tmp_path, "600001.SH", "20240101", "20260206",
+                               adjustment="none") == (None, None)
+    selected_qfq, missing_adj = covering_cache_bars(tmp_path, "600001.SH", "20260112", "20260206",
+                                                     adjustment="qfq")
+    assert selected_qfq is not None and missing_adj is None
+    with pytest.raises(ValueError, match="complete adjustment"):
+        build_local_kline("600001.SH", "stock", selected_qfq, missing_adj,
+                          frequency="D", adjustment="qfq")
+    assert sorted(p.name for p in folder.iterdir()) == ["600001.SH_20260101_20260331.parquet"]

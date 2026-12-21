@@ -40,10 +40,46 @@ def exact_cache_bars(cache_root: Path, symbol: str, start: str, end: str,
     if not daily_path.is_file():
         return None, None
     daily = pd.read_parquet(daily_path)
+    daily.attrs["data_kind"] = "REAL_LOCAL_CACHE"
     if adjustment == "none":
         return daily, None
     adj_path = cache_root / "tushare_stock_adj" / key
     return daily, pd.read_parquet(adj_path) if adj_path.is_file() else None
+
+
+def covering_cache_bars(cache_root: Path, symbol: str, start: str, end: str,
+                        *, adjustment: str) -> tuple[pd.DataFrame | None, pd.DataFrame | None]:
+    """Reuse a single covering cached interval without writing or fetching data."""
+    _validate_symbol_date(symbol, start, end)
+    from app.strategy.realtime_hub import _is_a_stock
+    if not _is_a_stock(symbol) or adjustment not in ("none", "qfq"):
+        raise ValueError("only stock cache with none/qfq adjustment is supported")
+
+    def choose(folder: str) -> Path | None:
+        directory = cache_root / folder
+        if not directory.is_dir():
+            return None
+        pattern = re.compile(re.escape(symbol) + r"_(\d{8})_(\d{8})\.parquet\Z")
+        candidates = []
+        for file in directory.iterdir():
+            match = pattern.fullmatch(file.name)
+            if match and file.is_file() and match[1] <= start and match[2] >= end:
+                candidates.append((int(match[2]) - int(match[1]), file.name, file))
+        return min(candidates)[2] if candidates else None
+
+    daily_path = choose("tushare_stock_daily")
+    if daily_path is None:
+        return None, None
+    daily = pd.read_parquet(daily_path)
+    daily = daily[daily["trade_date"].astype(str).between(start, end)].copy()
+    daily.attrs["data_kind"] = "REAL_LOCAL_CACHE"
+    if adjustment == "none":
+        return daily, None
+    adj_path = choose("tushare_stock_adj")
+    if adj_path is None:
+        return daily, None  # build_local_kline will reject missing qfq factors
+    adj = pd.read_parquet(adj_path)
+    return daily, adj[adj["trade_date"].astype(str).between(start, end)].copy()
 
 
 def _validate_symbol_date(symbol: str, start: str, end: str) -> None:
@@ -122,8 +158,11 @@ def build_local_kline(symbol: str, asset_type: str, daily: pd.DataFrame | None,
     if closed_through is not None and not DATE.fullmatch(closed_through):
         raise ValueError("closed_through must be YYYYMMDD")
     if daily is None:
-        return {"data_kind": "MOCK", "symbol": symbol, "asset_type": asset_type,
+        return {"data_kind": "UNKNOWN", "symbol": symbol, "asset_type": asset_type,
                 "available": False, "reason": "no authorized cache or injected bars"}
+    data_kind = daily.attrs.get("data_kind", "MOCK")
+    if data_kind not in ("MOCK", "REAL_LOCAL_CACHE"):
+        raise ValueError("untrusted input provenance")
     frame = _validated_daily(daily)
     if adjustment == "qfq":
         frame = _qfq_or_error(frame, adj)
@@ -135,7 +174,7 @@ def build_local_kline(symbol: str, asset_type: str, daily: pd.DataFrame | None,
               **{col: round(float(row[col]), 4) for col in OHLC},
               "vol": round(float(row["vol"]), 4)} for _, row in selected.iterrows()]
     latest_date = str(daily["trade_date"].astype(str).max())
-    return {"data_kind": "MOCK", "symbol": symbol, "asset_type": asset_type,
+    return {"data_kind": data_kind, "symbol": symbol, "asset_type": asset_type,
             "available": True, "frequency": frequency, "adjustment": adjustment,
             "bars": items, "record_count": len(items), "source_daily_last_date": latest_date,
             "closed_through": closed_through,
@@ -157,5 +196,6 @@ def batch_local_indicators(symbols: list[str], load: Callable[[str], tuple[str, 
         rows.append(build_local_kline(symbol, asset_type, daily, adj, frequency=frequency,
                                       adjustment=adjustment, closed_through=closed_through,
                                       output_bars=1))
-    return {"data_kind": "MOCK", "rows": rows, "record_count": len(rows),
-            "note": "local preview; loader must not fetch or write"}
+    kinds = {row["data_kind"] for row in rows}
+    return {"data_kind": kinds.pop() if len(kinds) == 1 else "MIXED_LOCAL", "rows": rows,
+            "record_count": len(rows), "note": "local preview; cache data is not approved for model transfer"}

@@ -18,3 +18,5 @@ P1 建议顺序：先把缓存命中、复权和时间质量合同做成纯函�
 `app/strategy/mcp_p1_local.py` 已实现只接受注入日线的个股/ETF D/W/M K 线及最新 MA5/10/20/60、MACD(12,26,9)、BOLL(20,2)、KDJ(9,3,3)，批量最多 5 只、每只最多 120 根输出。MA/MACD/KDJ 直接调用 `app.factors.core`，周/月直接调用 `stock_profile._resample_ohlc`；BOLL 为新增纯计算，使用总体标准差 `ddof=0`。因子未预热时返回空值，不冒充可用指标。ETF 仅以注入的 MOCK 日线验证计算，不把股票缓存当 ETF 真实数据源。
 
 个股缓存读取器只读 `data_cache/tushare_stock_daily/<code>_<start>_<end>.parquet` 和匹配的 `tushare_stock_adj` 精确路径；未命中返回缺失，不构建 `CompositeProvider`，不创建目录，不触发 `cached_daily` 的付费回源。前复权前必须逐日核对因子完整且为正，缺失就报错，不沿用 `apply_qfq` 原有的静默原价回退。周/月最后一根在无交易日历证明时标为未确认完整。测试均为合成数据，**未注册 REAL Tool，未读取真实付费 K 线**。
+
+只读 `covering_cache_bars()` 可选取**单个**覆盖请求起止日期的既有股票缓存并裁剪；不拼接多份缓存或回源。文件名范围不是实际行情覆盖证明，实际最后日期须从数据读取。缓存结果标 `REAL_LOCAL_CACHE`，注入合成数据标 `MOCK`，缺失标 `UNKNOWN`，混合批量标 `MIXED_LOCAL`。真实缓存即使在本机可读，转传许可未确认前也不得送入模型。
