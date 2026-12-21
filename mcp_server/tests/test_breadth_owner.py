@@ -45,14 +45,19 @@ def test_default_denies_network_and_reused_mock(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "LOCAL", path)
     monkeypatch.setattr(runner.control, "preflight", lambda: {"tunnel_id":mock})
     monkeypatch.setattr(runner.control, "credential", lambda _: pytest.fail("keychain touched"))
+    channel = tmp_path / "real.json"
+    channel.write_text(json.dumps(dict(name="astock-real", tunnel_id=ident, https_proxy="")))
+    channel.chmod(0o600)
     for value in [cfg, {**cfg, "enabled":True, "tunnel_id":mock},
-                  {**cfg, "enabled":True, "tunnel_id":ident}]:
+                  {**cfg, "enabled":True, "tunnel_id":ident}, {**cfg, "enabled":True}]:
         path.write_text(json.dumps(value))
         with pytest.raises(runner.control.Failure):
             runner.main("start")
     monkeypatch.setattr(runner, "ENABLED", {"market"})
+    assert runner.authorized({**cfg,"enabled":True},mock)["tunnel_id"]==ident
+    channel.write_text(json.dumps(dict(name="astock-real", tunnel_id=mock, https_proxy="")))
     with pytest.raises(runner.control.Failure):
-        runner.authorized({**cfg, "enabled":True, "tunnel_id":mock}, mock)
+        runner.authorized({**cfg, "enabled":True}, mock)
     path.chmod(0o644)
     with pytest.raises(runner.control.Failure):
         runner.read_config(path)
@@ -99,7 +104,7 @@ def test_personal_profile_has_only_fixed_child(monkeypatch,tmp_path):
         assert command.startswith("/usr/bin/env -i PATH=/usr/bin:/bin ")
         assert "CONTROL_PLANE_API_KEY" not in command and "mock" not in command
         assert command.endswith("breadth_control.py child "+str(directory))
-        assert name=="breadth"
+        assert name=="astock-real"
         return True
     monkeypatch.setattr(runner.control,"stdio_profile",inspect)
     assert runner.profile(tmp_path,{})

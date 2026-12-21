@@ -1,5 +1,12 @@
 # astock-agent 本地 MCP
 
+## 统一真实 Tunnel
+
+普通 ChatGPT 的真实金融工具共用 `astock-real`。原 Key、客户端和钥匙串已完成零工具 Read、Use 测试。尚未启用真实数据或新插件。不要因增加板块、资金、指标、选股工具而再建隧道。Codex 本机 `astock_real` 不变。
+
+- 私有目录 `~/.config/astock-mcp-tunnel/` 内的 [real.json 模板](tunnel/real.example.json)只配置统一通道，[breadth.json 模板](tunnel/breadth.example.json)仅控制首项广度与归档。私有文件及其备份不入 Git。核验通过后保留关闭状态。不得把 ID 填入工具策略文件。
+- [完整步骤、授权与回滚](../docs/CHATGPT_DESKTOP_MCP_20261221.md)。仅在有联网测试授权时使用 `.venv-mcp/bin/python -I -B mcp_server/tunnel/real_channel.py probe`，它会访问钥匙串、核对新旧通道元数据，并对真实通道做一次限时零工具测试。日常离线检查使用下文的 check 命令。
+
 ## MOCK Tunnel
 
 普通 ChatGPT 已在一次全新会话中自动调用 MOCK。详见[现场记录](../docs/CHATGPT_DESKTOP_MCP_20261221.md)。本机使用独立前台进程，平时关闭。只在明确要求模拟测试时运行。
@@ -72,7 +79,7 @@ Mac 和 Git 备份中的默认 `ENABLED` 仍为空。重建本地进程后，原
 
 ## ChatGPT 市场广度候选
 
-[个人广度配置及验证](../docs/CHATGPT_DESKTOP_MCP_20261221.md)采用独立 STDIO 子进程和逐次 Mac 系统确认。复用官方客户端、受限 Key 的钥匙串读取方法和代理。必须单独配置私有 Tunnel ID，不能挪用 MOCK 插件。旧 `launch_breadth.py` 已禁用。真实工具尚未开通，启动前需要按批准范围准备独立副本，默认 `ENABLED` 为空。
+[个人广度配置及验证](../docs/CHATGPT_DESKTOP_MCP_20261221.md)采用统一真实通道、独立 STDIO 子进程和逐次 Mac 系统确认。旧 `launch_breadth.py` 已禁用。真实工具尚未开通，启动前需要按批准范围准备独立副本，默认 `ENABLED` 为空。
 
 - [本机身份自测](tunnel/test_owner.command) 不联网。离线组件和开关检查可在项目根执行 `.venv-mcp/bin/python -I -B mcp_server/tunnel/breadth_control.py check`。本机依赖现有 Swift 编译器和系统 LocalAuthentication，不新增 Python 包。
 - 仅批准后使用[启动](tunnel/start_breadth.command)及[停止](tunnel/stop_breadth.command)。每个查询由 Mac 本人批准，拒绝与超时均不发起 Web 请求。插件关联的远端账号不由此机制鉴别，限个人独占使用。

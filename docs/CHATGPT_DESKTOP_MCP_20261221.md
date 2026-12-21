@@ -1,22 +1,30 @@
 # 普通 ChatGPT 桌面对话与本地 MCP：2026-12-21 核验
 
-## 个人广度连接（18:08）
+## 统一真实通道 astock-real（18:22）
+
+已在 [Platform Tunnels](https://platform.openai.com/settings/organization/tunnels) 的 Personal 组织创建 `astock-real`，关联原有的一个个人 ChatGPT 工作区。控制台确认两个 ID 独立。所有真实金融工具共用这个 ID 和同一个真实服务，逐项审批和验收。首个候选是市场广度，板块资金、技术指标和选股不再新建隧道。原 `astock-agent` 只跑 MOCK。Codex 本机 `astock_real` 独立。
+
+| 项目 | 本次实测 |
+|---|---|
+| 原 Key 的 Read | 通过。官方客户端读取两条隧道元数据，名称、ID、唯一组织和唯一工作区均符合预期。 |
+| 原 Key 的 Use | 通过。在新通道用零工具进程运行，官方 `health --require-control-plane-poll` 对本次 PID 返回成功，随后退出。[仅凭 /readyz 无法判断轮询结果](https://github.com/openai/tunnel-client/blob/v0.0.23/docs/health.md)。 |
+| 业务权限 | 未启用。未创建真实插件、调用模型 API、生产网站或行情商。验证未触发计费提示，未核对最终账单，不能承诺长期免费。 |
 
 本轮按个人单账户、单 Mac 选择[官方 Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)的 STDIO 方式。复用本机 0.0.23 客户端、代理、钥匙串中原受限 Key 的读取方法与限时监督逻辑。原 MOCK 插件、原隧道及 mock.json 保持不动。单独使用一个真实 Tunnel ID 是本项目的隔离决定。ID 绑定目标，不能把同一无认证 MOCK 插件换向真实服务。两个客户端不并跑。
 
 ### 身份和权限
 
 - 真实插件选择 ChatGPT 支持的 [No authentication](https://developers.openai.com/api/docs/guides/custom-mcp-server) 作为客户端选项。ChatGPT 端不做用户 OAuth。限制在本人的私有工作区和受信任的 Platform 主体，另由 Mac 系统本人认证逐次批准。服务无法识别远端个人，隧道管理员或其他具备 Use 的主体可能发起请求。**只允许本人刚刚在自己的对话发起的查询**。如果无法保证路径私有或需要核实远端账号，保持关闭。不得用于多人或共享工作区。
-- [OpenAI 权限说明](https://github.com/openai/tunnel-client/blob/v0.0.23/docs/permissions.md)区分 Read、Use 和 Manage。已有受限 Key 可以作为客户端运行凭据候选，能否访问新 ID 取决于实际主体权限。未用该 Key 创建隧道、验证新 ID 或调用模型。不要提升权限或把该 Key 提供给插件、工具或网站。没有为本次本机验证新增外部服务、网络端口或付费请求，正式在线费用仍未核定。
+- [OpenAI 权限说明](https://github.com/openai/tunnel-client/blob/v0.0.23/docs/permissions.md)区分 Read、Use 和 Manage。本次通过已登录控制台创建，客户端仅用原 Read 和 Use。没有新增密钥或提权。真实启动前仍核对通道名称、标识和范围。原通道元数据不可读、范围不唯一或不一致即停。
 - Mac 的真实子进程仅经隔离 STDIO 接受无参数 get_market_overview。查询前调用 [Apple LocalAuthentication](https://developer.apple.com/documentation/localauthentication/lapolicy/deviceownerauthentication)，本机系统处理 Touch ID 或系统允许的身份验证。每次创建新上下文，认证成功仅允许一次市场请求，取消、出错、超时或配置撤销均不读取网站。SSH 使用后关闭。子进程通过 env -i 启动，不继承 Tunnel Key。未引入 OAuth 授权服务器、新域名、VPS、订阅或常驻进程。
 - 已尝试过仅本机测试签发方的 HTTP 方案。它在本地经 SSH 读到生产 market 返回的 12/21 盘后不可用状态，未取得统计。根据用户确认无现成 OAuth 服务，最终版本移除该试验路径。该记录不能作为现行 STDIO 的真实链路验收。
 
 ### 启用顺序和验证
 
-1. 已建立 `~/.config/astock-mcp-tunnel/breadth.json`，0600，真实 ID 未填，enabled 和 archive_enabled 都为 false。只把[空白模板](../mcp_server/tunnel/breadth.example.json)纳入备份。原 MOCK 离线自检通过。官方客户端已离线生成独立 STDIO 测试模板。首次本人认证未通过且用户未见提示。改为前台 AppKit 事件循环后，本机独立认证测试成功。测试按钮 [test_owner.command](../mcp_server/tunnel/test_owner.command) 不联网。离线测试最多 50 秒，真实请求最多 22 秒，实际在线请求时限仍待验证。
-2. 在核定传输许可及联网费用边界后，由有权限的本人在 [Platform Tunnels](https://platform.openai.com/settings/organization/tunnels) 增建私有 `astock-breadth`，限制本人的组织及工作区，核实 Use 主体。不要选择原 astock-agent。将新 ID 仅存入 Mac 私有配置。无需在聊天里发送 ID 或密钥。
-3. 在获批的独立 Mac 副本中仅启用 market，确认目标 v1.py 与备案范围一致，保持原 Codex 配置。先执行 `.venv-mcp/bin/python -I -B mcp_server/tunnel/breadth_control.py check`。当前缺 ID 或未批准开关时按设计拒绝。真实启动同时要求独立 ID、精确 market 范围及 enabled。盘后归档还需网站第二批 archive、Mac archive_enabled 与单独许可。禁止直接运行旧的 launch_breadth.py 旁路。
-4. 批准后双击 [start_breadth.command](../mcp_server/tunnel/start_breadth.command)，临时运行最多 10 分钟，计费或鉴权异常停止。通过 [stop_breadth.command](../mcp_server/tunnel/stop_breadth.command) 可提前发出停止请求。等就绪后在 [ChatGPT Plugins](https://chatgpt.com/plugins) 新增 AStock Breadth，描述为“仅查询 A 股样本广度，需本人在 Mac 确认，区分盘中与收盘归档”，连接类型 Tunnel，选择新 ID。核实插件只列出一个工具。出现费用、未知来源的确认或权限变化立即拒绝并停止。旧 MOCK 不作任何替换。
+1. Mac 私有目录 `~/.config/astock-mcp-tunnel/` 权限 0700。[real.json](../mcp_server/tunnel/real.example.json) 保存统一名称、ID 和本机代理，[breadth.json](../mcp_server/tunnel/breadth.example.json) 仅保留 enabled、archive_enabled，均为 false。两文件均为 0600，已在 `~/Library/Application Support/astock-agent/TunnelBackup/` 备份，恢复前停止客户端，核对所有者和权限。标识和密钥不得入库。首次本人认证未通过且用户未见提示。改为前台 AppKit 事件循环后，本机独立认证测试成功。测试按钮 [test_owner.command](../mcp_server/tunnel/test_owner.command) 不联网。离线测试最多 50 秒，真实请求最多 22 秒，实际在线请求时限仍待验证。
+2. 权限测试已完成。仅在有联网授权且需要重新核实时执行 `.venv-mcp/bin/python -I -B mcp_server/tunnel/real_channel.py probe`，钥匙串仅允许一次。核对两条通道的元数据后，仅在真实通道用零工具、零资源和零提示模板的进程轮询。等待轮询最多 20 秒，成功、故障或发现计费信号即停。客户端互斥锁覆盖等待钥匙串的时间。
+3. 在数据传输、使用主体和费用边界获准后，先在独立 Mac 副本中仅启用 market，确认目标 v1.py 与备案范围一致，保持原 Codex 配置。先执行 `.venv-mcp/bin/python -I -B mcp_server/tunnel/breadth_control.py check`。当前组件检查通过后按设计拒绝启动。真实启动同时要求独立 ID、精确 market 范围及 enabled。盘后归档还需网站第二批 archive、Mac archive_enabled 与单独许可。禁止直接运行旧的 launch_breadth.py 旁路。
+4. 批准后双击 [start_breadth.command](../mcp_server/tunnel/start_breadth.command)，临时运行最多 10 分钟，计费或鉴权异常停止。通过 [stop_breadth.command](../mcp_server/tunnel/stop_breadth.command) 可提前发出停止请求。等就绪后在 [ChatGPT Plugins](https://chatgpt.com/plugins) 新增私有 AStock Real，描述为“仅查询 A 股样本广度，需本人在 Mac 确认，区分盘中与收盘归档”，连接类型 Tunnel，选既有 astock-real。核实插件只列出一个工具。出现费用、未知来源的确认或权限变化立即拒绝并停止。确认进程退出，回退时关闭工具开关。保留原 MOCK，不涉及网站部署。
 5. 新对话分别询问“今天已收盘，归档样本的上涨、下跌、平盘家数和上涨比例是多少，标明日期、快照时刻和局限？”“现在样本广度如何，覆盖和时效可信吗？”分别用 verify_breadth.compare_close 与 compare_sample 核同一采样。不留内容日志，验收缺数、拒绝、时段切换和来源。当前真实普通对话尚未验收。
 
 ### 收盘证据

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import fcntl
 import http.client
 import json
@@ -72,7 +73,7 @@ def profile(directory, cfg):
 
 
 def stdio_profile(directory, cfg, command, name):
-    if name not in ("mock", "breadth"):
+    if name not in ("mock", "astock-real"):
         raise Failure("未知隧道配置。")
     path = directory / (name + ".yaml")
     subprocess.run([CLIENT, "init", "--sample", "sample_mcp_stdio_local",
@@ -164,6 +165,11 @@ def serve(directory, path, cfg, stop, *, personal=False):
     env["CONTROL_PLANE_API_KEY"] = credential(stop)
     if stop.exists():
         return
+    if personal:
+        from mcp_server.tunnel import real_channel
+        real_channel.verify_scope(directory, cfg, env)
+        if stop.exists():
+            return
     started = time.monotonic()
     proc = subprocess.Popen(args, env=env, cwd=directory, start_new_session=True,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -183,7 +189,7 @@ def serve(directory, path, cfg, stop, *, personal=False):
                 raise Failure(failure[0] if failure else "客户端提前退出。")
             now = time.monotonic()
             if now >= next_probe:
-                online = ready(directory)
+                online = real_channel.polled(directory, proc.pid) if personal else ready(directory)
                 if online != last_ready:
                     message = ("本地广度客户端就绪。仅批准本人刚发起的请求，最长 10 分钟。"
                                if personal else "本地就绪，请在 ChatGPT 验证 AStock Mock。仅模拟，最长 10 分钟。")
@@ -203,7 +209,7 @@ def serve(directory, path, cfg, stop, *, personal=False):
     finally:
         terminate(proc)
         proc.stdout.close()
-        print("已关闭本次 MOCK 客户端。", flush=True)
+        print("已关闭 astock-real 客户端。" if personal else "已关闭本次 MOCK 客户端。", flush=True)
 
 
 def locked(handle):
@@ -212,6 +218,18 @@ def locked(handle):
         return False
     except BlockingIOError:
         return True
+
+
+@contextmanager
+def single_client():
+    # The per-channel locks allow independent stop requests. Also serialize
+    # starts across both channels while Keychain approval is still pending.
+    with (STATE / "client.lock").open("a") as handle:
+        if locked(handle) or subprocess.run(
+                ["/usr/bin/pgrep", "-x", "tunnel-client"], env=CLEAN,
+                capture_output=True, timeout=4).returncode != 1:
+            raise Failure("已有客户端或无法确认，未建立额外连接。")
+        yield
 
 
 def control(action):
@@ -240,10 +258,8 @@ def control(action):
             if action == "check":
                 print("本机配置检查通过。未读钥匙串，未联网。")
                 return
-            if subprocess.run(["/usr/bin/pgrep", "-x", "tunnel-client"], env=CLEAN,
-                              capture_output=True, timeout=4).returncode != 1:
-                raise Failure("已存在客户端或无法确认，未启动第二个连接。")
-            serve(directory, path, cfg, stop)
+            with single_client():
+                serve(directory, path, cfg, stop)
 
 
 def interrupt(*_):

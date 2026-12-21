@@ -97,7 +97,7 @@ def build_breadth_server(access, *, features=ENABLED, mock=False, clock=None, al
         raise ValueError("Only the separately approved market scope is allowed")
     if clock is not None and not mock:
         raise ValueError("Test clock requires MOCK")
-    server = _BreadthServer("astock-breadth-mock" if mock else "astock-breadth",
+    server = _BreadthServer("astock-breadth-mock" if mock else "astock-real",
                        instructions="Read-only A-share sample breadth. State data kind, source, time, "
                        "provisional nature and coverage. Ratios use 0–1. State unknown volume. "
                        "Never infer full-market totals or fill missing results. No individual quotes. "

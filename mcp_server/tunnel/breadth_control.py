@@ -14,7 +14,7 @@ import tempfile
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from mcp_server.tunnel import control
+from mcp_server.tunnel import control, real_channel
 from mcp_server.v1 import ENABLED
 
 HERE = Path(__file__).resolve()
@@ -28,17 +28,16 @@ def read_config(path):
     cfg = json.loads(path.read_text(encoding="utf-8"))
     template = json.loads(EXAMPLE.read_text(encoding="utf-8"))
     if (not isinstance(cfg, dict) or cfg.keys() != template.keys()
-            or any(type(cfg[k]) is not type(v) for k, v in template.items())
-            or cfg["https_proxy"] not in ("", "http://127.0.0.1:7897")):
+            or any(type(cfg[k]) is not type(v) for k, v in template.items())):
         raise control.Failure("广度配置格式错误。")
     return cfg
 
 
 def authorized(cfg, mock_id):
-    if not re.fullmatch(r"tunnel_[0-9a-f]{32}", cfg["tunnel_id"]) or cfg["tunnel_id"] == mock_id:
-        raise control.Failure("必须使用独立的个人广度 Tunnel，禁止复用 MOCK ID。")
+    channel = real_channel.config(mock_id)
     if ENABLED != {"market"} or cfg["enabled"] is not True:
         raise control.Failure("真实广度尚未获准启用。")
+    return channel
 
 
 def compile_helper(directory):
@@ -86,7 +85,7 @@ def child(directory):
         raise control.Failure("子进程隔离不符合要求。")
     control.private(directory, True)
     cfg = read_config(LOCAL)
-    authorized(cfg, control.settings()["tunnel_id"])
+    channel = authorized(cfg, control.settings()["tunnel_id"])
     from mcp_server.breadth_only import build_breadth_server
     from mcp_server.ssh_tunnel import ManagedRealAccess
 
@@ -94,7 +93,8 @@ def child(directory):
         if not confirm(directory / "approve"):
             return False
         # Check for revocation after the system dialog and before opening SSH.
-        return not (control.STATE / "breadth.stop").exists() and read_config(LOCAL) == cfg
+        return (not (control.STATE / "real.stop").exists() and read_config(LOCAL) == cfg
+                and real_channel.config(control.settings()["tunnel_id"]) == channel)
 
     access = OwnerRead(ManagedRealAccess(), approve)
     server = build_breadth_server(access, features=ENABLED, allow_close=cfg["archive_enabled"])
@@ -105,27 +105,28 @@ def profile(directory, cfg):
     if not all(re.fullmatch(r"[/A-Za-z0-9_.-]+", str(p)) for p in (control.PYTHON, HERE, directory)):
         raise control.Failure("请检查项目路径。")
     command = f"/usr/bin/env -i PATH=/usr/bin:/bin {control.PYTHON} -I -B {HERE} child {directory}"
-    return control.stdio_profile(directory, cfg, command, "breadth")
+    return control.stdio_profile(directory, cfg, command, real_channel.NAME)
 
 
 def main(action):
     if action not in ("start", "stop", "check", "test-owner"):
         raise control.Failure("未知操作。")
     control.private(control.STATE, True)
-    stop = control.STATE / "breadth.stop"
-    with (control.STATE / "breadth.lock").open("a") as handle:
+    stop = control.STATE / "real.stop"
+    with (control.STATE / "real.lock").open("a") as handle:
         busy = control.locked(handle)
         if action == "stop":
             if busy:
                 stop.touch(mode=0o600)
-            print("已请求停止广度连接。" if busy else "没有广度连接。")
+            print("已请求停止 astock-real。" if busy else "没有 astock-real 连接。")
             return
         if busy:
-            raise control.Failure("已有广度进程。")
+            raise control.Failure("已有 astock-real 进程。")
+        stop.unlink(missing_ok=True)
         cfg = read_config(LOCAL)
         mock_id = control.preflight()["tunnel_id"]
         if action == "start":
-            authorized(cfg, mock_id)
+            channel = authorized(cfg, mock_id)
         with tempfile.TemporaryDirectory(dir=control.STATE) as tmp:
             directory = Path(tmp)
             helper = compile_helper(directory)
@@ -135,17 +136,15 @@ def main(action):
                 print("本人认证通过。未读取金融数据，未联网。")
                 return
             if action == "check":
-                # Placeholder used only to check the official client's offline template.
-                profile(directory, {**cfg, "tunnel_id":"tunnel_"+"0"*32})
+                profile(directory, real_channel.config(mock_id))
                 print("本机组件与临时模板通过，未读取钥匙串，未联网。")
                 authorized(cfg, mock_id)
                 return
-            if subprocess.run(["/usr/bin/pgrep","-x","tunnel-client"], env=control.CLEAN,
-                              capture_output=True, timeout=4).returncode != 1:
-                raise control.Failure("已有客户端或无法确认，未建立额外连接。")
-            stop.unlink(missing_ok=True)
-            path = profile(directory, cfg)
-            control.serve(directory, path, cfg, stop, personal=True)
+            with control.single_client():
+                if stop.exists():
+                    return
+                path = profile(directory, channel)
+                control.serve(directory, path, channel, stop, personal=True)
 
 
 if __name__ == "__main__":
