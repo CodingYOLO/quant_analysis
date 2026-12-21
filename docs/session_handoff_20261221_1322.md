@@ -24,3 +24,7 @@
 运维手册在本地已同步本轮状态接口发布规范；其历史全文含生产主机定位及大量既有记录，按“只备份本轮安全审查成果”原则不将整份历史手册复制到独立备份分支。本轮可公开的具体发布步骤已完整写入 P0 部署方案和本 Handoff。
 
 备份 worktree 基于较旧远端 `main`，原先尚无 P0 的 `snapshot.read_status()`、`cached_trading_day()` 和 `main.py` 路由注册补丁；本轮仅将这三处最小补丁及 `.venv-mcp/` 忽略规则补齐，**没有复制本地主工作区整份历史网站文件**。隔离 worktree 在其远端基线上运行对应 P0/解析器/日历测试为 **28 passed**，而主工作区最终相应测试为 **30 passed**；两者旧基线测试数量不同，备份分支仍不是生产部署来源。
+
+## GitHub 增量备份核验
+
+本轮独立 worktree Commit 信息为 `Gate P0 data routes and document release readiness`，SHA `3eb16baf285892af7c7eae0879b15bdf7086110f`；提交共 15 个经审查的技术文件，包括最小 P0 补丁、测试、审计/发布/需求文档及本 Handoff。`git push origin HEAD:refs/heads/codex/backup` 成功，`git ls-remote` 核对远端 `codex/backup` 与该 SHA 相同，远端 `main` 仍为 `4174f3bb9d6cbf90697f3c61adb39dfde7f7f3bf`。备份分支自远端 main 起仅有 12 个独立备份提交，没有携带本地领先的 135 个历史提交；未触发生产部署。本段备份验证记录将在后续单独文档提交中保存，最终远端 SHA 以再次 `git ls-remote` 的结果为准。
