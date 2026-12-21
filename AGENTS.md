@@ -32,6 +32,7 @@
 
 ## 生产与 MCP 边界
 
+- AStock Real 由 [Mac 用户级 LaunchAgent](docs/MCP_REAL_MAC_SERVICE.md) 管理，先查状态，不另起客户端。原 10 分钟 REAL 脚本仅限回退。常驻与授权、时效分离，启动、重连或健康检查不得读取生产归档。每次查询保留本人确认。独立运行副本不随源码自动更新，改动须测试并明确切换，不向 GitHub 提交运行目录。
 - 普通 ChatGPT 的全部真实金融工具统一复用 `astock-real`，首项为市场广度，后续板块资金、技术指标、选股等按授权逐项注册和验收，不按工具新建隧道。原 `astock-agent` 隧道和 AStock Mock 保持模拟专用。复用现有受限 Key、客户端、钥匙串及 Mac 本人逐次确认。Read 和 Use 验证只证明通道权限，不授予数据转传权限。详见[通道操作说明](docs/CHATGPT_DESKTOP_MCP_20261221.md)。
 
 - 生产 Git HEAD 不是部署版本的可靠依据：历史使用 rsync/scp，同步后需核对实际文件或发布清单。`scripts/deploy_server.sh` 为旧初始化脚本，不直接用作日常发布。

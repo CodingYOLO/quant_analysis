@@ -147,9 +147,20 @@ def indicator_snapshot(bars: pd.DataFrame) -> dict:
             "warmup_bars": {"ma60": 60, "macd": 34, "boll": 20, "kdj": 9}}
 
 
+def _closed_periods(frame, rule, day, next_session):
+    if not rule:
+        return frame, True
+    bars = _resample_ohlc(frame, rule)
+    end = str(bars.iloc[-1].trade_date)
+    complete = end == day or bool(next_session and end < next_session)
+    # A covering cache may start mid-week or mid-month.
+    return (bars if complete else bars.iloc[:-1]).iloc[1:], complete
+
+
 def build_local_kline(symbol: str, asset_type: str, daily: pd.DataFrame | None,
                       adj: pd.DataFrame | None, *, frequency: str, adjustment: str,
-                      closed_through: str | None = None, output_bars: int = MAX_OUTPUT_BARS) -> dict:
+                      closed_through: str | None = None, output_bars: int = MAX_OUTPUT_BARS,
+                      next_session: str | None = None) -> dict:
     """Build bounded D/W/M bars and latest indicators from supplied rows only."""
     if not CODE.fullmatch(symbol) or asset_type not in ("stock", "ETF"):
         raise ValueError("invalid symbol or asset type")
@@ -157,8 +168,13 @@ def build_local_kline(symbol: str, asset_type: str, daily: pd.DataFrame | None,
         raise ValueError("invalid frequency, adjustment or output limit")
     if asset_type == "ETF" and adjustment != "none":
         raise ValueError("ETF adjustment requires a verified fund-specific factor source")
-    if closed_through is not None and not DATE.fullmatch(closed_through):
-        raise ValueError("closed_through must be YYYYMMDD")
+    for day in (closed_through, next_session):
+        if day is not None:
+            if not DATE.fullmatch(day):
+                raise ValueError("calendar dates must be YYYYMMDD")
+            pd.to_datetime(day, format="%Y%m%d")
+    if next_session and (not closed_through or next_session <= closed_through):
+        raise ValueError("invalid confirmed session range")
     if daily is None:
         return {"data_kind": "UNKNOWN", "symbol": symbol, "asset_type": asset_type,
                 "available": False, "reason": "no authorized cache or injected bars"}
@@ -166,28 +182,43 @@ def build_local_kline(symbol: str, asset_type: str, daily: pd.DataFrame | None,
     if data_kind not in ("MOCK", "REAL_LOCAL_CACHE"):
         raise ValueError("untrusted input provenance")
     frame = _validated_daily(daily)
+    unavailable = dict(data_kind=data_kind, symbol=symbol, asset_type=asset_type,
+                       available=False, closed_through=closed_through)
+    if closed_through:
+        # Cut off BEFORE anchoring qfq, resampling or computing any indicator.
+        frame = frame[frame.trade_date <= closed_through].copy()
+        if frame.empty or frame.iloc[-1].trade_date != closed_through:
+            return {**unavailable, "reason": "target close missing"}
+    latest_date = str(frame.iloc[-1].trade_date)
     if adjustment == "qfq":
         frame = _qfq_or_error(frame, adj)
     rule = FREQUENCIES[frequency]
-    if rule:
+    complete = False
+    if closed_through:
+        frame, complete = _closed_periods(frame, rule, closed_through, next_session)
+        if frame.empty:
+            return {**unavailable, "reason": "no confirmed full period"}
+    elif rule:
         frame = _resample_ohlc(frame, rule)
     selected = frame.tail(output_bars)
     items = [{"period_end": str(row["trade_date"]),
               **{col: round(float(row[col]), 4) for col in OHLC},
               "vol": round(float(row["vol"]), 4)} for _, row in selected.iterrows()]
-    latest_date = str(daily["trade_date"].astype(str).max())
     return {"data_kind": data_kind, "symbol": symbol, "asset_type": asset_type,
             "available": True, "frequency": frequency, "adjustment": adjustment,
             "bars": items, "record_count": len(items), "source_daily_last_date": latest_date,
             "closed_through": closed_through,
-            "last_bar_closed": bool(closed_through and frequency == "D" and latest_date <= closed_through),
-            "period_close_note": "weekly/monthly last period is unconfirmed without an exchange calendar" if rule else None,
+            "last_bar_closed": bool(closed_through),
+            "excluded_last_partial": bool(closed_through and not complete),
+            "period_close_note": "weekly/monthly last period is unconfirmed without an exchange calendar"
+                                 if rule and not closed_through else None,
             "indicators": indicator_snapshot(frame),
             "caliber": "reuse app.factors.core MA/MACD/KDJ and stock_profile D/W/M resampling; BOLL uses 20 bars, population std, 2 sigma"}
 
 
 def batch_local_indicators(symbols: list[str], load: Callable[[str], tuple[str, pd.DataFrame | None, pd.DataFrame | None]],
-                           *, frequency: str, adjustment: str, closed_through: str | None = None) -> dict:
+                           *, frequency: str, adjustment: str, closed_through: str | None = None,
+                           next_session: str | None = None) -> dict:
     """Up to five injected symbols, no fallback fetch; preserve individual gaps."""
     if not 1 <= len(symbols) <= MAX_SYMBOLS or len(set(symbols)) != len(symbols) or any(
             not CODE.fullmatch(symbol) for symbol in symbols):
@@ -197,7 +228,7 @@ def batch_local_indicators(symbols: list[str], load: Callable[[str], tuple[str, 
         asset_type, daily, adj = load(symbol)
         rows.append(build_local_kline(symbol, asset_type, daily, adj, frequency=frequency,
                                       adjustment=adjustment, closed_through=closed_through,
-                                      output_bars=1))
+                                      output_bars=1, next_session=next_session))
     kinds = {row["data_kind"] for row in rows}
     return {"data_kind": kinds.pop() if len(kinds) == 1 else "MIXED_LOCAL", "rows": rows,
             "record_count": len(rows), "note": "local preview; cache data is not approved for model transfer"}
@@ -259,14 +290,7 @@ def compare_closed_trends(symbol, asset_type, daily, adj, *, adjustment, closed_
         frame = _qfq_or_error(frame, adj)
     periods = {}
     for freq, rule in FREQUENCIES.items():
-        bars = _resample_ohlc(frame, rule) if rule else frame
-        # A resample label is the bin end, not necessarily the last trading day.
-        complete = (not rule or str(bars.iloc[-1].trade_date) == closed_through
-                    or bool(next_session and str(bars.iloc[-1].trade_date) < next_session))
-        if not complete:
-            bars = bars.iloc[:-1]
-        if rule:
-            bars = bars.iloc[1:]  # first resampled bucket may have an incomplete start
+        bars, complete = _closed_periods(frame, rule, closed_through, next_session)
         entry = {"closed_bars": len(bars), "excluded_last_partial": not complete}
         if not bars.empty:
             entry.update(_structure(bars))

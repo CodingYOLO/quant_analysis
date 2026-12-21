@@ -1,0 +1,293 @@
+"""Private Mac REAL service. Transport retries never read a website or replay a query."""
+from __future__ import annotations
+
+from datetime import datetime
+import json
+import logging
+from logging.handlers import RotatingFileHandler
+import os
+from pathlib import Path
+import re
+import resource
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from mcp_server.tunnel import archive_check as archive, breadth_control as owner
+from mcp_server.tunnel import control as c, real_channel as channel
+
+HERE = Path(__file__).resolve()
+STOP = c.STATE / "real.stop"
+PAUSED = c.STATE / "resident.paused"
+STATUS = c.STATE / "resident.status"
+APPROVE = c.ROOT / "approve"
+BACKOFF = (5, 15, 30, 60, 300)
+log = logging.getLogger("astock.resident")
+log.propagate = False
+
+
+def configure_log(name):
+    # Separate writers. No subprocess output, input, identifiers, response or traceback.
+    path = c.STATE / ("resident." + name + ".log")
+    if path.exists() or path.is_symlink():
+        c.private(path)
+    handler = RotatingFileHandler(path, maxBytes=128 * 1024, backupCount=2, encoding="utf8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+
+
+def save(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w") as f:
+        json.dump(value, f)
+    os.replace(f.name, path)
+
+
+def state(event, pid=None):
+    save(STATUS, dict(state=event, pid=pid, checked=int(time.time())))
+
+
+def policy():
+    return owner.check_only(owner.read_config(owner.LOCAL), c.settings()["tunnel_id"])
+
+
+def stopped():
+    return PAUSED.exists() or STOP.exists()
+
+
+class ArchiveRequest:
+    """Fresh receipt in RAM only. The request cannot choose SSH host, command or arguments."""
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.receipt = None
+
+    def valid(self):
+        return not stopped() and policy() == self.cfg
+
+    def __call__(self):
+        from mcp.server.mcpserver.exceptions import ToolError
+        reason = "access_denied"
+        try:
+            if not self.valid():
+                raise PermissionError
+            now = datetime.now(archive.SHANGHAI)
+            if now.weekday() > 4 or (now.hour, now.minute) < (15, 2):
+                reason = "outside_close"
+                raise ValueError
+            # Serialize prompts across STDIO child replacements and reserve before approval.
+            with (c.STATE / "resident.request.lock").open("a") as lock:
+                reason = "rate_limited"
+                if c.locked(lock):
+                    raise PermissionError
+                path = c.STATE / "resident.attempts"
+                history = []
+                if path.exists():
+                    c.private(path)
+                    history = json.loads(path.read_bytes())
+                    if (type(history) is not list or len(history) > 6 or
+                            not all(type(t) in (int, float) and 0 < t < float("inf") for t in history)
+                            or history != sorted(history)):
+                        raise ValueError
+                if not archive.admit(history, time.time()):
+                    raise PermissionError
+                save(path, history)
+                reason = "owner_denied"
+                if owner.confirm(APPROVE, archive_check=True) is not True or not self.valid():
+                    raise PermissionError
+                reason = "archive_unavailable"
+                after = datetime.now(archive.SHANGHAI)
+                if after.date() != now.date():
+                    raise ValueError
+                try:
+                    archive.report(self.receipt, after)
+                except ValueError:
+                    self.receipt = None
+                    self.receipt = archive.collect()
+                reason = "access_denied"
+                if not self.valid():
+                    raise PermissionError
+                result = archive.report(self.receipt, datetime.now(archive.SHANGHAI))
+                log.info("get_market_overview verified")
+                return result
+        except Exception:
+            log.info("get_market_overview %s", reason)
+            message = {"outside_close": "当前不在当日收盘核验时段",
+                       "rate_limited": "已有请求或达到滚动限流",
+                       "owner_denied": "本人未确认或确认超时",
+                       "archive_unavailable": "当日归档暂时无法核验"}.get(reason, "访问条件未满足")
+            raise ToolError(message + "，无可用数字，勿自动重试。") from None
+
+
+def child():
+    if "CONTROL_PLANE_API_KEY" in os.environ or stopped():
+        raise c.Failure("隔离或运行状态不符。")
+    c.private(c.STATE, True)
+    c.private(APPROVE)
+    configure_log("access")
+    archive.server_for(ArchiveRequest(policy())).run(transport="stdio")
+
+
+def profile(directory, cfg):
+    if not all(re.fullmatch(r"[/A-Za-z0-9_.-]+", str(p)) for p in (c.PYTHON, HERE)):
+        raise c.Failure("运行路径不符合要求。")
+    command = f"/usr/bin/env -i PATH=/usr/bin:/bin {c.PYTHON} -I -B {HERE} child"
+    return c.stdio_profile(directory, cfg, command, channel.NAME)
+
+
+def read_events(stream, events):
+    for line in stream:
+        kind = c.inspect_line(line)
+        if kind:
+            events.add(kind)
+
+
+def monitor(proc, directory, events):
+    """supervise without a session deadline. Never log raw client output."""
+    next_check = 0
+    last_good = time.monotonic()
+    previous = None
+    while not stopped():
+        if events & {"billing", "auth_or_quota"}:
+            return "billing" if "billing" in events else "auth_or_quota"
+        if proc.poll() is not None or "network" in events:
+            return "network"
+        now = time.monotonic()
+        if now >= next_check:
+            try:
+                ok = channel.polled(directory, proc.pid)
+            except (OSError, subprocess.TimeoutExpired):
+                ok = False
+            if ok:
+                last_good = now
+            elif now - last_good >= 50:
+                return "network"
+            label = "online" if ok else "connecting"
+            if previous != label:
+                log.info(label)
+                previous = label
+            state(label, proc.pid)
+            next_check = now + (15 if ok else 3)
+        time.sleep(.5)
+    return "stopped"
+
+
+def connect(directory, cfg, key):
+    path = profile(directory, cfg)
+    env = dict(c.CLEAN, HOME=str(directory), NO_PROXY="127.0.0.1,localhost", CONTROL_PLANE_API_KEY=key)
+    if cfg["https_proxy"]:
+        env["HTTPS_PROXY"] = cfg["https_proxy"]
+    try:
+        channel.verify_scope(directory, cfg, env)
+    except (channel.TemporaryNetworkError, subprocess.TimeoutExpired):
+        return "network"
+    except c.Failure:
+        return "scope_or_auth"
+    if stopped() or policy() != cfg:
+        return "stopped"
+    args = [c.CLIENT, "run", "--profile-file", path, "--health.url-file", directory / "health.url",
+            "--mcp.stdio-send-initialized-notification", "--control-plane.initial-poll-timeout", "3s",
+            "--control-plane.max-inflight", "2", "--mcp.max-concurrent-requests", "2",
+            "--log.format", "json", "--log.level", "info"]
+    # Keep launchd's job group. Its cleanup also covers an unexpected supervisor crash.
+    proc = subprocess.Popen(args, env=env, cwd=directory, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    del env["CONTROL_PLANE_API_KEY"]
+    events = set()
+    reader = threading.Thread(target=read_events, args=(proc.stdout, events), daemon=True)
+    reader.start()
+    try:
+        result = monitor(proc, directory, events)
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=3)
+        reader.join(timeout=1)
+        proc.stdout.close()
+    # The last line may be a hard failure emitted immediately before exit.
+    if "billing" in events:
+        return "billing"
+    if "auth_or_quota" in events:
+        return "auth_or_quota"
+    return result
+
+
+def supervise(cfg):
+    state("keychain")
+    try:
+        key = c.credential(STOP)
+    except c.Failure:
+        return "stopped" if stopped() else "keychain_locked"
+    failures = 0
+    while not stopped():
+        if policy() != cfg:
+            return "changed"
+        state("connecting")
+        started = time.monotonic()
+        with tempfile.TemporaryDirectory(dir=c.STATE, prefix="resident-") as tmp:
+            result = connect(Path(tmp), cfg, key)
+        if result != "network":
+            return result
+        if time.monotonic() - started > 120:
+            failures = 0
+        delay = BACKOFF[min(failures, len(BACKOFF)-1)]
+        log.info("retry in %ds", delay)
+        state("retry")
+        failures += 1
+        until = time.monotonic() + delay
+        while time.monotonic() < until and not stopped():
+            time.sleep(.5)
+    return "stopped"
+
+
+def run():
+    c.private(c.STATE, True)
+    configure_log("service")
+    if PAUSED.exists():
+        return
+    with (c.STATE / "real.lock").open("a") as lock:
+        if c.locked(lock):
+            state("busy")
+            return
+        reason = "configuration"
+        try:
+            c.private(APPROVE)
+            c.preflight()
+            cfg = policy()
+            archive.check_script()
+            with c.single_client():
+                if PAUSED.exists():
+                    return
+                STOP.unlink(missing_ok=True)
+                log.info("starting")
+                reason = supervise(cfg)
+        except KeyboardInterrupt:
+            reason = "stopped"
+        except (c.Failure, OSError, ValueError, subprocess.SubprocessError):
+            log.warning("preflight_or_local_failure")
+        if reason != "stopped":
+            PAUSED.touch(mode=0o600)
+        state(reason)
+        log.info(reason)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, c.interrupt)
+    if sys.argv[1:] == ["child"]:
+        child()
+    elif sys.argv[1:] == ["run"]:
+        run()
+    else:
+        raise SystemExit(2)

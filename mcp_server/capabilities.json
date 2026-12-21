@@ -1,5 +1,5 @@
 {
-  "catalog_version": "2026-12-21-v1-research",
+  "catalog_version": "2026-12-21-v1-projections",
   "scope": "astock_real local STDIO service; this catalog is metadata only",
   "enabled_tools": [
     {
@@ -39,31 +39,31 @@
       "capability": "Sample up/down/flat, rising fraction and coverage",
       "source": "Web L1 snapshot",
       "limits": "One aggregate, 5s cache, age <=300s and same date. No total-market guarantee or private rows.",
-      "reason": "Off pending source permission, deployment and desktop acceptance"
+      "reason": "Off pending source permission, end-to-end validation and any required Web release"
     },
     {
       "priority": "P0",
       "scope": "research",
       "capability": "Top five sectors by mean change and rising fraction",
       "source": "Web L1 and cached sector membership",
-      "limits": "Industry: research, themes: concept. Estimated active flow requires flow. History not certified.",
-      "reason": "Off pending source permission, deployment and desktop acceptance"
+      "limits": "Industry: research, themes: concept. Minimum three samples per group. Estimated active flow requires flow. Snapshot only.",
+      "reason": "Off pending source permission, end-to-end validation and any required Web release"
     },
     {
       "priority": "P0",
       "scope": "quotes",
       "capability": "Batch quotes",
       "source": "Web L1",
-      "limits": "Up to eight A-shares, ETF only with etf scope",
-      "reason": "Off pending source permission, deployment and desktop acceptance"
+      "limits": "Up to eight distinct symbols, row timestamps checked, ETF requires its own scope",
+      "reason": "Off pending source permission, end-to-end validation and any required Web release"
     },
     {
       "priority": "P0",
       "scope": "screen",
       "capability": "Closed-session v45 AND filters",
       "source": "Existing v45 Parquet",
-      "limits": "One of screen_count, screen_candidates, screen (values). At most ten ranked rows. Prior MA20 comparison requires screen_changes.",
-      "reason": "Off pending source permission, deployment and desktop acceptance"
+      "limits": "The next batch permits only screen_count, market-wide, with a verified v45 closed partition. No candidate lists or intraday changes.",
+      "reason": "Off pending source permission, end-to-end validation and any required Web release"
     },
     {
       "priority": "P0",
@@ -78,7 +78,7 @@
     {
       "priority": "P1",
       "capability": "stock/ETF D-W-M K-line and batch MA/MACD/BOLL/KDJ",
-      "reason": "MOCK-tested local module only; stock exact-cache reader has no fallback; real ETF source, AI-transfer permission and production API unverified"
+      "reason": "Local only. Verified cutoff applied before qfq and D/W/M resampling. Stock cache only, no fallback. Real ETF source, AI-transfer permission and production API unverified"
     },
     {
       "priority": "P2",

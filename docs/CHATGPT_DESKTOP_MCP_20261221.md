@@ -1,5 +1,9 @@
 # 普通 ChatGPT 桌面对话与本地 MCP：2026-12-21 核验
 
+## 19:18 Mac 用户级常驻
+
+当前使用[常驻操作与恢复手册](MCP_REAL_MAC_SERVICE.md)。下文原 10 分钟记录属于前台联调阶段。个人 ChatGPT 仍只返回收盘核验状态和时间。
+
 ## 18:38 普通 ChatGPT 已连接 AStock Real
 
 个人 Chrome 的普通 ChatGPT 已创建并连接 AStock Real，使用原 `astock-real` 和钥匙串。网页端选 No authentication，独立 Mac 服务强制执行逐次系统确认。未新建客户端、密钥、隧道或公网入口。本次核验不能证明任意远端请求来自本人，也不代表所有 ChatGPT 客户端都能自动选中插件。

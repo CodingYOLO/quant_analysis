@@ -4,7 +4,11 @@
 
 普通 ChatGPT 已连接 AStock Real，所有真实工具共用 `astock-real`。Codex 本机 `astock_real` 不变。禁止按工具增建隧道。
 
-**今天收盘归档是否可用**　双击 [start_real.command](tunnel/start_real.command)，允许一次钥匙串访问。就绪后直接在普通 ChatGPT 新对话问“今天 A 股网站收盘归档核验通过了吗？给出快照、归档及核验时间”。Mac 本人确认后返回当日网站内部核验状态，不返回涨跌家数和比例。代码及接收端均无需保存看板。[停止真实通道](tunnel/stop_breadth.command) 或等待 10 分钟自动退出。网站主机只读核验发生在本人启动时，对话无法执行远程脚本。仅限当天收盘归档，跨日和过期拒绝。数字传输另行审批。
+**日常使用**　采用[用户级常驻服务](../docs/MCP_REAL_MAC_SERVICE.md)。Mac 登录后由系统启动，可能需要在钥匙串弹窗中仅允许本次访问。正常在线时直接在普通 ChatGPT 网页新对话问“今天网站收盘归档核验通过了吗？给出快照、归档和核验时间”。仅在刚发出请求时确认本机身份。仅返回当日核验状态和时间。数字权限未增加。
+
+[查看状态](tunnel/real_status.command) · [启动](tunnel/real_start.command) · [停止](tunnel/real_stop.command) · [重启](tunnel/real_restart.command) · [禁用自启](tunnel/real_disable.command) · [启用自启](tunnel/real_enable.command)
+
+**前台回退**　先停止常驻服务。原 [start_real.command](tunnel/start_real.command) 仅作限时手动核验，仍在启动时只读核验归档，[停止前台](tunnel/stop_breadth.command) 或等 10 分钟。MOCK 继续独立限时运行。常驻运行时不并行启动前台、MOCK 或探测程序。
 
 - 私有目录 `~/.config/astock-mcp-tunnel/` 内的 [real.json 模板](tunnel/real.example.json)只配置统一通道，[breadth.json 模板](tunnel/breadth.example.json)仅控制首项广度与归档。私有文件及其备份不入 Git。核验通过后保留关闭状态。不得把 ID 填入工具策略文件。
 - [完整步骤、授权与回滚](../docs/CHATGPT_DESKTOP_MCP_20261221.md)。仅在有联网测试授权时使用 `.venv-mcp/bin/python -I -B mcp_server/tunnel/real_channel.py probe`，它会访问钥匙串、核对新旧通道元数据，并对真实通道做一次限时零工具测试。日常离线检查使用下文的 check 命令。

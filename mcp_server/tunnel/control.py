@@ -124,17 +124,23 @@ def credential(stop):
         proc.stdout.close()
 
 
+def inspect_line(line):
+    if re.search(rb"billing|payment|spend.limit|insufficient.quota|upgrade your plan|(?:status|http|response)[^0-9]{0,24}402\b", line, re.I):
+        return "billing"
+    if re.search(rb"unauthorized|forbidden|invalid.api.key|authentication failed|x509:|tls handshake|"
+                 rb"(?:status|http|response)[^0-9]{0,24}(401|403|404|409|429)\b", line, re.I):
+        return "auth_or_quota"
+    if re.search(rb"connection refused|no such host|connection reset|i/o timeout|network is unreachable|context deadline exceeded|"
+                 rb"(?:status|http|response)[^0-9]{0,24}5\d\d\b", line, re.I):
+        return "network"
+
+
 def watch(stream, failure):
     # No raw log passthrough or persistence, even on authentication failures.
     for line in stream:
-        if re.search(rb"billing|payment|spend.limit|insufficient.quota|upgrade your plan|"
-                     rb"(?:status|http|response)[^0-9]{0,20}402\b", line, re.I):
-            failure.append("出现计费或额度信号，已中止。")
-            return
-        if re.search(rb"unauthorized|forbidden|invalid.api.key|authentication failed|"
-                     rb"(?:status|http|response)[^0-9]{0,20}(401|403|404|409|429|5[0-9]{2})\b|"
-                     rb"connection refused|no such host|x509:|tls handshake", line, re.I):
-            failure.append("鉴权、网络或上游异常，已中止。")
+        kind = inspect_line(line)
+        if kind:
+            failure.append("出现计费或额度信号，已中止。" if kind == "billing" else "鉴权、网络或上游异常，已中止。")
             return
 
 

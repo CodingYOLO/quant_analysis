@@ -1,9 +1,10 @@
-"""One operator-initiated archive check. The MCP child never receives financial rows or totals."""
+"""Owner-initiated archive checks. The MCP child never receives financial rows or totals."""
 from __future__ import annotations
 
 from datetime import datetime
 import hashlib
 import json
+import os
 import subprocess
 import threading
 import time
@@ -52,7 +53,9 @@ def check_script():
 
 
 def collect():
-    """Operator startup only. No MCP request and no control plane key at this point."""
+    """Fixed operation only, after local approval or explicit legacy foreground launch."""
+    if "CONTROL_PLANE_API_KEY" in os.environ:
+        raise control.Failure("归档核验环境未隔离。")
     from mcp_server.ssh_tunnel import SITE_TARGET
     args = ["/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
             "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
@@ -99,6 +102,25 @@ def report(times, now):
 
 
 def build(times, approve, mark):
+    from mcp.server.mcpserver.exceptions import ToolError
+    attempts = []
+
+    def query():
+        if not admit(attempts, time.monotonic()):
+            raise ToolError("本次窗口请求受限，勿重试")
+        try:
+            report(times, datetime.now(SHANGHAI))
+            if approve() is not True:
+                raise PermissionError
+            body = report(times, datetime.now(SHANGHAI))
+            mark()
+            return body
+        except Exception:
+            raise ToolError("未获本人确认或归档核验已失效。无可用数字，勿重试。") from None
+    return server_for(query)
+
+
+def server_for(query):
     from mcp_server.breadth_only import _BreadthServer
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp_types import ToolAnnotations
@@ -108,28 +130,23 @@ def build(times, approve, mark):
         "已收盘及非实时。archive_verified 仅表示网站内核验通过，available=false 表示未提供"
         "统计数字。不得把缺失解释成零，不补数，不推断强弱。拒绝或超时后不要自动重试。"))
     guard = threading.Lock()
-    last = -float("inf")
-    attempts = 0
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True), structured_output=True)
     def get_market_overview() -> dict:
         """本人确认后查询 A 股网站当日收盘归档核验结果及时间。当前不提供涨跌数字或实时行情。"""
-        nonlocal last, attempts
         if not guard.acquire(blocking=False):
             raise ToolError("已有请求，勿重试")
         try:
-            if attempts >= 3 or time.monotonic() - last < 5:
-                raise ToolError("本次窗口请求受限，勿重试")
-            last, attempts = time.monotonic(), attempts + 1
-            try:
-                report(times, datetime.now(SHANGHAI))
-                if approve() is not True:
-                    raise PermissionError
-                body = report(times, datetime.now(SHANGHAI))
-                mark()
-                return body
-            except Exception:
-                raise ToolError("未获本人确认或归档核验已失效。无可用数字，勿重试。") from None
+            return query()
         finally:
             guard.release()
     return server
+
+
+def admit(history, stamp):
+    """Reserve an attempt before prompting. Refusals also count."""
+    history[:] = [t for t in history if stamp - t < 300]
+    if len(history) >= 6 or (history and stamp - history[-1] < 5):
+        return False
+    history.append(stamp)
+    return True

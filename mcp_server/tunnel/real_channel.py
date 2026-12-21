@@ -22,6 +22,10 @@ from mcp_server.tunnel import control
 NAME = "astock-real"
 
 
+class TemporaryNetworkError(control.Failure):
+    """Only transport failures are eligible for automatic retry."""
+
+
 def config(mock_id):
     path = control.STATE / "real.json"
     control.private(path.parent, True)
@@ -40,10 +44,11 @@ def metadata(directory, env, tunnel_id, expected_name):
     result = subprocess.run([control.CLIENT, "admin", "--json", "tunnels", "get", tunnel_id],
                             cwd=directory, env=env, stdin=subprocess.DEVNULL,
                             capture_output=True, timeout=12)
-    failures = []
-    control.watch(result.stderr.splitlines(), failures)
+    failures = {control.inspect_line(line) for line in result.stderr.splitlines()} - {None}
+    if failures == {"network"}:
+        raise TemporaryNetworkError("网络不可用。")
     if failures or result.returncode:
-        raise control.Failure(failures[0] if failures else "Tunnel Read 未确认，未启动轮询。")
+        raise control.Failure("Tunnel Read 鉴权或额度未确认，未启动轮询。")
     obj = json.loads(result.stdout)
     if isinstance(obj, dict) and isinstance(obj.get("tunnel"), dict):
         obj = obj["tunnel"]

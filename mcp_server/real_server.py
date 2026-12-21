@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
 from mcp_server.catalog import get_data_capabilities as read_capabilities
+from mcp_server import batch_output
 from mcp_server.real_access import P0RealAccess
 from mcp_server.v1 import ENABLED, RULES, check_breadth, screen_view, tool_enabled, validate
 
@@ -15,6 +17,15 @@ from mcp_server.v1 import ENABLED, RULES, check_breadth, screen_view, tool_enabl
 def build_real_server(access: P0RealAccess | None = None, *, features=ENABLED) -> MCPServer:
     scopes = validate(features)
     provider = access or P0RealAccess()
+
+    def project(body, fn, *args):
+        # Only offline, explicitly injected scopes can use the synthetic API fixtures.
+        if access is not None and scopes != ENABLED and body.get("data_kind") == "MOCK":
+            return body
+        try:
+            return fn(body, *args, now=datetime.now(timezone.utc))
+        except (ValueError, TypeError, KeyError, OverflowError, AttributeError, RuntimeError):
+            raise RuntimeError("Web response unavailable, out of scope or stale") from None
     server = MCPServer(
         "astock-real-snapshot",
         instructions=(
@@ -70,23 +81,21 @@ def build_real_server(access: P0RealAccess | None = None, *, features=ENABLED) -
         @server.tool(annotations=readonly, structured_output=True)
         def get_market_overview() -> dict:
             """Market breadth and session status for fresh A-share samples. Check coverage before conclusions."""
-            return check_breadth(provider.market())
+            from mcp_server.breadth_only import project as breadth
+            return project(check_breadth(provider.market()), breadth)
 
     if tool_enabled("research", scopes):
         @server.tool(annotations=readonly, structured_output=True)
         def get_sector_rankings() -> dict:
             """Top permitted groups by mean change and rising fraction. Estimated flows require flow scope."""
-            result = provider.research()
-            if result.get("data_kind") == "REAL" and result.get("sector_scopes") != sorted(
-                    scopes & {"research", "concept", "flow"}):
-                raise RuntimeError("Sector scopes do not match Web release")
-            return result
+            return project(provider.research(), batch_output.rankings, scopes)
 
     if "quotes" in scopes:
         @server.tool(annotations=readonly, structured_output=True)
         def get_batch_quotes(codes: list[str]) -> dict:
             """Check up to eight distinct stock codes and permitted ETFs, with per-symbol quote times."""
-            return provider.quotes(codes)
+            symbols = batch_output.symbols_for(codes, scopes)
+            return project(provider.quotes(symbols), batch_output.quotes, symbols)
 
     if tool_enabled("screen", scopes):
         @server.tool(annotations=readonly, structured_output=True)
@@ -101,9 +110,13 @@ def build_real_server(access: P0RealAccess | None = None, *, features=ENABLED) -
             if concept and "concept" not in scopes:
                 raise ValueError("Concept scope disabled")
             view = screen_view(scopes)
+            if view == "count" and (industry or concept):
+                raise ValueError("Count scope is market-wide only")
             changes = "screen_changes" in scopes
             result = provider.screen(mode="factor", keys=keys, industry=industry, concept=concept,
                                      limit=limit, view=view, changes=changes)
+            if view == "count":
+                return project(result, batch_output.count)
             if result.get("data_kind") == "REAL" and (result.get("view") != view
                     or result.get("changes") is not changes):
                 raise RuntimeError("Screen scopes do not match Web release")

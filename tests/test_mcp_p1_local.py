@@ -130,3 +130,22 @@ def test_closed_trend_conflict_excludes_future_and_partial_periods():
     assert result["periods"]["D"]["prior20_low"] == pytest.approx(daily.low.iloc[135:155].min())
     assert result["periods"]["D"]["volume_vs_prior20"] > 1
     assert not compare_closed_trends("600001.SH", "stock", daily.iloc[:150], None, **options)["available"]
+
+
+@pytest.mark.parametrize("freq", ["D", "W", "M"])
+def test_confirmed_indicator_cutoff_precedes_adjustment_and_resampling(freq):
+    daily = mock_daily(400)
+    day = daily.trade_date.iloc[358]
+    factors_frame = pd.DataFrame({"trade_date": daily.trade_date, "adj_factor": [1.0]*359+[4.0]*41})
+    args = dict(frequency=freq, adjustment="qfq", closed_through=day,
+                next_session=daily.trade_date.iloc[359])
+    def run(frame):
+        return build_local_kline("600001.SH","stock",frame,factors_frame,**args)
+    result = run(daily)
+    assert result == run(daily.iloc[:359])
+    assert result["last_bar_closed"] and result["source_daily_last_date"] == day
+    assert result["bars"][-1]["period_end"] < args["next_session"]
+    assert result["bars"][-1]["close"] > 30
+    assert run(daily.iloc[:358])["available"] is False
+    batch = batch_local_indicators(["600001.SH"],lambda _:("stock",daily,factors_frame),**args)
+    assert batch["rows"][0]["indicators"] == result["indicators"]
