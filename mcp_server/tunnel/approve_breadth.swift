@@ -11,6 +11,8 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--check"]) { exit(0) }
 guard CommandLine.arguments.count == 2 else { exit(2) }
 let reason: String
 switch CommandLine.arguments[1] {
+case "--archive-check":
+    reason = "仅当你刚在个人 ChatGPT 查询收盘归档时允许。只返回日期、时间及核验状态，不传涨跌数字。无法核实远端个人身份。"
 case "--once":
     reason = "仅当你刚刚在个人 ChatGPT 请求市场广度时允许。将读取网站一次并向请求方返回样本统计，无法核实远端个人身份。"
 case "--test":

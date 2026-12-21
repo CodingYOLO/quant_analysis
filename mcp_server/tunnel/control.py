@@ -193,12 +193,18 @@ def serve(directory, path, cfg, stop, *, personal=False):
                 if online != last_ready:
                     message = ("本地广度客户端就绪。仅批准本人刚发起的请求，最长 10 分钟。"
                                if personal else "本地就绪，请在 ChatGPT 验证 AStock Mock。仅模拟，最长 10 分钟。")
+                    if personal and (directory / "receipt").exists():
+                        message = "astock-real 收盘核验就绪。仅批准本人刚发起的请求，不传统计数字，最长 10 分钟。"
                     print(message if online else "正在等待本地就绪…", flush=True)
                     last_ready = online
                 if not online and now - started >= 45:
                     raise Failure("客户端未就绪。")
                 next_probe = now + 2
             marker = directory / "calls"
+            approved = directory / "confirmed"
+            if personal and approved.exists() and approved.stat().st_size != counts[0]:
+                counts = (approved.stat().st_size, 0)
+                print(f"经本人批准的归档核验结果已生成 {counts[0]} 次。", flush=True)
             if not personal and marker.exists():
                 data = marker.read_bytes()
                 current = data.count(b"M"), data.count(b"Q")

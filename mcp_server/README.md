@@ -2,7 +2,9 @@
 
 ## 统一真实 Tunnel
 
-普通 ChatGPT 的真实金融工具共用 `astock-real`。原 Key、客户端和钥匙串已完成零工具 Read、Use 测试。尚未启用真实数据或新插件。不要因增加板块、资金、指标、选股工具而再建隧道。Codex 本机 `astock_real` 不变。
+普通 ChatGPT 已连接 AStock Real，所有真实工具共用 `astock-real`。Codex 本机 `astock_real` 不变。禁止按工具增建隧道。
+
+**今天收盘归档是否可用**　双击 [start_real.command](tunnel/start_real.command)，允许一次钥匙串访问。就绪后直接在普通 ChatGPT 新对话问“今天 A 股网站收盘归档核验通过了吗？给出快照、归档及核验时间”。Mac 本人确认后返回当日网站内部核验状态，不返回涨跌家数和比例。代码及接收端均无需保存看板。[停止真实通道](tunnel/stop_breadth.command) 或等待 10 分钟自动退出。网站主机只读核验发生在本人启动时，对话无法执行远程脚本。仅限当天收盘归档，跨日和过期拒绝。数字传输另行审批。
 
 - 私有目录 `~/.config/astock-mcp-tunnel/` 内的 [real.json 模板](tunnel/real.example.json)只配置统一通道，[breadth.json 模板](tunnel/breadth.example.json)仅控制首项广度与归档。私有文件及其备份不入 Git。核验通过后保留关闭状态。不得把 ID 填入工具策略文件。
 - [完整步骤、授权与回滚](../docs/CHATGPT_DESKTOP_MCP_20261221.md)。仅在有联网测试授权时使用 `.venv-mcp/bin/python -I -B mcp_server/tunnel/real_channel.py probe`，它会访问钥匙串、核对新旧通道元数据，并对真实通道做一次限时零工具测试。日常离线检查使用下文的 check 命令。
@@ -77,7 +79,7 @@ Mac 和 Git 备份中的默认 `ENABLED` 仍为空。重建本地进程后，原
 
 网站环境和 MCP 环境同时存在时执行发布表末尾的回归命令。test_market_pipeline 通过子进程复用网站解释器，test_private_http 只在内存验证 HTTP 协议，均不访问生产。
 
-## ChatGPT 市场广度候选
+## ChatGPT 市场广度数字候选（尚未获准）
 
 [个人广度配置及验证](../docs/CHATGPT_DESKTOP_MCP_20261221.md)采用统一真实通道、独立 STDIO 子进程和逐次 Mac 系统确认。旧 `launch_breadth.py` 已禁用。真实工具尚未开通，启动前需要按批准范围准备独立副本，默认 `ENABLED` 为空。
 
