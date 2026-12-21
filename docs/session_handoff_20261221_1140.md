@@ -21,4 +21,4 @@
 
 - 新建 `docs/MUSHUJU_API_COVERAGE_AUDIT.md` 和本 Handoff；未修改代码、依赖、测试、生产文件。
 - 文档检查：UTF-8 可读、官网链接与表格结构抽查、未含生产 Token 值；代码测试未运行（纯文档审计）。既有主工作区未提交变更原样保留。
-- GitHub：本轮文档按既有独立 `codex/backup` 分支备份，不改 `main`，不携带本地领先 135 个历史提交；以本轮完成时远端核验结果为准。腾讯云未部署或重启。
+- GitHub：本轮两份文档先以独立 `codex/backup` 提交 `1424eb85942fbe380c63ef600018036ccbe5d8a0` 备份，远端 `ls-remote` 已核对该 SHA，远端 `main` 仍为 `4174f3bb9d6cbf90697f3c61adb39dfde7f7f3bf`。后续本条核验记录自身再单独增量提交，以最终远端 SHA 为准；没有携带本地领先 135 个历史提交。腾讯云未部署或重启。
