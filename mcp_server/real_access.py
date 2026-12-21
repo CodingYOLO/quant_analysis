@@ -101,6 +101,22 @@ class P0RealAccess(RealSnapshotAccess):
     def market(self) -> dict:
         return self._read_web("/api/mcp/market")
 
+    def research(self) -> dict:
+        """Candidate only: the Web route is disabled and no REAL tool is registered."""
+        return self._read_web("/api/mcp/research")
+
+    def screen(self, *, mode: str, keys: list[str] | None = None,
+               industry: str = "", concept: str = "", limit: int = 10) -> dict:
+        """Candidate only: bounded read-only factor cache query, not a REAL tool."""
+        if mode not in ("factor", "pullback") or not 1 <= limit <= 10:
+            raise ValueError("invalid screen mode or limit")
+        selected = keys or []
+        if len(selected) > 6 or len(industry) > 40 or len(concept) > 40:
+            raise ValueError("invalid screen request")
+        query = urllib.parse.urlencode({"mode": mode, "keys": selected, "industry": industry,
+                                        "concept": concept, "limit": limit}, doseq=True)
+        return self._read_web(f"/api/mcp/screen?{query}")
+
     def history(self, kind: str, minutes: int, names: list[str] | None = None,
                 limit: int = 64) -> dict:
         if kind not in ("industry", "breadth") or not 1 <= minutes <= 60 or not 1 <= limit <= 64:

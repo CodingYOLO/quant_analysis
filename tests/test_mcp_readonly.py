@@ -47,6 +47,11 @@ def test_candidate_routes_enforce_auth_and_bounds(monkeypatch):
     assert client2.get("/api/mcp/quotes", params=[("codes", "600001.SH")]).json()["codes"] == ["600001.SH"]
     assert client2.get("/api/mcp/quotes", params=[("codes", str(n)) for n in range(9)]).status_code == 422
     assert client2.get("/api/mcp/history?kind=industry&minutes=61").status_code == 422
+    monkeypatch.setattr(mcp_readonly, "_research", lambda: {"data_kind": "MOCK", "scope": "research"})
+    assert client2.get("/api/mcp/research").json()["scope"] == "research"
+    monkeypatch.setattr(mcp_readonly, "_screen", lambda *args: {"data_kind": "MOCK", "scope": "screen"})
+    assert client2.get("/api/mcp/screen?mode=pullback").json()["scope"] == "screen"
+    assert client2.get("/api/mcp/screen?mode=invalid").status_code == 422
 
 
 def test_default_router_keeps_unapproved_data_routes_closed(monkeypatch):
@@ -56,7 +61,7 @@ def test_default_router_keeps_unapproved_data_routes_closed(monkeypatch):
     client = TestClient(app)
     assert client.get("/api/mcp/status").status_code == 200
     for path in ("/api/mcp/market", "/api/mcp/history?kind=breadth",
-                 "/api/mcp/quotes?codes=600001.SH"):
+                 "/api/mcp/quotes?codes=600001.SH", "/api/mcp/research", "/api/mcp/screen"):
         assert client.get(path).status_code == 404
 
 
@@ -101,6 +106,9 @@ def test_main_router_requires_real_basic_credentials_without_startup(monkeypatch
     assert response.json()["data_kind"] == "MOCK"
     assert client.get("/api/mcp/market", auth=("MOCK-user", "MOCK-password")).status_code == 404
     assert client.get("/api/mcp/quotes?codes=600001.SH",
+                      auth=("MOCK-user", "MOCK-password")).status_code == 404
+    assert client.get("/api/mcp/research", auth=("MOCK-user", "MOCK-password")).status_code == 404
+    assert client.get("/api/mcp/screen?mode=pullback",
                       auth=("MOCK-user", "MOCK-password")).status_code == 404
 
 
@@ -147,3 +155,33 @@ def test_market_failure_does_not_poison_cache(monkeypatch):
         mcp_readonly._market()
     assert mcp_readonly._market()["overview"]["stock_count"] == 0
     assert len(attempts) == 2
+
+
+def test_research_concurrent_requests_share_one_snapshot_copy(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from collections import deque
+    import pandas as pd
+    import time
+    from app.strategy import realtime_hub as hub
+
+    calls = []
+    now = time.time()
+    rows = [{"ts_code": f"60000{i}.SH", "name": f"MOCK股票{i}", "ts": now - 2,
+             "price": 10, "pct_chg": i, "inner": 100000, "outer": 200000,
+             "vol_ratio": 1.5} for i in range(1, 4)]
+
+    def stock_df():
+        calls.append(1)
+        return pd.DataFrame(rows)
+
+    monkeypatch.setattr(hub, "stock_df", stock_df)
+    monkeypatch.setattr(hub, "_IND_MAP", {r["ts_code"]: "MOCK行业" for r in rows})
+    monkeypatch.setattr(hub, "_CONCEPT_MAP", {})
+    monkeypatch.setattr(hub, "_SECTOR_HISTORY", deque())
+    monkeypatch.setattr(mcp_readonly, "_status", lambda: {"data_kind": "MOCK"})
+    monkeypatch.setattr(mcp_readonly, "_research_cache", (0.0, {}))
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: mcp_readonly._research(), range(8)))
+    assert len(calls) == 1
+    assert all(result == results[0] for result in results)
+    assert results[0]["research"]["coverage"]["recent_quote_rows"] == 3

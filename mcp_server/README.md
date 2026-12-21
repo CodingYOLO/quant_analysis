@@ -1,5 +1,9 @@
 # astock-agent 本地 MCP
 
+**真实投研验收目标**见 [`docs/MCP_REAL_WORLD_ACCEPTANCE_TASK.md`](../docs/MCP_REAL_WORLD_ACCEPTANCE_TASK.md) 和 [能力—工具—接口—场景矩阵](../docs/MCP_DATA_CAPABILITY_AUDIT_20261221.md)。当前 `astock_real` 仍只有单股真实快照；全市场强弱、板块资金持续性、全市场筛选、ETF 多周期及完整复盘尚未通过新会话真实场景验收。本地 `research_preview.py` 与 `factor_screen_preview.py` 分别复用网站板块纯函数和已有 v45 因子缓存，`/api/mcp/research`、`/api/mcp/screen` 位于默认关闭的数据路由内，尚未部署或注册为真实 MCP Tools。MOCK 单测通过不能代替真实授权、质量及生产负载验证。
+
+候选研究/筛选模块依赖网站环境的 pandas 与 pyarrow；其测试在 `tests/test_research_preview.py`、`tests/test_factor_screen_preview.py`，用网站 `.venv` 运行。轻量 `.venv-mcp` 只运行 `mcp_server/tests` 的协议/客户端测试，不为本地候选模块安装网站依赖。
+
 此目录与网站业务进程隔离。`launch.py` 仍是纯模拟服务：`MockDataAccess` 的结果均有 `data_kind: MOCK`、`SYNTHETIC` 时间和模拟来源；`MOCK-A`、`MOCK-B` 不是实际证券。模拟服务不读取 `.env`、付费数据或 `data_cache/`，不发网络请求，不监听端口。
 
 `launch_real.py` 是单独的真实数据服务。`get_real_stock_snapshot` 通过已有 SSH 权限自动建立仅绑定 Mac 回环地址的临时转发，向现有生产 Web 的 `/api/realtime/raw` 发起单只股票 GET 请求；Web 进程仅读取内存快照，不触发新的 TuShare 查询。认证读取本地已有 `.env` 的 `WEB_USERNAME` / `WEB_PASSWORD`，不将凭据写入 MCP 配置或日志。工具只返回少量行情字段，拒绝股票代码列表、名称搜索和任意 URL；请求超时 5 秒、响应上限 64 KiB。进程结束时关闭其 SSH 转发，连接中断时尝试重建一次。没有新增服务器、域名、公网监听端口或数据购买。

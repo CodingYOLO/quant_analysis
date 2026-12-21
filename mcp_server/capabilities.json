@@ -1,5 +1,5 @@
 {
-  "catalog_version": "2026-12-21-p1-local-preview",
+  "catalog_version": "2026-12-21-real-scenario-preview",
   "scope": "astock_real local STDIO service; this catalog is metadata only",
   "enabled_tools": [
     {
@@ -27,6 +27,8 @@
   "not_enabled": [
     {"priority": "P0", "capability": "market/data status and trading calendar", "reason": "candidate authenticated Web route and local client only; not deployed; calendar may be unknown if cache is not loaded"},
     {"priority": "P0", "capability": "market overview, breadth and sector active flow", "reason": "candidate bounded memory-only Web route and local client only; not deployed; AI-transfer permission unresolved"},
+    {"priority": "P0", "capability": "market research: industry/concept strength, active flow, leaders and bounded rolling trend", "reason": "local MOCK-tested /api/mcp/research candidate reuses website pure functions; route disabled by default, not deployed or registered; real coverage, load and AI-transfer permission unresolved"},
+    {"priority": "P0", "capability": "whole-market factor and pullback watchlist screening", "reason": "local MOCK-tested /api/mcp/screen candidate reads existing v45 Parquet only; route disabled by default, not deployed or registered; factor freshness, real caliber and AI-transfer permission unresolved"},
     {"priority": "P0", "capability": "index quote", "reason": "candidate Web paths may access Sina or Tushare; no side-effect-free source and timestamp validation"},
     {"priority": "P0", "capability": "intraday rolling history", "reason": "candidate bounded memory-only Web route and local client only; not deployed; deque has less than 60 minutes actual coverage"},
     {"priority": "P0", "capability": "batch stocks and ETF quotes", "reason": "candidate authenticated eight-code Web route and local client only; not deployed; ETF coverage and AI-transfer permission unverified"},
