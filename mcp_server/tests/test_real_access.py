@@ -117,3 +117,27 @@ def test_candidate_p0_client_rejects_faults_without_fallback(tmp_path, status, p
     with patch("mcp_server.real_access.http.client.HTTPConnection", Connection):
         with pytest.raises(RuntimeError, match=error):
             access.status()
+
+
+def test_raw_preview_one_get_only():
+    import time
+    from mcp_server.real_access import RawBatchPreview
+
+    paths = []
+    def get(path):
+        paths.append(path)
+        return {"ok": True, "data_kind": "MOCK", "data": {
+            "600001.SH": dict(price=2, prev_close=1.9, ts=time.time(), private="hidden", amount=9),
+            "600002.SH": dict(price=1, prev_close=2, ts=time.time()-400)}}
+
+    adapter = RawBatchPreview(get)
+    for invalid in ([], ["000001.SH"], ["510300.SH"], ["600001.SH", "600001.sh"], ["6"]*4):
+        with pytest.raises(ValueError):
+            adapter.read(invalid)
+    result = adapter.read(["600001.SH", "600002.SH"])
+    assert result["data_kind"] == "MOCK" and not result["live"]
+    assert set(result["rows"][0]["quote"]) == {"price", "prev_close", "ts"}
+    assert result["rows"][1]["quote"] is None
+    with pytest.raises(RuntimeError, match="rate limit"):
+        adapter.read(["600001.SH"])
+    assert paths == ["/api/realtime/raw?codes=600001.SH%2C600002.SH"]

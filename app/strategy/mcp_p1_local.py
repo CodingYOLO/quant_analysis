@@ -112,11 +112,13 @@ def _validated_daily(daily: pd.DataFrame) -> pd.DataFrame:
 def _qfq_or_error(daily: pd.DataFrame, adj: pd.DataFrame | None) -> pd.DataFrame:
     if not isinstance(adj, pd.DataFrame) or adj.empty or not {"trade_date", "adj_factor"} <= set(adj.columns):
         raise ValueError("complete adjustment factors required for qfq")
-    clean_adj = adj.drop_duplicates("trade_date").copy()
+    if adj["trade_date"].astype(str).duplicated().any():
+        raise ValueError("duplicate adjustment dates")
+    clean_adj = adj.copy()
     clean_adj["trade_date"] = clean_adj["trade_date"].astype(str)
     factors_by_day = clean_adj.set_index("trade_date")["adj_factor"]
     matched = pd.to_numeric(daily["trade_date"].map(factors_by_day), errors="coerce")
-    if matched.isna().any() or (matched <= 0).any():
+    if matched.isna().any() or not matched.map(math.isfinite).all() or (matched <= 0).any():
         raise ValueError("qfq factor coverage incomplete; no raw-price fallback")
     return apply_qfq(daily, adj)
 
@@ -199,3 +201,81 @@ def batch_local_indicators(symbols: list[str], load: Callable[[str], tuple[str, 
     kinds = {row["data_kind"] for row in rows}
     return {"data_kind": kinds.pop() if len(kinds) == 1 else "MIXED_LOCAL", "rows": rows,
             "record_count": len(rows), "note": "local preview; cache data is not approved for model transfer"}
+
+
+def _structure(frame: pd.DataFrame) -> dict:
+    """Only use past bars for boundaries and volume baseline."""
+    last = frame.iloc[-1]
+    prior = frame.iloc[:-1].tail(20)
+    close = float(last["close"])
+    avg = factors.ma(frame["close"].astype(float), 20)
+    ma20 = _last_number(avg)
+    previous = _last_number(avg.iloc[:-1]) if len(avg) > 1 else None
+    trend = "unknown"
+    if ma20 and previous:
+        trend = ("up" if close > ma20 > previous else
+                 "down" if close < ma20 < previous else "mixed")
+    support = float(prior.low.min()) if len(prior) == 20 else None
+    resistance = float(prior.high.max()) if len(prior) == 20 else None
+    volume = float(prior.vol.mean()) if len(prior) == 20 else None
+    return {"direction": trend, "as_of": str(last.trade_date),
+            "distance_ma20_pct": round((close / ma20 - 1)*100, 3) if ma20 else None,
+            "prior20_low": support, "prior20_high": resistance,
+            "position": ("unknown" if support is None else "below_prior_low" if close < support
+                         else "above_prior_high" if close > resistance else "inside"),
+            "volume_vs_prior20": round(float(last.vol) / volume, 3) if volume else None}
+
+
+def compare_closed_trends(symbol, asset_type, daily, adj, *, adjustment, closed_through,
+                          next_session=None):
+    """Offline D/W/M comparison. Dates come from an already verified calendar.
+
+    Anchor adjustment to the closed cut-off. The next session can certify that
+    the last W/M bucket is complete, even if the normal period end is a holiday.
+    """
+    if not CODE.fullmatch(symbol) or asset_type not in {"stock", "ETF"}:
+        raise ValueError("invalid symbol or asset type")
+    if adjustment not in {"none", "qfq"} or (asset_type == "ETF" and adjustment != "none"):
+        raise ValueError("unverified adjustment")
+    for day in (closed_through, next_session):
+        if day is not None:
+            if not DATE.fullmatch(day):
+                raise ValueError("invalid calendar date")
+            pd.to_datetime(day, format="%Y%m%d")
+    if not closed_through or (next_session and next_session <= closed_through):
+        raise ValueError("invalid confirmed session range")
+    kind = daily.attrs.get("data_kind", "MOCK") if daily is not None else "UNKNOWN"
+    base = {"symbol": symbol, "asset_type": asset_type, "data_kind": kind, "adjustment": adjustment,
+            "closed_through": closed_through, "minutes": "unavailable"}
+    if daily is None:
+        return {**base, "available": False, "reason": "no bars"}
+    if kind not in {"MOCK", "REAL_LOCAL_CACHE"}:
+        raise ValueError("untrusted input provenance")
+    frame = _validated_daily(daily)
+    frame = frame[frame.trade_date <= closed_through].copy()
+    if frame.empty or frame.iloc[-1].trade_date != closed_through:
+        return {**base, "available": False, "reason": "target close missing"}
+    if adjustment == "qfq":
+        frame = _qfq_or_error(frame, adj)
+    periods = {}
+    for freq, rule in FREQUENCIES.items():
+        bars = _resample_ohlc(frame, rule) if rule else frame
+        # A resample label is the bin end, not necessarily the last trading day.
+        complete = (not rule or str(bars.iloc[-1].trade_date) == closed_through
+                    or bool(next_session and str(bars.iloc[-1].trade_date) < next_session))
+        if not complete:
+            bars = bars.iloc[:-1]
+        if rule:
+            bars = bars.iloc[1:]  # first resampled bucket may have an incomplete start
+        entry = {"closed_bars": len(bars), "excluded_last_partial": not complete}
+        if not bars.empty:
+            entry.update(_structure(bars))
+        else:
+            entry["direction"] = "unknown"
+        periods[freq] = entry
+    signs = {item["direction"] for item in periods.values()}
+    verdict = ("conflict" if {"up", "down"} <= signs else "insufficient" if "unknown" in signs
+               else "aligned" if signs in ({"up"}, {"down"}) else "mixed")
+    return {**base, "available": True, "periods": periods, "comparison": verdict,
+            "note": "D/W/M only. Close vs rising/falling MA20. Prior 20 bars exclude current. "
+                    "W/M labels are period ends. Missing trading sessions within the input are not certified."}

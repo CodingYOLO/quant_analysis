@@ -6,7 +6,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from mcp_server.v1 import ENABLED, TOOLS, validate
+from mcp_server.v1 import ENABLED, RULES, TOOLS, tool_enabled, validate
 
 
 @lru_cache(maxsize=1)
@@ -23,11 +23,13 @@ def get_data_capabilities(features=ENABLED) -> dict:
     unavailable = []
     for item in catalog["not_enabled"]:
         key = item.get("scope")
-        if key in scopes:
+        if tool_enabled(key, scopes):
             catalog["enabled_tools"].append({"name": TOOLS[key], "data": item["capability"],
                                              "source": item["source"], "limits": item["limits"]})
         else:
             unavailable.append(item)
     catalog["not_enabled"] = unavailable
+    catalog["rule_reference"] = {"labels": dict(RULES), "combination": "AND",
+                                 "note": "Definitions only. No user strategies or match results."}
     catalog["v1_scopes"] = sorted(scopes)
     return catalog

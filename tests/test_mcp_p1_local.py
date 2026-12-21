@@ -109,3 +109,24 @@ def test_covering_cache_reuses_existing_range_and_never_fetches(tmp_path):
         build_local_kline("600001.SH", "stock", selected_qfq, missing_adj,
                           frequency="D", adjustment="qfq")
     assert sorted(p.name for p in folder.iterdir()) == ["600001.SH_20260101_20260331.parquet"]
+
+
+def test_closed_trend_conflict_excludes_future_and_partial_periods():
+    from app.strategy.mcp_p1_local import compare_closed_trends
+
+    daily = mock_daily(160)
+    for col in ("open", "high", "low", "close"):
+        daily.loc[130:155, col] -= [i*.2 for i in range(26)]
+    day = daily.iloc[155].trade_date
+    options = dict(adjustment="none", closed_through=day, next_session=daily.iloc[156].trade_date)
+    result = compare_closed_trends("600001.SH", "stock", daily, None, **options)
+    without_future = compare_closed_trends("600001.SH", "stock", daily.iloc[:156], None, **options)
+    assert without_future == result
+    assert result["minutes"] == "unavailable" and result["comparison"] == "conflict"
+    assert result["periods"]["D"]["direction"] == "down"
+    assert result["periods"]["W"]["direction"] == "up"
+    assert result["periods"]["W"]["excluded_last_partial"]
+    assert result["periods"]["M"]["direction"] == "unknown"
+    assert result["periods"]["D"]["prior20_low"] == pytest.approx(daily.low.iloc[135:155].min())
+    assert result["periods"]["D"]["volume_vs_prior20"] > 1
+    assert not compare_closed_trends("600001.SH", "stock", daily.iloc[:150], None, **options)["available"]

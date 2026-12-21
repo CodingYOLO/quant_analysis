@@ -9,7 +9,7 @@ from mcp_types import ToolAnnotations
 
 from mcp_server.catalog import get_data_capabilities as read_capabilities
 from mcp_server.real_access import P0RealAccess
-from mcp_server.v1 import ENABLED, validate
+from mcp_server.v1 import ENABLED, RULES, check_breadth, screen_view, tool_enabled, validate
 
 
 def build_real_server(access: P0RealAccess | None = None, *, features=ENABLED) -> MCPServer:
@@ -48,7 +48,7 @@ def build_real_server(access: P0RealAccess | None = None, *, features=ENABLED) -
     def get_real_stock_snapshot(code: str) -> dict:
         """Get one real A-share stock quote by 6-digit code and exchange suffix, e.g. 600519.SH; check freshness."""
         result = provider.stock_quote(code)
-        if scopes and result["available"]:
+        if scopes - {"rules"} and result["available"]:
             try:
                 result["session"] = provider.status()
             except RuntimeError:
@@ -57,17 +57,30 @@ def build_real_server(access: P0RealAccess | None = None, *, features=ENABLED) -
         return result
 
     readonly = ToolAnnotations(read_only_hint=True)
+    if "rules" in scopes:
+        @server.tool(annotations=readonly, structured_output=True)
+        def describe_screen_rules() -> dict:
+            """Explain the six approved website rules without accessing market or personal data."""
+            return {"data_kind": "RULES", "rules": dict(RULES), "combination": "AND",
+                    "ma20_up": "MA20 higher than three sessions earlier, both windows complete",
+                    "order": "RPS120 descending then code; missing ranking values excluded",
+                    "notice": "Definitions only. No actual matches or trading recommendations."}
+
     if "market" in scopes:
         @server.tool(annotations=readonly, structured_output=True)
         def get_market_overview() -> dict:
             """Market breadth and session status for fresh A-share samples. Check coverage before conclusions."""
-            return provider.market()
+            return check_breadth(provider.market())
 
-    if "research" in scopes:
+    if tool_enabled("research", scopes):
         @server.tool(annotations=readonly, structured_output=True)
         def get_sector_rankings() -> dict:
-            """Top industries and permitted concepts by average change and estimated L1 active flows."""
-            return provider.research()
+            """Top permitted groups by mean change and rising fraction. Estimated flows require flow scope."""
+            result = provider.research()
+            if result.get("data_kind") == "REAL" and result.get("sector_scopes") != sorted(
+                    scopes & {"research", "concept", "flow"}):
+                raise RuntimeError("Sector scopes do not match Web release")
+            return result
 
     if "quotes" in scopes:
         @server.tool(annotations=readonly, structured_output=True)
@@ -75,18 +88,25 @@ def build_real_server(access: P0RealAccess | None = None, *, features=ENABLED) -
             """Check up to eight distinct stock codes and permitted ETFs, with per-symbol quote times."""
             return provider.quotes(codes)
 
-    if "screen" in scopes:
+    if tool_enabled("screen", scopes):
         @server.tool(annotations=readonly, structured_output=True)
         def screen_cached_stocks(
             keys: list[Literal["rps120_ge70", "rps50_ge70", "ma20_up", "above_ma20",
                                "ma_bull_full", "sector_strong"]],
             industry: str = "", concept: str = "", limit: int = 8,
         ) -> dict:
-            """AND up to six closed-day factors, optionally within one sector. Sorted by RPS120. Not live."""
+            """AND closed-day factors. Check disclosure level, effective date and separate intraday evidence."""
             if not keys or len(keys) != len(set(keys)) or (industry and concept):
                 raise ValueError("Choose distinct factors and at most one sector")
             if concept and "concept" not in scopes:
                 raise ValueError("Concept scope disabled")
-            return provider.screen(mode="factor", keys=keys, industry=industry, concept=concept, limit=limit)
+            view = screen_view(scopes)
+            changes = "screen_changes" in scopes
+            result = provider.screen(mode="factor", keys=keys, industry=industry, concept=concept,
+                                     limit=limit, view=view, changes=changes)
+            if result.get("data_kind") == "REAL" and (result.get("view") != view
+                    or result.get("changes") is not changes):
+                raise RuntimeError("Screen scopes do not match Web release")
+            return result
 
     return server

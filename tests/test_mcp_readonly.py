@@ -92,7 +92,7 @@ def test_market_uses_only_memory_and_reuses_five_second_cache(monkeypatch):
     assert first["overview"]["breadth"]["up"] == 3
     assert "industry_active_flow" not in first and "active_flow_estimate" not in first["overview"]
     monkeypatch.setattr(mcp_readonly, "_research_cache", (0.0, {}))
-    research = mcp_readonly._research(True)["research"]
+    research = mcp_readonly._research({"research", "concept", "flow"})["research"]
     assert research["industry_active_inflow"][0]["industry"] == "MOCK行业"
     assert research["concept_active_flow"][0]["concept"] == "MOCK概念"
 

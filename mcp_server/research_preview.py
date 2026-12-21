@@ -111,3 +111,73 @@ def summarize_market_research(
                     "concepts may overlap and website overlap filtering applies."),
         "notice": "Research leads only; no pullback or buy signal without historical indicators and risk checks.",
     }
+
+
+def scoped_rankings(rows, industry_map, concept_map, *, now_epoch, flow=False, history=()):
+    """Price samples need no order-flow permission. Inputs are filtered L1 copies.
+
+    History must be verified by the caller, never the mixed-origin Web deque.
+    """
+    from mcp_server.freshness import tick_evidence
+
+    if len(rows) > 10000 or len(history) > 1024:
+        raise ValueError("oversized ranking inputs")
+    by_code = {r["ts_code"]: r for r in rows}
+    result = {"history": "snapshot only, persistence unknown",
+              "coverage": {"recent_quote_rows": len(rows)},
+              "caliber": "Equal-weight pct change; eligible / mapped members. Concepts may overlap."}
+    valid = []
+    if flow:
+        current = datetime.fromtimestamp(now_epoch, timezone.utc)
+        valid = [{**r, "name": ""} for r in rows if tick_evidence(current, r, kind="active_flow")["usable"]]
+        result["coverage"]["valid_flow_rows"] = len(valid)
+        result["flow_caliber"] = ("Estimated active net (100 million CNY) = sum((outer - inner) * price / 1e6), "
+                                  "assuming lots of 100. Not institutional flow. Price sample may differ.")
+    for key, mapping in (("industry", industry_map), ("concept", concept_map)):
+        if mapping is None:
+            continue
+        groups = {}
+        flows = []
+        if key == "industry":
+            for code, name in mapping.items():
+                if name:
+                    groups.setdefault(name, set()).add(code)
+            if valid:
+                flows = sector_board(pd.DataFrame(valid), mapping)
+        else:
+            groups = mapping
+            if valid and mapping:
+                flows = concept_flow_ranking(valid, mapping, top=len(mapping))
+        flow_by_name = {r[key]: r for r in flows}
+        ranked = []
+        for name, members in groups.items():
+            values = [by_code[c]["pct_chg"] for c in members if c in by_code]
+            if len(values) < 3:
+                continue
+            avg = round(math.fsum(values) / len(values), 2)
+            item = {key: name, "avg_pct": avg, "n": len(values),
+                    "up_ratio": round(sum(p > 0 for p in values) / len(values), 6),
+                    "coverage_ratio": round(len(values) / len(members), 6)}
+            if flow:
+                hit = flow_by_name.get(name)
+                net = hit["net_yi"] if hit else None
+                item.update(net_yi=net, flow_n=hit["n"] if hit else None,
+                            price_flow="unknown" if not net or not avg else
+                            "aligned" if net * avg > 0 else "divergent")
+            ranked.append(item)
+        result[key + "_strength"] = sorted(ranked, key=lambda r: (-r["avg_pct"], r[key]))[:5]
+        result["coverage"][key + "_groups"] = len(groups)
+        result["coverage"][key + "_rankable"] = len(ranked)
+        if flow:
+            for sign, suffix in ((1, "_active_inflow"), (-1, "_active_outflow")):
+                selected = sorted((r for r in flows if r["net_yi"] * sign > 0),
+                                  key=lambda r: (-sign * r["net_yi"], r[key]))[:5]
+                field_name = "concept_active_flow" if key == "concept" and sign == 1 else key + suffix
+                result[field_name] = [{field: r[field] for field in (key, "net_yi", "avg_pct", "n")}
+                                      for r in selected]
+            if key == "industry" and history:
+                trends = [_trajectory(history, r[key], now_epoch) for r in result["industry_strength"]]
+                result["industry_flow_history"] = trends
+                if any(t["complete_samples"] for t in trends):
+                    result["history"] = "verified windows only; no inference of transfers between groups"
+    return result

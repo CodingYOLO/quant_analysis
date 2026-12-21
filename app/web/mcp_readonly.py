@@ -7,13 +7,14 @@ import time
 from datetime import datetime, timezone
 from typing import Callable
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 
 from mcp_server.freshness import observation, session_evidence, tick_evidence
-from mcp_server.p0_preview import SHANGHAI, batch_quotes, market_overview, source_status
-from mcp_server.v1 import ENABLED, FACTORS, validate
+from mcp_server.p0_preview import CODE, SHANGHAI, batch_quotes, market_overview, source_status
+from mcp_server.v1 import ENABLED, FACTORS, RULES, screen_view, validate
 
+_WEB_KIND = "REAL"  # tests inject MOCK only in an isolated interpreter
 _market_cache = (0.0, {})
 _research_cache = (0.0, {})
 _screen_cache = (None, 0.0, {})
@@ -22,9 +23,18 @@ _calendar_lock = threading.Lock()
 _calendar_cache = (None, 0.0, (None, None))
 
 
+def _cache_dir():
+    # get_settings() performs mkdir and proxy setup on a cold start. The
+    # running site has already initialized this cache before authenticated reads.
+    from app.config import get_settings
+
+    if hasattr(get_settings, "cache_info") and get_settings.cache_info().currsize == 0:
+        raise RuntimeError("Web settings not initialized")
+    return get_settings().cache_dir
+
+
 def _session(now):
     global _calendar_cache
-    from app.config import get_settings
     from mcp_server.factor_screen_preview import cached_session
 
     local = now.astimezone(SHANGHAI)
@@ -32,8 +42,8 @@ def _session(now):
     with _calendar_lock:
         if _calendar_cache[0] != key or time.monotonic() - _calendar_cache[1] >= 60:
             try:
-                session = cached_session(get_settings().cache_dir, now)
-            except (OSError, ValueError):
+                session = cached_session(_cache_dir(), now)
+            except (OSError, ValueError, RuntimeError):
                 session = (None, None)
             _calendar_cache = key, time.monotonic(), session
         return _calendar_cache[2]
@@ -49,7 +59,7 @@ def _status() -> dict:
     if trade_day is None:
         trade_day = _session(now)[0]
     snap = hub.snapshot().read_status()
-    return {"data_kind": "REAL", "source_detail": "Web feed metadata and cached calendar",
+    return {"data_kind": _WEB_KIND, "source_detail": "Web feed metadata and cached calendar",
             **source_status(now=now, trade_day=trade_day,
                             running=hub.status()["running"], source=snap["source"],
                             snapshot_updated_at=snap["updated_at"],
@@ -61,6 +71,15 @@ def _valid(value):
     return isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _sample_status():
+    # Never forward the full status document or include account-specific metadata.
+    status = _status()
+    return {key: status[key] for key in (
+        "data_kind", "market_state", "clock_phase", "trade_day_confirmed",
+        "query_time_shanghai", "freshness", "feed_running", "source", "closure",
+        "fullpush_updated_at_utc") if key in status}
+
+
 def _cached(cache, ttl):
     started, body = cache
     if not body or time.monotonic() - started >= ttl:
@@ -69,8 +88,14 @@ def _cached(cache, ttl):
     oldest = body["coverage"]["oldest_epoch"]
     if oldest is not None and not 0 <= epoch - oldest <= 300:
         return None
-    status = _status()
-    for key in ("market_state", "clock_phase", "freshness", "feed_running", "source"):
+    if datetime.fromtimestamp(epoch, SHANGHAI).date() != datetime.fromtimestamp(
+            body["sample_at_epoch"], SHANGHAI).date():
+        return None
+    latest = body["coverage"]["latest_epoch"]
+    if body["live"] and latest is not None and epoch - latest > 15:
+        return None
+    status = _sample_status()
+    for key in ("market_state", "clock_phase", "freshness", "feed_running", "source", "data_kind"):
         if status.get(key) != body["status"].get(key):
             return None
     return {**body, "status": status}
@@ -83,23 +108,49 @@ def _sample(kind="breadth"):
     now = time.time()
     checked_at = datetime.fromtimestamp(now, timezone.utc)
     rows = []
-    total = mixed = 0
+    status = _sample_status()
+    day = checked_at.astimezone(SHANGHAI).date()
+    total = mixed = halted = invalid = aged = unknown_volume = 0
     for code, row in data.items():
-        if not hub._is_a_stock(code):
+        if not isinstance(code, str) or not code.isascii() or not CODE.fullmatch(code) or not hub._is_a_stock(code):
             continue
         total += 1
         if code in external:
             mixed += 1
             continue
-        if not tick_evidence(checked_at, row, kind=kind)["usable"]:
+        if not isinstance(row, dict) or row.get("ts_code", code) != code:
+            invalid += 1
             continue
-        if not _valid(row.get("pct_chg")):
+        # No exchange suspension flag in the current parser. A zero volume
+        # may also be an unmatched indicative price. Do not count it as flat.
+        vol = row.get("vol")
+        if row.get("suspended") or (_valid(vol) and vol == 0):
+            halted += 1
             continue
+        if (not _valid(row.get("pct_chg")) or row["pct_chg"] <= -100
+                or (vol is not None and (not _valid(vol) or vol < 0))):
+            invalid += 1
+            continue
+        evidence = tick_evidence(checked_at, row, kind=kind)
+        if not evidence["usable"]:
+            if evidence["state"] == "stale":
+                aged += 1
+            else:
+                invalid += 1
+            continue
+        if datetime.fromtimestamp(row["ts"], SHANGHAI).date() != day:
+            aged += 1
+            continue
+        if status.get("trade_day_confirmed") is False:
+            invalid += 1
+            continue
+        unknown_volume += vol is None
         rows.append(row)
     times = [r["ts"] for r in rows]
-    status = _status()
     coverage = {"snapshot_a_shares": total, "included": len(rows), "excluded_merged": mixed,
-                "excluded_invalid_or_stale": total - mixed - len(rows),
+                "coverage_ratio": round(len(rows) / total, 6) if total else None,
+                "excluded_invalid_or_stale": invalid + aged, "excluded_stale": aged,
+                "excluded_halted_or_no_trade": halted, "volume_unknown": unknown_volume,
                 "oldest_epoch": min(times, default=None), "latest_epoch": max(times, default=None),
                 "max_age_seconds": 300, "denominator": "Web snapshot, not a listing census"}
     issues = []
@@ -107,14 +158,26 @@ def _sample(kind="breadth"):
         issues.append("no usable recent L1 rows")
     if mixed or total > len(rows):
         issues.append("partial snapshot coverage")
+    if unknown_volume:
+        issues.append("volume missing on some rows; suspension status uncertain")
+    if halted:
+        issues.append("explicit suspensions or zero volume excluded; no complete suspension list")
+    if times and now - max(times) > 15:
+        issues.append("newest included tick is delayed over 15 seconds")
     if status.get("freshness") != "live":
         issues.append("feed or session unconfirmed, do not describe this sample as live")
     if status.get("clock_phase") in {"opening_auction", "pre_open"}:
         issues.append("indicative auction prices may not represent trades")
-    return rows, {"data_kind": "REAL", "source": "Web Mushuju L1 only", "coverage": coverage,
+    live = bool(rows and status.get("freshness") == "live" and now - max(times) <= 15)
+    mock = status.get("data_kind", _WEB_KIND) == "MOCK"
+    return rows, {"data_kind": "MOCK" if mock else "REAL",
+                  "source": "MOCK memory" if mock else "Web Mushuju L1 only", "coverage": coverage,
+                  "trade_date": day.isoformat() if status.get("trade_day_confirmed") is True else None,
+                  "quality": "missing" if not rows else "partial" if total > len(rows) or unknown_volume else "snapshot",
+                  "timeliness": "missing" if not rows else "live" if live else "recent_unverified",
                   "warnings": issues, "provisional": True,
                   "status": status, "available": bool(rows),
-                  "sample_at_epoch": now, "live": bool(rows and status.get("freshness") == "live")}
+                  "sample_at_epoch": now, "live": live}
 
 
 def _market() -> dict:
@@ -124,53 +187,51 @@ def _market() -> dict:
         if cached is not None:
             return cached
         rows, result = _sample()
-        overview = market_overview(rows)
-        overview.pop("active_flow_estimate")  # breadth scope does not grant flow access
-        result["overview"] = overview
+        result["overview"] = market_overview(rows, breadth_only=True)
         _market_cache = time.monotonic(), result
         return result
 
 
-def _research(concept=False) -> dict:
+def _research(scopes=frozenset({"research"})) -> dict:
     global _research_cache
     from app.strategy import realtime_hub as hub
-    from mcp_server.research_preview import summarize_market_research
+    from mcp_server.research_preview import scoped_rankings
 
+    enabled = sorted(set(scopes) & {"research", "concept", "flow"})
     with _lock:
         cached = _cached(_research_cache, 10)
-        if cached is not None and cached.get("concept_enabled") == concept:
+        if cached is not None and cached["sector_scopes"] == enabled:
             return cached
-        rows, result = _sample("active_flow")
-        # The existing history deque has no per-frame fallback provenance.
-        summary = summarize_market_research(rows, hub._IND_MAP or {},
-                                            (hub._CONCEPT_MAP or {}) if concept else {},
-                                            [], now_epoch=result["sample_at_epoch"])
-        groups = ("industry_strength", "industry_active_inflow", "industry_active_outflow",
-                  "concept_strength", "concept_active_flow", "concept_active_outflow")
-        allowed = ("industry", "concept", "avg_pct", "net_yi", "n")
-        research = {key: [{k: r[k] for k in allowed if k in r} for r in summary[key]]
-                    for key in groups if concept or key.startswith("industry")}
-        if not hub._IND_MAP:
-            result["warnings"].append("industry membership missing")
-        if concept and not hub._CONCEPT_MAP:
-            result["warnings"].append("concept membership missing")
+        rows, result = _sample("sector")
+        industries = (hub._IND_MAP or {}) if "research" in scopes else None
+        concepts = (hub._CONCEPT_MAP or {}) if "concept" in scopes else None
+        # No per-frame origin in the production history. Never infer continuous flow.
+        summary = scoped_rankings(rows, industries, concepts, now_epoch=result["sample_at_epoch"],
+                                  flow="flow" in scopes)
+        for key, mapping in (("industry", industries), ("concept", concepts)):
+            if mapping is not None and not mapping:
+                result["warnings"].append(key + " membership missing")
         result["warnings"].append("membership effective date not supplied by Web memory")
-        result.update(concept_enabled=concept, available=any(research.values()),
-                      research={**research, "coverage": summary["coverage"],
-                                "caliber": summary["caliber"],
-                                "units": "net_yi: 100 million CNY estimate, avg_pct: percent",
-                                "history": "snapshot only, persistence unknown"})
+        if "flow" in scopes and summary["coverage"]["valid_flow_rows"] < len(rows):
+            result["warnings"].append("partial active-flow coverage")
+        result.update(sector_scopes=enabled, research=summary,
+                      available=bool(summary.get("industry_strength") or summary.get("concept_strength")))
         _research_cache = time.monotonic(), result
         return result
+
+
+def _eligible_quotes(codes, etf):
+    from app.strategy import realtime_hub as hub
+
+    return all(hub._is_a_stock(c) or (etf and c in {"510300.SH", "159915.SZ", "588000.SH"})
+               for c in codes)
 
 
 def _quotes(codes: list[str], etf=False) -> dict:
     from app.strategy import realtime_hub as hub
 
     normalized = [c.strip().upper() for c in codes]
-    def eligible(code):
-        return hub._is_a_stock(code) or (etf and code in {"510300.SH", "159915.SZ", "588000.SH"})
-    if not all(eligible(c) for c in normalized):
+    if not _eligible_quotes(normalized, etf):
         raise HTTPException(422, "instrument outside batch scope")
     data, external = hub.snapshot().read_l1(normalized)
     batch = batch_quotes(normalized, lambda code: None if code in external else data.get(code))
@@ -179,15 +240,24 @@ def _quotes(codes: list[str], etf=False) -> dict:
         q = item["quote"] or {}
         ts = q.get("ts")
         item["time_evidence"] = tick_evidence(datetime.fromtimestamp(now, timezone.utc), q)
-        if not item["time_evidence"]["usable"]:
+        if (not item["time_evidence"]["usable"]
+                or datetime.fromtimestamp(ts, SHANGHAI).date() != datetime.fromtimestamp(now, SHANGHAI).date()
+                or not _valid(q.get("pct_chg"))):
             item.update(quote=None, available=False, reason="missing, merged, invalid or stale")
             continue
         item["quote"] = {k: v for k, v in q.items() if k in ("price", "prev_close", "pct_chg", "ts")
                          and _valid(v)}
         item["quote_time_utc"] = datetime.fromtimestamp(ts, timezone.utc).isoformat()
         item["age_seconds"] = round(now - ts, 2)
-    status = _status()
-    return {"data_kind": "REAL", "source": "Web Mushuju L1 only", "status": status,
+    status = _sample_status()
+    if status.get("trade_day_confirmed") is False:
+        for item in batch["rows"]:
+            item.update(quote=None, available=False, reason="non-trading day")
+    valid_count = sum(item["available"] for item in batch["rows"])
+    return {"data_kind": status.get("data_kind", _WEB_KIND), "source": "Web L1; merged fallback excluded",
+            "status": status, "included": valid_count, "coverage_ratio": valid_count / len(normalized),
+            "trade_date": datetime.fromtimestamp(now, SHANGHAI).date().isoformat()
+            if status.get("trade_day_confirmed") else None,
             "provisional": True, "live": status.get("freshness") == "live" and any(
                 item["available"] for item in batch["rows"]),
             "units": "CNY per share or fund unit, unadjusted, change in percent", **batch}
@@ -195,18 +265,17 @@ def _quotes(codes: list[str], etf=False) -> dict:
 
 def _screen(keys, industry, concept, limit):
     global _screen_cache
-    from app.config import get_settings
     from app.strategy import realtime_hub as hub
     from mcp_server.factor_screen_preview import load_existing_factor_cache, screen_factor_frame
 
     now = datetime.now(SHANGHAI)
     opened, required = _session(now)
-    base = {"data_kind": "REAL", "source": "Web v45 closed daily cache", "live": False,
+    base = {"data_kind": _WEB_KIND, "source": "Web v45 closed daily cache", "live": False,
             "trade_day_confirmed": opened, "required_day": required,
             "query_time_shanghai": now.isoformat(timespec="seconds")}
     if not required:
         return {**base, "available": False, "reason": "closed session not confirmed"}
-    root = get_settings().cache_dir
+    root = _cache_dir()
     files = [root / "factor_table" / f"{required}_v45.parquet",
              root / "tushare_daily" / f"{required}.parquet"]
     def fingerprint():
@@ -240,14 +309,82 @@ def _screen(keys, industry, concept, limit):
         return result
 
 
+def _compare_reference(row, quote, now):
+    """Observe against the frozen MA20 only. Never infer an adjusted live MA."""
+    if (not quote or not tick_evidence(now, quote)["usable"]
+            or datetime.fromtimestamp(quote["ts"], SHANGHAI).date() != now.date()
+            or str(quote.get("name", "")).upper().startswith(("XD", "XR", "DR"))
+            or quote.get("suspended") or not _valid(quote.get("vol")) or quote["vol"] <= 0):
+        return {"state": "unknown", "reason": "missing, mixed, stale, suspended or ex-rights"}
+    anchor, close = row["ma20"], row["factor_close"]
+    if (not _valid(anchor) or anchor <= 0 or not _valid(close)
+            or not math.isclose(close, quote["prev_close"], abs_tol=.0001)):
+        return {"state": "unknown", "reason": "missing MA20 or inconsistent reference price"}
+    price = quote["price"]
+    return {"state": ("crossed_below" if close >= anchor > price else
+                      "reclaimed" if close < anchor <= price else
+                      "above_or_equal" if price >= anchor else "below"),
+            "near_reference": -1.5 <= (price / anchor - 1) * 100 <= 3,
+            "quote_at_shanghai": datetime.fromtimestamp(quote["ts"], SHANGHAI).isoformat(),
+            "provisional": True}
+
+
+def _screen_response(keys, industry, concept, limit, view, changes):
+    result = _screen(keys, industry, concept, limit)
+    # Never mutate cached full results or let intraday observations enter that cache.
+    base = {k: result[k] for k in ("data_kind", "source", "live", "trade_day_confirmed",
+            "required_day", "query_time_shanghai", "available", "reason", "time_evidence") if k in result}
+    base.update(scope="screen", view=view, changes=changes)
+    if not result.get("available"):
+        base["reason"] = result.get("reason", "screen unavailable")
+        return base
+    original = result["screen"]
+    base["generated_at_shanghai"] = result["cache"]["modified_at_shanghai"]
+    summary = {k: original[k] for k in ("factor_date", "factor_version", "coverage", "notice")}
+    base["screen"] = summary
+    if view == "count":
+        return base
+    rows = original["rows"]
+    if view == "candidates":
+        rows = [{"ts_code": r["ts_code"]} for r in rows]
+    else:
+        summary["caliber"] = original["caliber"]
+    summary["rows"] = [{**r, "matched": [RULES[k] for k in keys]} for r in rows]
+    summary["record_count"] = len(rows)
+    if changes and rows:
+        from app.strategy import realtime_hub as hub
+
+        status = _sample_status()
+        now = datetime.now(SHANGHAI)
+        base["reference"] = "previous closed unadjusted MA20; not a recalculated intraday indicator"
+        if (status.get("freshness") != "live" or status.get("market_state") not in
+                {"continuous_am", "continuous_pm"} or base["required_day"] >= now.strftime("%Y%m%d")
+                or base["query_time_shanghai"][:10] != now.date().isoformat()):
+            base["changes_unavailable"] = "requires continuous trading and verified prior close"
+        else:
+            quotes, external = hub.snapshot().read_l1([r["ts_code"] for r in rows])
+            for r, source in zip(summary["rows"], original["rows"]):
+                code = source["ts_code"]
+                r["observation"] = _compare_reference(source, None if code in external else quotes.get(code), now)
+    return base
+
+
 def make_router(auth: Callable, *, features=ENABLED) -> APIRouter:
     scopes = validate(features)
     slots = threading.BoundedSemaphore(2)
     last_screen = [0.0]
     rate_lock = threading.Lock()
+    last_read = {}
+
+    def throttle(name, interval=1.0):
+        with rate_lock:
+            now = time.monotonic()
+            if name in last_read and now - last_read[name] < interval:
+                raise HTTPException(429, "MCP read rate exceeded")
+            last_read[name] = now
 
     def require_configured_auth(user: str = Depends(auth)) -> str:
-        if user == "anonymous":
+        if not user or user == "anonymous":
             raise HTTPException(status_code=503, detail="MCP requires configured authentication")
         return user
 
@@ -257,7 +394,7 @@ def make_router(auth: Callable, *, features=ENABLED) -> APIRouter:
         try:
             return await run_in_threadpool(fn, *args)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, OverflowError):
-            if fn is _screen:
+            if fn is _screen_response:
                 raise HTTPException(503, "Factor or daily cache incomplete, corrupt or unreadable") from None
             raise HTTPException(503, "MCP data unavailable") from None
         finally:
@@ -271,29 +408,39 @@ def make_router(auth: Callable, *, features=ENABLED) -> APIRouter:
 
     if "market" in scopes:
         @router.get("/market")
-        async def market() -> dict:
+        async def market(request: Request) -> dict:
+            if request.query_params:
+                raise HTTPException(422, "market accepts no parameters")
+            throttle("market")
             return await read(_market)
 
-    if "research" in scopes:
+    if scopes & {"research", "concept"}:
         @router.get("/research")
-        async def research() -> dict:
-            return await read(_research, "concept" in scopes)
+        async def research(request: Request) -> dict:
+            if request.query_params:
+                raise HTTPException(422, "research accepts no parameters")
+            throttle("research")
+            return await read(_research, scopes)
 
     if "quotes" in scopes:
         @router.get("/quotes")
         async def quotes(codes: list[str] = Query(default=[])) -> dict:
-            from mcp_server.p0_preview import CODE
             symbols = [c.strip().upper() for c in codes]
             if (not 1 <= len(symbols) <= 8 or len(set(symbols)) != len(symbols)
-                    or any(not c.isascii() or not CODE.fullmatch(c) for c in symbols)):
+                    or any(not c.isascii() or not CODE.fullmatch(c) for c in symbols)
+                    or not _eligible_quotes(symbols, "etf" in scopes)):
                 raise HTTPException(422, "invalid batch")
+            throttle("quotes")
             return await read(_quotes, symbols, "etf" in scopes)
 
-    if "screen" in scopes:
+    if screen_view(scopes):
         @router.get("/screen")
         async def screen(mode: str = "factor", keys: list[str] = Query(default=[]),
                          industry: str = "", concept: str = "",
-                         limit: int = Query(8, ge=1, le=10)) -> dict:
+                         limit: int = Query(8, ge=1, le=10), view: str = "detail",
+                         changes: bool = False) -> dict:
+            if view != screen_view(scopes) or changes != ("screen_changes" in scopes):
+                raise HTTPException(403, "screen disclosure scope disabled")
             if (mode != "factor" or not 1 <= len(keys) <= 6 or len(set(keys)) != len(keys)
                     or not set(keys).issubset(FACTORS) or max(len(industry), len(concept)) > 40
                     or (concept and ("concept" not in scopes or industry))):
@@ -302,6 +449,6 @@ def make_router(auth: Callable, *, features=ENABLED) -> APIRouter:
                 if last_screen[0] and time.monotonic() - last_screen[0] < 2:
                     raise HTTPException(429, "wait two seconds before screening again")
                 last_screen[0] = time.monotonic()
-            return await read(_screen, keys, industry, concept, limit)
+            return await read(_screen_response, keys, industry, concept, limit, view, changes)
 
     return router

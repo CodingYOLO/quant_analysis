@@ -86,6 +86,8 @@ class RealSnapshotAccess:
             if response.status != 200:
                 raise RuntimeError(f"Web API returned HTTP {response.status}; check tunnel and local credentials")
             payload = response.read(65537)
+        except TimeoutError:
+            raise RuntimeError("Web read timed out; no automatic replay") from None
         except OSError:
             raise RuntimeError("Local SSH tunnel to Web API is unavailable") from None
         finally:
@@ -115,7 +117,8 @@ class P0RealAccess(RealSnapshotAccess):
         return self._read_web("/api/mcp/research")
 
     def screen(self, *, mode: str, keys: list[str] | None = None,
-               industry: str = "", concept: str = "", limit: int = 10) -> dict:
+               industry: str = "", concept: str = "", limit: int = 10,
+               view: str = "detail", changes: bool = False) -> dict:
         """Candidate only: bounded read-only factor cache query, not a REAL tool."""
         if mode not in ("factor", "pullback") or not 1 <= limit <= 10:
             raise ValueError("invalid screen mode or limit")
@@ -124,6 +127,12 @@ class P0RealAccess(RealSnapshotAccess):
             raise ValueError("invalid screen request")
         query = urllib.parse.urlencode({"mode": mode, "keys": selected, "industry": industry,
                                         "concept": concept, "limit": limit}, doseq=True)
+        if view not in ("count", "candidates", "detail") or (changes and view == "count"):
+            raise ValueError("invalid disclosure scope")
+        if view != "detail":
+            query += "&view=" + view
+        if changes:
+            query += "&changes=true"
         return self._read_web(f"/api/mcp/screen?{query}")
 
     def history(self, kind: str, minutes: int, names: list[str] | None = None,
@@ -144,3 +153,43 @@ class P0RealAccess(RealSnapshotAccess):
             raise ValueError("use 1..8 distinct canonical codes")
         query = urllib.parse.urlencode({"codes": symbols}, doseq=True)
         return self._read_web(f"/api/mcp/quotes?{query}")
+
+
+class RawBatchPreview:
+    """Unregistered, injected transport only. Never loop or start an SSH connection."""
+
+    def __init__(self, read_get):
+        import threading
+        self._get = read_get
+        self._lock = threading.Lock()
+        self._last = float("-inf")
+
+    def read(self, codes: list[str]) -> dict:
+        import time
+        from mcp_server.p0_preview import batch_quotes
+
+        symbols = [code.strip().upper() for code in codes]
+        if (not 1 <= len(symbols) <= 3 or len(set(symbols)) != len(symbols)
+                or any(not re.fullmatch(r"(?:(?:600|601|603|605|688|689)[0-9]{3}\.SH|"
+                                        r"(?:000|001|002|003|300|301)[0-9]{3}\.SZ)", c)
+                       for c in symbols)):
+            raise ValueError("preview requires one to three distinct SH/SZ stocks")
+        with self._lock:
+            if time.monotonic() - self._last < 2:
+                raise RuntimeError("preview rate limit")
+            self._last = time.monotonic()
+        payload = self._get("/api/realtime/raw?" + urllib.parse.urlencode({"codes": ",".join(symbols)}))
+        if not isinstance(payload, dict) or payload.get("ok") is not True or not isinstance(payload.get("data"), dict):
+            raise RuntimeError("Missing raw snapshot")
+        batch = batch_quotes(symbols, payload["data"].get)
+        now = datetime.now(timezone.utc)
+        for row in batch["rows"]:
+            q = row["quote"] or {}
+            row["evidence"] = tick_evidence(now, q)
+            if row["evidence"]["usable"]:
+                row["quote"] = {key: q[key] for key in ("price", "prev_close", "ts")}
+            else:
+                row.update(quote=None, available=False)
+        return {**batch, "max_batch": 3, "data_kind": "MOCK" if payload.get("data_kind") == "MOCK" else "UNKNOWN",
+                "live": False, "source": "Web raw; mixed or fallback source cannot be excluded",
+                "observed_at_utc": now.isoformat(), "trade_day": None}

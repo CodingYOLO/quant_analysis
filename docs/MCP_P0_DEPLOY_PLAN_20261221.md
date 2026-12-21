@@ -10,13 +10,13 @@
 
 | 范围和实际候选 Tool | 鉴权 GET | 可回答的问题 | 仍缺证据及验收条件 |
 |---|---|---|---|
-| market · get_market_overview | /api/mcp/market | 盘中上涨、下跌、平盘及入样率，涨跌停价齐备时给出计数 | 幕 L1 派生统计及日历状态可传范围，交易时段与网站同样本比对。有缺口只说样本。总成交额单位未核，不发布 |
-| research · get_sector_rankings | /api/mcp/research | 行业均涨、估算净买及净卖各前五 | 幕估算输出及申万分类许可，映射版本与覆盖，真实负载。至少三只有效成分，成交手数差乘现价折亿元，按网站函数复算。不能推断持续流入 |
-| concept 扩展 research | 同上 | 题材强度和资金排名 | 同花顺成分及衍生汇总许可、映射有效期。先按净买序去重，和已选集合重叠超过六成跳过，再排均涨。映射缺失不冷取 |
+| market · get_market_overview | /api/mcp/market | 盘中上涨、下跌、平盘及入样率，仅计上涨占比，不含涨跌停、成交额及资金 | 幕 L1 派生统计及日历状态可传范围，交易时段与网站同样本比对。有缺口只说样本。总成交额单位未核，不发布 |
+| research · get_sector_rankings | /api/mcp/research | 行业均涨及上涨比例，flow 另开估算资金 | 幕估算输出及申万分类许可，映射版本与覆盖，真实负载。至少三只有效成分，成交手数差乘现价折亿元，按网站函数复算。不能推断持续流入 |
+| concept 独立启用 | 同上 | 题材强度和资金排名 | 同花顺成分及衍生汇总许可、映射有效期。价格允许概念重叠，资金按网站规则去重。映射缺失不冷取 |
 | quotes · get_batch_quotes | /api/mcp/quotes | 同批核对最多八只 A 股的代码、价、昨收、涨幅和时刻 | 幕批量价格许可及逐股时效。etf 另核 510300.SH、159915.SZ、588000.SH 三只，均须验证品种和权限。指数与全品种 ETF 不在范围内 |
 | screen · screen_cached_stocks | /api/mcp/screen | 最近已收盘交易日全市场或行业筛选，允许 concept 后可限定概念 | TuShare 派生因子及行业输出许可，真实命中集合、复权和缓存完整性对照。六个条件 AND，RPS120 降序，默认八条上限十条。未做 ST、停牌、除权全套策略风控。不能当盘中指标或低吸建议 |
 
-以上四个独立工具均须先核来源范围、技术验证和生产批准。按实际范围启用，概念依赖 research，ETF 依赖 quotes。状态 GET /api/mcp/status 作为时效证据供内部读取。旧 GET /api/realtime/raw 仅延续原单股。批量筛选可先得到前日候选，再以一批行情按证券代码逐只核对，两个时点独立展示。缺行情时还可报告收盘条件，不得声称盘中符合。未接入 /api/screen、/api/realtime/board、企业外部 API 或第二条全推。V1 不注册 /history，不开动态回踩，不传龙头、原始成分、私人记录或全市场明细。
+以上四个独立工具均须先核来源范围、技术验证和生产批准。按实际范围启用，行业与概念独立，flow 至少需要其中一项，ETF 依赖 quotes。状态 GET /api/mcp/status 作为时效证据供内部读取。旧 GET /api/realtime/raw 仅延续原单股。批量筛选可先得到前日候选，再以一批行情按证券代码逐只核对，两个时点独立展示。缺行情时还可报告收盘条件，不得声称盘中符合。未接入 /api/screen、/api/realtime/board、企业外部 API 或第二条全推。V1 不注册 /history，不开动态回踩，不传龙头、原始成分、私人记录或全市场明细。
 
 ## 生产只读核查
 
@@ -77,11 +77,11 @@ v45 覆盖沪 2,314、深 2,904、北 360，共 5,578 个唯一代码。与日�
 | app/web/main.py | 5bca1fac689a2941525ac375aeb272432a0d3ea7ea85fa4ebdd57548d68f38c3 | 214d45f1c364e5da262049e603046c58993cca0c53a037dc3318b12d40cee97f |
 | app/data/fullpush/snapshot.py | 73ba2c22cdee519f24f21ed1e5e3f7bc50962aa26da8d0b14a9ce50ddd795b6d | 837f7efb8f34c1760fb669e827e7b5ca1f3bbd6166faf6c01fea704ec6223c84 |
 | app/strategy/trade_calendar.py | bdd5d52e7e7046164469556c1e8870a5fc636a8291aa31a1f440d477a0a45b6d | 94c87f2e79601e539095b5197a7483d1fefd0cf91b65fc0e2fcad369e4c72d2e |
-| app/web/mcp_readonly.py | 新增 | 58df682606be2659ef9c372c1d186e2eba5ca5ae97cafa101336194fcd321266 |
-| mcp_server/p0_preview.py | 新增 | 11952c26ffe7ecc981029927b4ca93205b44bbbda7e294599b9e2b17b1ef33d8 |
-| mcp_server/research_preview.py | 新增 | 01de556dc3c3b89ad6b5d642c56061b1cac6d50144799e162af7a93a05382596 |
-| mcp_server/factor_screen_preview.py | 新增 | 0e0691b2f86969b773d7b03c26a1f95adcf29e438445faa05b0801ee92c5b899 |
-| mcp_server/v1.py | 新增 | 8f9e91b3b577f4f5d00131f22f499198c12935225ec7ea6be5aa66fc2827bf47 |
+| app/web/mcp_readonly.py | 新增 | 2cf71db1a405a858ccf80c3dfb948a3541901514291b1612b39eddb1fd4e13ce |
+| mcp_server/p0_preview.py | 新增 | fa6a4b9fdbd008ba72c015d06cee8f429e15ba08c8f65ef3c710293837a1eb22 |
+| mcp_server/research_preview.py | 新增 | cc16dbf0e77297255111f5513276651a38eca7f85a8071d3f0e637ca2c3739b3 |
+| mcp_server/factor_screen_preview.py | 新增 | 78bdccb1c046c936c25d4564a52a5b5a696f4498e84065f61d34f50d0c31ba73 |
+| mcp_server/v1.py | 新增 | a97493e6eb27d0dbbb26a687c707ca643adda7049b04010f616a8b74035626c4 |
 | mcp_server/freshness.py | 新增 | f910fa6ab0136b2c214382f9b3eaaec74e8d3c19e2e8430ce0c367d450833347 |
 
 Mac 部分包括 mcp_server 下的 v1.py、freshness.py、p0_preview.py、real_access.py、real_server.py、ssh_tunnel.py、catalog.py、capabilities.json 和既有 launch_real.py 启动器。保留现有受保护配置。两个端点清单须一致，服务端独立把关。严禁同步生产 .env、私人数据、缓存、数据库、虚拟环境、日志、根目录或历史提交。
@@ -100,3 +100,20 @@ Mac 部分包括 mcp_server 下的 v1.py、freshness.py、p0_preview.py、real_a
 | 今天收盘后的资料齐了吗？ | 按目标日及各分区分别回答，缺失不重跑，晚间生成后自动切换 | 本地模拟通过，线上待验 |
 
 原九章任务八题继续有效。回踩、ETF 多周期及完整复盘的缺口不能以以上子问题替代。
+
+## 15:31 更新 · P0-A 隔离验收
+
+本轮不发布。改前网站相关 35、MCP 16 项通过。调整后网站相关 42、MCP 18 项通过。采用 tests/test_mcp_breadth.py 与 mcp_server/tests/test_market_pipeline.py，后者经过 SDK STDIO 发现、工具调用、固定 GET、隔离 HTTP 适配及 FastAPI TestClient 鉴权和真实聚合函数，行情均为 MOCK，未使用真实 SSH、生产或模型。合成 5,000 个快照样本，15 次本地冷聚合中位 24.64 ms、最大 27.69 ms，热缓存中位 0.014 ms，示例 JSON 824 字节。仅函数耗时，不含真实交易日历、HTTP 或服务器竞争。沙箱 pyarrow 初始化有 sysctl 探测告警，运行成功。
+
+仅启用 market 的候选只提供涨跌平、上涨占比、覆盖及交易状态与质量说明。上涨比例分母为有效样本，覆盖分母为进程快照内 A 股。剔除合并兜底、显式停牌、零成交量、非正价格或昨收、缺失或无效涨幅、未来、跨日、超过 300 秒及确认休市日样本。无完整交易所停牌名单，缺量但核心字段可用时单列不确定性。没有样本时上涨比例为空。交易日历或全推健康未知、午休及盘后不得称实时。API 拒绝查询参数，同进程每秒一次、共享并发上限 2、5 秒样本缓存，Web 内存外仅读已有交易日历。旧 board 混有私人数据且可能回源，radar 可启动刷新，raw 要传输逐股行，均不适合广度查询。
+
+## 15:43 最终复核
+
+- 网站相关 129 passed，原 FastAPI on_event 弃用警告两条。MCP 22 passed。未复跑四个历史失败项。仅 MOCK 和本地测试，不代表已部署、获得许可或真实模型验收。
+- 市场样本最新一笔超过 15 秒时，即使全推进程仍有更新也不判实时。Mac 拒收异常结构、计数不平和比例错误。超时不触发 SSH 自动重放。冷配置不调用会创建目录的初始加载函数。板块、批量各限每秒一次。筛选仍限两秒一次，三个输出等级互斥，盘中参考需单独开关。
+- 如后续只批准 market，以上九文件中可先省去仅在板块查询时延迟导入的 research_preview.py。其余八件为现有候选依赖，其中 factor_screen_preview.py 只复用日历读取。保留 status 提供时效。此次对完整九文件在独立临时目录重放旧网站补丁、逐项对照新指纹、语法编译和回滚均成功。此前生产基线未在本轮重新连接核实。未改生产配置或真实开关。实际批准后用最终范围重新算指纹，部署和验收按上节执行。收盘后不可用新鲜度测试替代下一交易日验收。
+
+```bash
+.venv/bin/python -m pytest -q tests/test_mcp*.py tests/test_factor_screen_preview.py tests/test_research_preview.py tests/test_fullpush_parser.py tests/test_trade_calendar.py tests/test_realtime*.py tests/test_screen_realtime.py --tb=short
+.venv-mcp/bin/python -m pytest -q mcp_server/tests
+```

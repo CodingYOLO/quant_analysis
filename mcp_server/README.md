@@ -43,3 +43,18 @@ CLI 实测成功调用 MOCK、REAL 快照和静态能力目录工具。桌面端
 后续已在本地加入候选网站只读路由 `app/web/mcp_readonly.py` 和固定路径客户端 `P0RealAccess`，但**生产未部署、真实 MCP Tools 未注册**。候选接口包括状态、市场/行业与缓存概念聚合、有限历史及最多 8 只代码；交易日历缓存缺失返回未知，概念映射缓存缺失返回空，ETF 覆盖未验证。部署文件、授权闸门、鉴权与回滚见 [`docs/MCP_P0_DEPLOY_PLAN_20261221.md`](../docs/MCP_P0_DEPLOY_PLAN_20261221.md)。
 
 P1 个股/ETF 多周期 K 线及批量指标的本地 MOCK 计算层位于 `app/strategy/mcp_p1_local.py`，只复用精确或单个覆盖日期区间的现有个股日线缓存，或显式注入日线；不回源、不把股票缓存用于 ETF。此模块尚未通过网站 API 或 REAL MCP 对外开放，详见 [`docs/MCP_P1_DESIGN_20261221.md`](../docs/MCP_P1_DESIGN_20261221.md)。供应商询问草稿见 [`docs/MCP_VENDOR_AUTHORIZATION_REQUESTS_20261221.md`](../docs/MCP_VENDOR_AUTHORIZATION_REQUESTS_20261221.md)。
+
+## 2026-12-21 下一阶段增量
+
+默认 `ENABLED` 仍为空。重建本地进程后，原 `get_data_capabilities` 的 `rule_reference` 可直接解释六个网站内置条件，无需生产更新。独立 `describe_screen_rules` 的 `rules` 开关只读项目定义。规则说明不表明行情或选股已经开放。合成测试经隔离服务注入，无需改用户配置。
+
+| 候选 | 独立开关与边界 |
+|---|---|
+| get_market_overview | market，零参数。上涨比例为上涨数除以有效样本，覆盖率为有效样本除以快照 A 股，两者均为 0–1。分母为零则未知。查询、样本与最早及最新行情时间分开。缺失、混源及无成交处理见发布表。不要把进程快照当作全市场名单 |
+| get_sector_rankings | research 控制行业，concept 控制概念，可单开。最少三只有效样本，按均涨幅排前五，另列上涨比例和映射覆盖。概念价格榜允许重叠。flow 还需至少一个板块范围，只用有效内外盘，资金样本可能不同。净额估算为各股（外盘手数−内盘手数）×现价÷一百万的和，单位亿元，未核实手数口径前不发布。无可信连续快照时不判断轮动 |
+| screen_cached_stocks | screen_count、screen_candidates、screen 三选一，分别对应 count、candidates、detail。数量、代码与命中理由、真实因子值逐级披露。只查目标日 v45 和配套日线，按 RPS120 降序、代码升序，最多十条。缺排名或条件无效不入选 |
+| screen_changes | 仅附加在候选或明细上。仅连续交易且全推时效成立时逐股比较昨收和现价相对上一收盘日 MA20 的位置，沿用 −1.5% 至 +3% 邻近带。无复权修正。昨收不一致、除权标记、陈旧、无成交、混源时未知。研究观察不构成交易指令 |
+| get_batch_quotes | quotes，最多八只，etf 另控。只允许四个行情字段。RawBatchPreview 为未注册实验替代，限制为一次 1–3 只沪深股票，2 秒间隔，旧 raw 无法核实兜底来源，不声称实时 |
+| 日周月比较 | compare_closed_trends 仅本地。已确认截止日截断，周月使用已验证的下一交易日判断周期结束，保守丢弃首个可能不全的周月桶。收盘价和 MA20 方向、距均线百分比、相对前二十根高低及均量、周期冲突。分钟未知，未验证输入期间每个交易日均无缺口 |
+
+网站环境和 MCP 环境同时存在时执行发布表末尾的回归命令。test_market_pipeline 通过子进程复用网站解释器，test_private_http 只在内存验证 HTTP 协议，均不访问生产。

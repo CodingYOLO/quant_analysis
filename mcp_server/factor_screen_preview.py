@@ -185,15 +185,25 @@ def screen_factor_frame(
     if missing:
         return {"available": False, "reason": "factor cache lacks required columns",
                 "missing_columns": missing}
-    frame = factor_rows
+    frame = factor_rows.copy()
+    for field in {"rps120", "rps50"} & set(frame.columns):
+        numeric = pd.to_numeric(frame[field], errors="coerce")
+        frame[field] = numeric.where(numeric.between(0, 100))
+    if mode == "factor" and not frame["rps120"].notna().any():
+        return {"available": False, "reason": "no valid RPS120 for ranking"}
     mask = pd.Series(True, index=frame.index)
     if industry:
         mask &= frame["industry"].astype(str).eq(industry)
     if members is not None:
         mask &= frame["ts_code"].astype(str).isin(members)
     in_scope = int(mask.sum())
+    eligible = mask & frame["rps120"].notna()
     for key in keys:
-        mask &= frame[_FACTOR_INDEX[key]["col"]].notna()
+        field = _FACTOR_INDEX[key]["col"]
+        if _FACTOR_INDEX[key]["op"] == "true" and not frame[field].dropna().isin([True, False]).all():
+            return {"available": False, "reason": "invalid boolean factor"}
+        eligible &= frame[field].notna()
+        mask &= frame[field].notna()
         mask &= _apply_condition(frame, _FACTOR_INDEX[key]).fillna(False)
     if mode == "factor":
         mask &= frame["rps120"].notna()  # the published ranking key must be available
@@ -237,12 +247,13 @@ def screen_factor_frame(
             "query_time_utc": datetime.fromtimestamp(now_epoch, timezone.utc).isoformat(timespec="seconds"),
             "filters": [dict(_FACTOR_INDEX[key]) for key in keys],
             "industry": industry or None, "members_filter": members is not None,
-            "coverage": {"factor_rows": len(frame), "scope_rows": in_scope, "factor_matches": factor_matches,
+            "coverage": {"factor_rows": len(frame), "scope_rows": in_scope, "complete_rows": int(eligible.sum()),
+                         "factor_matches": factor_matches,
                          "recent_snapshot_rows": len(live),
                          "candidate_count": factor_matches if mode == "factor" else len(candidates)},
             "record_count": min(limit, len(candidates)), "rows": candidates[:limit],
             "caliber": ("Closed-session v45 factors only. No live indicators. RPS120 descending. "
-                        "Prices in CNY, returns in percent. Adjustment not independently verified."
+                        "Prices in CNY, returns in percent. Website unadjusted daily prices; check corporate actions."
                         if mode == "factor" else "factor columns are from the existing prior-close v45 table; "
                         "live price is from a Web snapshot no older than five minutes; "
                         "pullback uses website near-MA20 band [-1.5%, +3%], RPS120>=70 and MA20>=MA60"),

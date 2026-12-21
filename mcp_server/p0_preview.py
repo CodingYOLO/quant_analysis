@@ -83,11 +83,16 @@ def source_status(*, now: datetime, trade_day: bool | None, running: bool,
             "freshness": "live" if live else ("recent_unverified" if snapshot_recent else "stale_or_missing")}
 
 
-def market_overview(stock_rows: Iterable[dict]) -> dict:
+def market_overview(stock_rows: Iterable[dict], *, breadth_only: bool = False) -> dict:
     """Aggregate already-filtered A-stock rows; no provider or cache access."""
     rows = list(stock_rows)
     pcts = [_number(row.get("pct_chg")) for row in rows]
     good = [pct for pct in pcts if pct is not None]
+    counts = {"up": sum(pct > 0 for pct in good), "down": sum(pct < 0 for pct in good),
+              "flat": sum(pct == 0 for pct in good)}
+    if breadth_only:
+        return {"stock_count": len(good), "breadth": {
+            **counts, "up_ratio": round(counts["up"] / len(good), 6) if good else None}}
     limit_up = limit_down = 0
     limit_coverage = 0
     buy_yi = sell_yi = 0.0
@@ -108,8 +113,7 @@ def market_overview(stock_rows: Iterable[dict]) -> dict:
             sell_yi += inner * price / 1e6
     return {
         "stock_count": len(rows), "valid_pct_count": len(good),
-        "breadth": {"up": sum(pct > 0 for pct in good), "down": sum(pct < 0 for pct in good),
-                    "flat": sum(pct == 0 for pct in good), "missing": len(rows) - len(good),
+        "breadth": {**counts, "missing": len(rows) - len(good),
                     "limit_up": limit_up if limit_coverage == len(rows) and rows else None,
                     "limit_down": limit_down if limit_coverage == len(rows) and rows else None},
         "active_flow_estimate": ({"buy_yi": round(buy_yi, 2), "sell_yi": round(sell_yi, 2),
