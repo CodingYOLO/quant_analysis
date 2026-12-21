@@ -15,7 +15,7 @@
 
 - `git ls-remote` 确认远端 `main` 为 `4174f3bb9d6cbf90697f3c61adb39dfde7f7f3bf`，与本地 `origin/main` 一致；远端未有 `codex/backup`。本地 `main` 为 `7fe9d398...`，比远端领先 135 提交，保持不变。
 - 独立 worktree `/private/tmp/astock-codex-backup-20261221` 已从远端 SHA 创建 `codex/backup`。只拷入经审阅的新文件；原主分支已跟踪的五个文件仅保存最小 diff 补丁，不把整份含 135 提交后变化的网站文件复制到备份分支。未纳入任务附件、历史记录、缓存、虚拟环境、用户数据、凭据或包含生产 IP 的 SSH 启动脚本。此分支为技术增量备份，不是可直接部署的网站版本。
-- 已在独立 worktree 提交 `91b73b3b9154c7761058c95f0713f8a66da71f90` 并精确 Push `refs/heads/codex/backup:refs/heads/codex/backup`。`git ls-remote` 复核远端备份分支 SHA 与本地提交一致，远端 `main` 仍为 `4174f3bb9d6cbf90697f3c61adb39dfde7f7f3bf`；备份分支仅比该基线多 1 个提交，提交文件清单为经审查的 21 个技术文件（本 Handoff 后续补记需再备份）。当前环境无 `gh`，故未通过 GitHub REST 独立列取文件；远端 SHA 与本地内容寻址提交一致是文件清单核验依据。生产未修改、未部署、未重启；部署方案只是候选，收盘后仍需用户单独批准。
+- 已在独立 worktree 提交 `91b73b3b9154c7761058c95f0713f8a66da71f90` 并精确 Push `refs/heads/codex/backup:refs/heads/codex/backup`。`git ls-remote` 复核远端备份分支 SHA 与本地提交一致，远端 `main` 仍为 `4174f3bb9d6cbf90697f3c61adb39dfde7f7f3bf`；初次提交文件清单为经审查的 21 个技术文件；此后已在同一备份分支增量补记 Handoff 和 P0 鉴权/并发安全测试，最终远端 SHA 应以 `git ls-remote origin refs/heads/codex/backup` 为准。当前环境无 `gh`，故未通过 GitHub REST 独立列取文件；远端 SHA 与本地内容寻址提交一致是文件清单核验依据。生产未修改、未部署、未重启；部署方案只是候选，收盘后仍需用户单独批准。
 
 ## 未完成的验收
 
