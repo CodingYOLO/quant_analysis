@@ -1,5 +1,16 @@
 # astock-agent 本地 MCP
 
+## MOCK Tunnel
+
+普通 ChatGPT 已在一次全新会话中自动调用 MOCK。详见[现场记录](../docs/CHATGPT_DESKTOP_MCP_20261221.md)。本机使用独立前台进程，平时关闭。只在明确要求模拟测试时运行。
+
+1. Mac 本机依赖为 `.venv-mcp`、已核验的 `~/.local/bin/tunnel-client` 0.0.23、登录钥匙串中的 `astock-mcp-tunnel` 项（账户为本机用户）和现有私有插件。钥匙串只给本次访问授权。无常驻代理或开机启动设置。
+2. 双击 [start_mock.command](tunnel/start_mock.command)，允许本次钥匙串访问，保留终端窗口。只启动内置模拟工具，健康检查限本机随机端口。重复启动会拒绝。10 分钟到期、出现计费或鉴权错误提示时自动停止。用户端若出现费用提示应立即停止。
+3. 在 ChatGPT 选择 AStock Mock，问“请用模拟数据比较 MOCK-A、MOCK-B 的涨跌并说明模拟市场涨跌家数”。再在空白新对话不选插件查询模拟标的，与本机匿名计数和 `data_access.py` 核对。客户端就绪、工具发现和实际答复须分开验收。
+4. 提前结束可双击 [stop_mock.command](tunnel/stop_mock.command) 或在启动窗口按 Ctrl+C。停止脚本只通知本脚本持锁实例，不按进程名杀其他服务。退出后清理临时配置和计数，不删除插件或钥匙串。
+5. 配置在 `~/.config/astock-mcp-tunnel/mock.json`，本机恢复副本在 `~/Library/Application Support/astock-agent/TunnelBackup/mock.json`。丢失时核对所有者后从副本恢复，目录 0700、文件 0600。两份只含已有隧道 ID 和本机回环代理地址，不备份密钥。Git 仅含[空白模板](tunnel/mock.example.json)。两份均丢失时从原 Platform 工作区找回原隧道 ID。不得将私有配置放入项目。
+6. 从项目根运行 `.venv-mcp/bin/python -I -B mcp_server/tunnel/control.py check` 离线生成并检查临时模板，不读密钥、不联网。线上计费须以账单为准。不要将本入口改指 `launch_real.py`。
+
 ## V1 候选与每日自动更新
 
 V1 只覆盖全站矩阵的首批问题。生产和 Mac 默认新增范围为空。共享 `v1.ENABLED` 仅在获得许可和部署批准时按范围发布，市场、板块、批量和收盘筛选分别为 `market`、`research`、`quotes`、`screen`，概念和指定 ETF 还需 `concept`、`etf`。V1 不注册历史及动态回踩接口。目录随本进程的注册清单生成，不证明远端可用。
@@ -58,3 +69,7 @@ P1 个股/ETF 多周期 K 线及批量指标的本地 MOCK 计算层位于 `app/
 | 日周月比较 | compare_closed_trends 仅本地。已确认截止日截断，周月使用已验证的下一交易日判断周期结束，保守丢弃首个可能不全的周月桶。收盘价和 MA20 方向、距均线百分比、相对前二十根高低及均量、周期冲突。分钟未知，未验证输入期间每个交易日均无缺口 |
 
 网站环境和 MCP 环境同时存在时执行发布表末尾的回归命令。test_market_pipeline 通过子进程复用网站解释器，test_private_http 只在内存验证 HTTP 协议，均不访问生产。
+
+## ChatGPT 市场广度候选
+
+[单工具发布与验收](../docs/MCP_P0_DEPLOY_PLAN_20261221.md#market-only)使用独立的 `launch_breadth.py`，默认在 SSH 建连前退出。只有精准匹配 `market` 的隔离发布副本才可启动。普通 `build_real_server` 同时提供单股和能力目录，不用作此入口。专用工具只返回网站 A 股合格样本的涨跌平、比例、覆盖、来源与时效。缺少交易日证据、非连续交易、断流或过期时不返回统计值。未连接真实插件，未扩大既有授权。仅在另行批准后对真实网站与工具输出调用 `verify_breadth.compare_sample`。保留 MOCK 和真实服务的隔离。

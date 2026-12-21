@@ -117,3 +117,20 @@ Mac 部分包括 mcp_server 下的 v1.py、freshness.py、p0_preview.py、real_a
 .venv/bin/python -m pytest -q tests/test_mcp*.py tests/test_factor_screen_preview.py tests/test_research_preview.py tests/test_fullpush_parser.py tests/test_trade_calendar.py tests/test_realtime*.py tests/test_screen_realtime.py --tb=short
 .venv-mcp/bin/python -m pytest -q mcp_server/tests
 ```
+
+## Market only
+
+### 2026-12-21 17:16 北京时间核查和分步审批
+
+**尚未发布**。先请求非交易时段网站内部只读广度的单独审批。后续真实 ChatGPT 传输、真实插件认证和常驻运行单独决定。保留原有 MOCK 插件与 Codex 服务。不要切换其他功能。
+
+- 只读核查时 Web 服务 active。原三件的 SHA-256 与上表原值一致，五件候选文件不存在，主程序没有广度挂载痕迹。无法直接复用在产广度 API。旧 board 有私人字段和冷回源风险，raw 为逐股明细，均不作为替代。
+- 网站只替换 `app/web/main.py`、`app/data/fullpush/snapshot.py`、`app/strategy/trade_calendar.py`。只新增 `app/web/mcp_readonly.py`、`mcp_server/p0_preview.py`、`mcp_server/factor_screen_preview.py`、`mcp_server/v1.py`、`mcp_server/freshness.py`。因子模块仅复用交易日历读取。不要复制 research_preview、客户端、配置或整目录。
+- 仅在隔离的网站发布副本中把 v1.py 的空集合改为 `ENABLED: frozenset[str] = frozenset({"market"})`。本地演练该文件 SHA-256 为 `b5b0e078ff9387f2fec1bd4b65829c7824c0a10eb9a3598b1352f7758866a0c1`，其余七件按上表候选值。当前工作区及备份版本开关仍为空，不得将 Git 备份直接部署。
+- 在隔离目录断言实际模块来源，核验只新增经身份验证的 GET /api/mcp/market 和内部 GET /api/mcp/status。前者无参数，每进程每秒一次，聚合缓存 5 秒，读路由共享并发 2。不得为对照重拉全推、调用模型或外部数据商。既有冷聚合耗时仅是本地基线。
+- 审批后先重核文件与服务、备份原三件及权限、新增路径不存在才可发布。避开交易、尾盘和盘后任务，单进程 Web 需一次重启，存在短暂不可用、内存快照和历史重建影响。遵循上文的备份、逐文件 dry-run、健康检查、退回方案；切勿碰生产环境配置。检查登录页、原查询、认证拒绝、无参路由、非法参数、限频、其他候选路由未挂载及日志。出现错误先停新调用，恢复原三件，确认归属后仅移除本次新增五件，再重启并核原服务。
+- 本地回放编译八件，核两个 GET，已验证恢复后原三件字节一致且新增五件移除。测试 `tests/test_mcp_market_release.py` 隔离 editable 导入路径。网站侧实际重启、负载、备份及回滚均未执行。
+- Mac 单独候选为 `mcp_server/launch_breadth.py`、`breadth_only.py` 与原有受保护的 ManagedRealAccess。仅在另行批准的隔离 Mac 副本里使用相同 market 开关，先核来源授权、访问者身份、单一工具清单、撤销与限流。网站内测不能代替外部传输许可。不要把无认证 MOCK 插件改向真实数据，不更改既有 Codex 启动路径。
+- 真实验收在已核准后的连续交易时段执行。用同一网站采样时点对照新 ChatGPT 问题“今天样本中涨跌平各多少、上涨占比和入样覆盖率如何、数据截至何时”。分别核对网站快照与实际工具输出，保留交易日、采样时点、剔除口径、结果及用户端核对结论，不保存明细。用 `mcp_server/verify_breadth.py` 对两个已取得的汇总结果做内存比对。仅 match 可进入人工核对；different_sample 需另择同一缓存样本，禁止连续重试。收盘、断流、过期或未知时要明确不可用。待首项通过后再分别评估板块资金、技术指标和量化选股。
+
+最终离线回归沿用上文两条命令，网站相关 130 项与 MCP 50 项通过，保留原两条弃用警告。

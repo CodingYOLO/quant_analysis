@@ -6,7 +6,7 @@
 
 核对本地与生产一致的 main.py、share.py、guba_audit/router.py，按方法和路径枚举 251 条业务路由（201 GET、50 POST），均已归入下表。静态资源、框架文档和未上线的 /api/mcp 路由另计。相同路径可支持多个场景。未逐一在生产调用。已开发待部署指本地候选，另有许可和验收条件。尚未开发包括只有算法或预览的项目。授权阻塞指优先厘清数据许可。待核表示第三方传输许可仍需核实。幕指幕数据，T 指 TuShare。除明确写 POST 外均为 GET。写接口只用于定位能力。
 
-03–09 为第一批。market 对应 get_market_overview，research 对应 get_sector_rankings，quotes 对应 get_batch_quotes，screen 对应 screen_cached_stocks。concept 与 etf 为额外范围。第二批补滚动、详细行情、多周期技术、筹码及风险。第三批接入其余可用策略、归因、财务、宏观和完整复盘。分钟数据独立验证后接入。各批次遵循[时效与发布验收](MCP_P0_DEPLOY_PLAN_20261221.md)及[来源授权矩阵](MCP_DATA_AUTHORIZATION_MATRIX_20261221.md)。普通 ChatGPT 独立验收。
+03–09 为第一批。market 对应 get_market_overview，research 对应 get_sector_rankings，quotes 对应 get_batch_quotes，screen 对应 screen_cached_stocks。concept 与 etf 为额外范围。第二批补滚动、详细行情、多周期技术、筹码及风险。第三批接入其余可用策略、归因、财务、宏观和完整复盘。分钟数据独立验证后接入。各批次遵循[时效与发布验收](MCP_P0_DEPLOY_PLAN_20261221.md)及[来源授权矩阵](MCP_DATA_AUTHORIZATION_MATRIX_20261221.md)。普通 ChatGPT 已于 17:09 完成[独立 MOCK 验收](CHATGPT_DESKTOP_MCP_20261221.md)，两种模拟工具共五次调用，含空白新对话自动选择。真实接入和八项真实验收进度不变。[仅广度的 ChatGPT 入口](MCP_P0_DEPLOY_PLAN_20261221.md#market-only)已在本地使用合成内存快照验证，默认关闭，生产路由不存在。
 
 | 功能 | 实际状态及许可 | 网站入口 | 来源、缓存或模块 | 接入方案 | 自然语言验收要点 |
 |---|---|---|---|---|---|
@@ -150,7 +150,7 @@
 | 7 板块内技术条件筛选 | 缓存概念成分、v45 因子表 | 候选 `/api/mcp/screen` 限条件/行数，P1 指标 | MOCK 可按缓存概念成员和因子过滤；概念缓存缺失返回缺口；**未通过** | 板块映射版本、真实筛选和网站同源比对；第二批 |
 | 8 收盘完整复盘 | 广度、板块历史、收盘日线/因子与 P1 | 组合上述安全接口；尚无综合 REAL Tool | 能力未齐，**未通过** | 收盘状态、完整数据覆盖、盘中历史缺口、风险归因；第三批 |
 
-当前线上 `get_real_stock_snapshot` 的单股自然语言链路有历史验证，只满足基础报价，不构成上述八项通过。`get_data_capabilities` 为静态目录。`/api/realtime/raw` 可复用单股；原 `/api/realtime/board` 会混入私人关注并触发外部/冷计算，`/api/screen` 会写选股历史和冷构建，因此综合场景使用窄只读候选接口。分钟 1/3/5/15/30/60 K 线与技术指标单列第四批，须核实幕数据原生分钟权限、历史覆盖、复权和质量；L1 采样不得冒充标准分钟线。筹码、龙虎榜、详细五档以及普通 ChatGPT 对话接入仍为独立缺口，不因本地代码存在而开放。
+当前线上 `get_real_stock_snapshot` 的单股自然语言链路有历史验证，只满足基础报价，不构成上述八项通过。`get_data_capabilities` 为静态目录。`/api/realtime/raw` 可复用单股；原 `/api/realtime/board` 会混入私人关注并触发外部/冷计算，`/api/screen` 会写选股历史和冷构建，因此综合场景使用窄只读候选接口。分钟 1/3/5/15/30/60 K 线与技术指标单列第四批，须核实幕数据原生分钟权限、历史覆盖、复权和质量；L1 采样不得冒充标准分钟线。筹码、龙虎榜、详细五档以及普通 ChatGPT 真实数据接入仍为独立缺口，不因本地代码存在而开放。
 
 本轮本地增量：`research_preview.py` 复用现有板块纯函数，限新鲜内存快照、榜单和历史行数，说明概念重叠与主动资金估算；`factor_screen_preview.py` 仅投影读取现有 `*_v45.parquet`，复用网站因子条件，最多 10 条，支持前收盘因子筛选和盘中回踩观察，缺失或过期显式返回。`/research`、`/screen` 与已有数据路由同处默认关闭开关；真实 MCP Tool 未注册。MOCK/路由相关回归 **24 passed**（2026-12-21），不代表生产负载和真实场景验收。外部授权矩阵见 `MCP_DATA_AUTHORIZATION_MATRIX_20261221.md`；幕数据接口继续独立审计，不阻塞现有网站数据的安全本地开发。
 

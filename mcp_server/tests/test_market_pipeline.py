@@ -24,7 +24,7 @@ def web_response():
     from app.data.fullpush.snapshot import MarketSnapshot
     from app.strategy import realtime_hub as hub
     from app.web import mcp_readonly as web
-    from mcp_server.p0_preview import SHANGHAI
+    from mcp_server.p0_preview import SHANGHAI, source_status
     from types import SimpleNamespace
 
     now = datetime(2026, 12, 21, 10, tzinfo=SHANGHAI).timestamp()
@@ -38,8 +38,9 @@ def web_response():
         return "MOCK"
 
     web.time = SimpleNamespace(time=lambda: now, monotonic=lambda: now)
-    web._status = lambda: dict(data_kind="MOCK", market_state="continuous_am",
-                               trade_day_confirmed=True, freshness="live", feed_running=True)
+    web._status = lambda: dict(data_kind="MOCK", **source_status(
+        now=datetime.fromtimestamp(now, SHANGHAI), trade_day=True, running=True,
+        source="全推", snapshot_updated_at=now, fullpush_updated_at=now))
     hub.snapshot = lambda: snap
     app = FastAPI()
     app.include_router(web.make_router(auth, features={"market"}))
@@ -51,7 +52,7 @@ def web_response():
     print(response.text)
 
 
-def serve():
+def serve(*, breadth_only=False):
     from mcp_server.real_access import P0RealAccess
     from mcp_server.real_server import build_real_server
 
@@ -78,7 +79,15 @@ def serve():
 
     with patch("mcp_server.real_access.dotenv_values", return_value=dict(WEB_USERNAME="MOCK", WEB_PASSWORD="MOCK")), \
             patch("mcp_server.real_access.http.client.HTTPConnection", OfflineHTTP):
-        build_real_server(P0RealAccess(), features={"market"}).run(transport="stdio")
+        if breadth_only:
+            from datetime import datetime
+            from mcp_server.breadth_only import build_breadth_server
+            from mcp_server.p0_preview import SHANGHAI
+            server = build_breadth_server(P0RealAccess(), features={"market"}, mock=True,
+                                          clock=lambda: datetime(2026, 12, 21, 10, tzinfo=SHANGHAI))
+        else:
+            server = build_real_server(P0RealAccess(), features={"market"})
+        server.run(transport="stdio")
 
 
 def test_market_pipeline():
@@ -116,7 +125,7 @@ if __name__ == "__main__":
     if sys.argv[1] == "web":
         web_response()
     else:
-        serve()
+        serve(breadth_only=sys.argv[1] == "breadth")
 
 
 def test_mac_rejects_older_or_overbroad_market_results():

@@ -1,0 +1,4 @@
+{
+  "tunnel_id": "REPLACE_FROM_PLATFORM",
+  "https_proxy": "http://127.0.0.1:7897"
+}
