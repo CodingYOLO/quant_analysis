@@ -1,0 +1,74 @@
+"""Private, process-owned SSH forward for the local real-data MCP server."""
+
+from __future__ import annotations
+
+import socket
+import subprocess
+import threading
+import time
+
+from mcp_server.real_access import P0RealAccess, RealSnapshotAccess
+
+
+class ManagedRealAccess(P0RealAccess):
+    """Start or repair a loopback-only SSH tunnel before each Web snapshot read."""
+
+    def __init__(self) -> None:
+        self._port: int | None = None
+        self._access: RealSnapshotAccess | None = None
+        self._process: subprocess.Popen | None = None
+        self._lock = threading.Lock()
+
+    def _start(self) -> None:
+        assert self._port is not None
+        command = ["ssh", "-N", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
+                   "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=30",
+                   "-o", "ServerAliveCountMax=2",
+                   "-L", f"127.0.0.1:{self._port}:127.0.0.1:8000",
+                   "REPLACE_WITH_PRIVATE_SSH_TARGET"]
+        self._process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if self._process.poll() is not None:
+                raise RuntimeError("Existing production SSH connection could not be opened")
+            try:
+                with socket.create_connection(("127.0.0.1", self._port), timeout=0.2):
+                    return
+            except OSError:
+                time.sleep(0.1)
+        self.close()
+        raise RuntimeError("Existing production SSH connection timed out")
+
+    def _ensure(self) -> None:
+        with self._lock:
+            if self._port is None:
+                with socket.socket() as sock:
+                    sock.bind(("127.0.0.1", 0))
+                    self._port = sock.getsockname()[1]
+                self._access = RealSnapshotAccess(port=self._port)
+            if self._process is None or self._process.poll() is not None:
+                self._start()
+
+    def _read_web(self, path: str) -> dict:
+        self._ensure()
+        assert self._access is not None
+        try:
+            return self._access._read_web(path)
+        except RuntimeError as exc:
+            if "SSH tunnel" not in str(exc):
+                raise
+            with self._lock:
+                self.close()
+                self._start()
+            return self._access._read_web(path)
+
+    def close(self) -> None:
+        if self._process is not None and self._process.poll() is None:
+            self._process.terminate()
+            try:
+                self._process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait(timeout=2)
+        self._process = None

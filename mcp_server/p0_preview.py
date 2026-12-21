@@ -98,8 +98,8 @@ def market_overview(stock_rows: Iterable[dict]) -> dict:
         down = _number(row.get("limit_down"))
         if price is not None and up and down:
             limit_coverage += 1
-            limit_up += price >= up - 0.01
-            limit_down += price <= down + 0.01
+            limit_up += round(price, 2) >= round(up, 2)
+            limit_down += round(price, 2) <= round(down, 2)
         inner = _number(row.get("inner"))
         outer = _number(row.get("outer"))
         if price is not None and inner is not None and outer is not None and inner + outer > 0:

@@ -35,7 +35,9 @@ def _trajectory(entries: list[tuple[float, dict]], sector: str, now_epoch: float
     window = [(ts, values) for ts, values in entries[-64:]
               if now_epoch - 1800 <= ts <= now_epoch]
     values = [_number(row.get(sector)) for _, row in window]
-    complete = len(values) >= 4 and all(value is not None for value in values)
+    complete = (len(values) >= 4 and all(value is not None for value in values)
+                and now_epoch - window[-1][0] <= 75
+                and all(0 < b[0] - a[0] <= 75 for a, b in zip(window, window[1:])))
     label = trajectory_label(values) if complete else {"key": "unknown", "label": "", "tone": "neu"}
     first, last = (values[0], values[-1]) if complete else (None, None)
     return {"industry": sector, "sample_count": len(values), "complete_samples": complete,
@@ -67,14 +69,18 @@ def summarize_market_research(
         ts, price = _number(row.get("ts")), _number(row.get("price"))
         if ts is not None and price is not None and price > 0 and 0 <= now_epoch - ts <= max_quote_age_seconds:
             fresh.append(row)
-    frame = pd.DataFrame(fresh)
+    valid = [row for row in fresh if _number(row.get("pct_chg")) is not None
+             and (_number(row.get("inner")) or 0) >= 0 and (_number(row.get("outer")) or 0) >= 0
+             and _number(row.get("inner")) is not None and _number(row.get("outer")) is not None
+             and float(row["inner"]) + float(row["outer"]) > 0]
+    frame = pd.DataFrame(valid)
     if frame.empty:
         industries: list[dict] = []
         concepts: list[dict] = []
         stocks: list[dict] = []
     else:
         industries = sector_board(frame, industry_map)
-        concepts = concept_flow_ranking(fresh, concept_map, top=max(1, len(concept_map))) if concept_map else []
+        concepts = concept_flow_ranking(valid, concept_map, top=max(1, len(concept_map))) if concept_map else []
         stocks = fund_ranking(frame, top=top * 2)
     inflow = [row for row in industries if row["net_yi"] > 0][:top]
     outflow = sorted((row for row in industries if row["net_yi"] < 0),
@@ -84,6 +90,10 @@ def summarize_market_research(
         "as_of_utc": _utc(now_epoch),
         "coverage": {"input_a_stock_rows": len(rows), "recent_quote_rows": len(fresh),
                      "excluded_stale_or_missing": len(rows) - len(fresh),
+                     "valid_flow_rows": len(valid),
+                     "industry_mapped_rows": sum(bool(industry_map.get(row["ts_code"])) for row in valid),
+                     "industry_map_loaded": bool(industry_map),
+                     "concept_map_loaded": bool(concept_map),
                      "flow_ranked_industries": len(industries),
                      "flow_ranked_concepts": len(concepts),
                      "max_quote_age_seconds": max_quote_age_seconds},
@@ -91,7 +101,8 @@ def summarize_market_research(
         "concept_strength": sorted(concepts, key=lambda row: (-row["avg_pct"], row["concept"]))[:top],
         "industry_active_inflow": inflow,
         "industry_active_outflow": outflow,
-        "concept_active_flow": concepts[:top],
+        "concept_active_flow": [c for c in concepts if c["net_yi"] > 0][:top],
+        "concept_active_outflow": [c for c in reversed(concepts) if c["net_yi"] < 0][:top],
         "stock_active_buy_leaders": stocks,
         "industry_flow_history": [_trajectory(sector_history, name, now_epoch) for name in names],
         "caliber": ("Ranks reuse website sector_board, concept_flow_ranking and fund_ranking; "

@@ -3,6 +3,7 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 import pytest
+import time
 
 from app.data.fullpush.snapshot import MarketSnapshot
 from app.strategy import trade_calendar
@@ -24,7 +25,7 @@ def test_candidate_routes_enforce_auth_and_bounds(monkeypatch):
         raise HTTPException(status_code=401, detail="MOCK unauthorized")
 
     app = FastAPI()
-    app.include_router(mcp_readonly.make_router(auth, enable_data_routes=True))
+    app.include_router(mcp_readonly.make_router(auth, features={"market", "quotes", "screen", "research"}))
     client = TestClient(app)
     assert client.get("/api/mcp/status").status_code == 401
     assert client.get("/api/mcp/quotes", params=[("codes", str(n)) for n in range(9)]).status_code == 401
@@ -37,20 +38,21 @@ def test_candidate_routes_enforce_auth_and_bounds(monkeypatch):
         return "MOCK user"
 
     app2 = FastAPI()
-    app2.include_router(mcp_readonly.make_router(allowed, enable_data_routes=True))
+    app2.include_router(mcp_readonly.make_router(allowed, features={"market", "quotes", "screen", "research"}))
     client2 = TestClient(app2)
     monkeypatch.setattr(mcp_readonly, "_status", lambda: {"data_kind": "MOCK", "freshness": "unknown"})
     monkeypatch.setattr(mcp_readonly, "_market", lambda: {"data_kind": "MOCK"})
-    monkeypatch.setattr(mcp_readonly, "_quotes", lambda codes: {"data_kind": "MOCK", "codes": codes})
+    monkeypatch.setattr(mcp_readonly, "_quotes", lambda codes, etf: {"data_kind": "MOCK", "codes": codes})
     assert client2.get("/api/mcp/status").json()["data_kind"] == "MOCK"
     assert client2.get("/api/mcp/market").json()["data_kind"] == "MOCK"
     assert client2.get("/api/mcp/quotes", params=[("codes", "600001.SH")]).json()["codes"] == ["600001.SH"]
     assert client2.get("/api/mcp/quotes", params=[("codes", str(n)) for n in range(9)]).status_code == 422
-    assert client2.get("/api/mcp/history?kind=industry&minutes=61").status_code == 422
-    monkeypatch.setattr(mcp_readonly, "_research", lambda: {"data_kind": "MOCK", "scope": "research"})
+    assert client2.get("/api/mcp/history?kind=industry&minutes=61").status_code == 404
+    monkeypatch.setattr(mcp_readonly, "_research", lambda concept: {"data_kind": "MOCK", "scope": "research"})
     assert client2.get("/api/mcp/research").json()["scope"] == "research"
     monkeypatch.setattr(mcp_readonly, "_screen", lambda *args: {"data_kind": "MOCK", "scope": "screen"})
-    assert client2.get("/api/mcp/screen?mode=pullback").json()["scope"] == "screen"
+    assert client2.get("/api/mcp/screen?mode=pullback").status_code == 422
+    assert client2.get("/api/mcp/screen?keys=rps120_ge70").json()["scope"] == "screen"
     assert client2.get("/api/mcp/screen?mode=invalid").status_code == 422
 
 
@@ -66,17 +68,17 @@ def test_default_router_keeps_unapproved_data_routes_closed(monkeypatch):
 
 
 def test_market_uses_only_memory_and_reuses_five_second_cache(monkeypatch):
-    import pandas as pd
     from app.strategy import realtime_hub as hub
 
     calls = []
-    rows = [{"ts_code": f"60000{i}.SH", "price": 10.0, "pct_chg": 1.0,
+    rows = [{"ts_code": f"60000{i}.SH", "price": 10.0, "pct_chg": 1.0, "prev_close": 9.9,
+             "ts": time.time(), "name": "MOCK",
              "inner": 100000, "outer": 200000} for i in range(3)]
 
     class Snapshot:
-        def to_df(self):
+        def read_l1(self):
             calls.append("copy")
-            return pd.DataFrame(rows)
+            return {r["ts_code"]: r for r in rows}, set()
 
     monkeypatch.setattr(hub, "snapshot", lambda: Snapshot())
     monkeypatch.setattr(hub, "_IND_MAP", {row["ts_code"]: "MOCK行业" for row in rows})
@@ -88,8 +90,11 @@ def test_market_uses_only_memory_and_reuses_five_second_cache(monkeypatch):
     assert calls == ["copy"]
     assert first == second
     assert first["overview"]["breadth"]["up"] == 3
-    assert first["industry_active_flow"]["rows"][0]["industry"] == "MOCK行业"
-    assert first["concept_active_flow"][0]["concept"] == "MOCK概念"
+    assert "industry_active_flow" not in first and "active_flow_estimate" not in first["overview"]
+    monkeypatch.setattr(mcp_readonly, "_research_cache", (0.0, {}))
+    research = mcp_readonly._research(True)["research"]
+    assert research["industry_active_inflow"][0]["industry"] == "MOCK行业"
+    assert research["concept_active_flow"][0]["concept"] == "MOCK概念"
 
 
 def test_main_router_requires_real_basic_credentials_without_startup(monkeypatch):
@@ -114,14 +119,13 @@ def test_main_router_requires_real_basic_credentials_without_startup(monkeypatch
 
 def test_market_concurrent_misses_make_one_snapshot_copy(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
-    import pandas as pd
     from app.strategy import realtime_hub as hub
 
     copies = []
     class Snapshot:
-        def to_df(self):
+        def read_l1(self):
             copies.append(1)
-            return pd.DataFrame([{"ts_code": "600001.SH", "price": 10, "pct_chg": 1}])
+            return {"600001.SH": {"price": 10, "pct_chg": 1}}, set()
 
     monkeypatch.setattr(hub, "snapshot", lambda: Snapshot())
     monkeypatch.setattr(hub, "_IND_MAP", {})
@@ -135,16 +139,15 @@ def test_market_concurrent_misses_make_one_snapshot_copy(monkeypatch):
 
 
 def test_market_failure_does_not_poison_cache(monkeypatch):
-    import pandas as pd
     from app.strategy import realtime_hub as hub
 
     attempts = []
     class Snapshot:
-        def to_df(self):
+        def read_l1(self):
             attempts.append(1)
             if len(attempts) == 1:
                 raise RuntimeError("MOCK snapshot copy failed")
-            return pd.DataFrame()
+            return {}, set()
 
     monkeypatch.setattr(hub, "snapshot", lambda: Snapshot())
     monkeypatch.setattr(hub, "_IND_MAP", {})
@@ -160,21 +163,20 @@ def test_market_failure_does_not_poison_cache(monkeypatch):
 def test_research_concurrent_requests_share_one_snapshot_copy(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from collections import deque
-    import pandas as pd
     import time
     from app.strategy import realtime_hub as hub
 
     calls = []
     now = time.time()
     rows = [{"ts_code": f"60000{i}.SH", "name": f"MOCK股票{i}", "ts": now - 2,
-             "price": 10, "pct_chg": i, "inner": 100000, "outer": 200000,
+             "prev_close": 10, "price": 10, "pct_chg": i, "inner": 100000, "outer": 200000,
              "vol_ratio": 1.5} for i in range(1, 4)]
 
-    def stock_df():
+    def read_l1():
         calls.append(1)
-        return pd.DataFrame(rows)
+        return {r["ts_code"]: r for r in rows}, set()
 
-    monkeypatch.setattr(hub, "stock_df", stock_df)
+    monkeypatch.setattr(hub.snapshot(), "read_l1", read_l1)
     monkeypatch.setattr(hub, "_IND_MAP", {r["ts_code"]: "MOCK行业" for r in rows})
     monkeypatch.setattr(hub, "_CONCEPT_MAP", {})
     monkeypatch.setattr(hub, "_SECTOR_HISTORY", deque())

@@ -1,5 +1,5 @@
 {
-  "catalog_version": "2026-12-21-real-scenario-preview",
+  "catalog_version": "2026-12-21-v1-rc",
   "scope": "astock_real local STDIO service; this catalog is metadata only",
   "enabled_tools": [
     {
@@ -25,17 +25,68 @@
     }
   ],
   "not_enabled": [
-    {"priority": "P0", "capability": "market/data status and trading calendar", "reason": "candidate authenticated Web route and local client only; not deployed; calendar may be unknown if cache is not loaded"},
-    {"priority": "P0", "capability": "market overview, breadth and sector active flow", "reason": "candidate bounded memory-only Web route and local client only; not deployed; AI-transfer permission unresolved"},
-    {"priority": "P0", "capability": "market research: industry/concept strength, active flow, leaders and bounded rolling trend", "reason": "local MOCK-tested /api/mcp/research candidate reuses website pure functions; route disabled by default, not deployed or registered; real coverage, load and AI-transfer permission unresolved"},
-    {"priority": "P0", "capability": "whole-market factor and pullback watchlist screening", "reason": "local MOCK-tested /api/mcp/screen candidate reads existing v45 Parquet only; route disabled by default, not deployed or registered; factor freshness, real caliber and AI-transfer permission unresolved"},
-    {"priority": "P0", "capability": "index quote", "reason": "candidate Web paths may access Sina or Tushare; no side-effect-free source and timestamp validation"},
-    {"priority": "P0", "capability": "intraday rolling history", "reason": "candidate bounded memory-only Web route and local client only; not deployed; deque has less than 60 minutes actual coverage"},
-    {"priority": "P0", "capability": "batch stocks and ETF quotes", "reason": "candidate authenticated eight-code Web route and local client only; not deployed; ETF coverage and AI-transfer permission unverified"},
-    {"priority": "P1", "capability": "stock/ETF D-W-M K-line and batch MA/MACD/BOLL/KDJ", "reason": "MOCK-tested local module only; stock exact-cache reader has no fallback; real ETF source, AI-transfer permission and production API unverified"},
-    {"priority": "P1", "capability": "screening and multicyle trend comparison", "reason": "screen writes history and may cold-build factors; read-only factor-table view and adjustment consistency pending"},
-    {"priority": "P2", "capability": "fundamentals, chip, margin and research datasets", "reason": "permissions, data caliber, cold-fetch and personal-data checks pending"},
-    {"priority": "P3", "capability": "persistent monitoring or alerts", "reason": "not part of on-demand MCP; needs separate design and approval"}
+    {
+      "priority": "P0",
+      "scope": "market",
+      "capability": "Market breadth and session",
+      "source": "Web L1 snapshot",
+      "limits": "Fresh A-share sample only, no turnover",
+      "reason": "Off pending source permission, deployment and desktop acceptance"
+    },
+    {
+      "priority": "P0",
+      "scope": "research",
+      "capability": "Industry ranks and estimated active flows",
+      "source": "Web L1 and cached sector membership",
+      "limits": "Top five, concepts only with concept scope, no continuous trend",
+      "reason": "Off pending source permission, deployment and desktop acceptance"
+    },
+    {
+      "priority": "P0",
+      "scope": "quotes",
+      "capability": "Batch quotes",
+      "source": "Web L1",
+      "limits": "Up to eight A-shares, ETF only with etf scope",
+      "reason": "Off pending source permission, deployment and desktop acceptance"
+    },
+    {
+      "priority": "P0",
+      "scope": "screen",
+      "capability": "Closed-day stock screening",
+      "source": "Existing v45 Parquet",
+      "limits": "Up to ten candidates, six filters, no live indicators",
+      "reason": "Off pending source permission, deployment and desktop acceptance"
+    },
+    {
+      "priority": "P0",
+      "capability": "Index quote",
+      "reason": "candidate Web paths may access Sina or Tushare; no side-effect-free source and timestamp validation"
+    },
+    {
+      "priority": "P0",
+      "capability": "intraday rolling history",
+      "reason": "candidate bounded memory-only Web route and local client only; not deployed; deque has less than 60 minutes actual coverage"
+    },
+    {
+      "priority": "P1",
+      "capability": "stock/ETF D-W-M K-line and batch MA/MACD/BOLL/KDJ",
+      "reason": "MOCK-tested local module only; stock exact-cache reader has no fallback; real ETF source, AI-transfer permission and production API unverified"
+    },
+    {
+      "priority": "P2",
+      "capability": "fundamentals, chip, margin and research datasets",
+      "reason": "permissions, data caliber, cold-fetch and personal-data checks pending"
+    },
+    {
+      "priority": "P3",
+      "capability": "persistent monitoring or alerts",
+      "reason": "not part of on-demand MCP; needs separate design and approval"
+    },
+    {
+      "priority": "P1",
+      "capability": "Intraday pullback and trend confirmation",
+      "reason": "Historical adjustments and fresh price alignment unverified"
+    }
   ],
   "recommended_usage": [
     "For ordinary A-share finance questions, choose available astock_real tools automatically; the user need not name MCP or a tool.",

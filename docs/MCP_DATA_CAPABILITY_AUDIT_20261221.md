@@ -1,8 +1,141 @@
 # astock-agent MCP 金融数据能力审计与分阶段实施计划
 
-> 2026-12-21 14:20 更新：以下「真实场景验收矩阵」优先于本文较早的待建设描述；旧记录保留作为阶段历史。`codex/backup` 已获批准并在使用，文末早期的“待确认方案”已过时。真实工具仍仅有单股快照，新增研究/筛选接口只是本地候选。
+## 全网站金融功能覆盖矩阵与路线图
 
-## 真实场景验收矩阵（附件九章补充）
+2026-12-21 V1 候选版。按业务问题分 57 行。已开放 1 行，部分开放 1 行，已开发待部署 7 行，尚未开发 27 行，授权阻塞 14 行，不适合开放 7 行。前两行共享单股链路，只有 1 个金融工具，另有静态目录。即使四个候选工具全部通过，仍有 41 行待开发或优先核权，另外 7 行隔离。八个综合场景通过 0 项。分组不代表工作量，不按路由数计算用户覆盖率。
+
+核对本地与生产一致的 main.py、share.py、guba_audit/router.py，按方法和路径枚举 251 条业务路由（201 GET、50 POST），均已归入下表。静态资源、框架文档和未上线的 /api/mcp 路由另计。相同路径可支持多个场景。未逐一在生产调用。已开发待部署指本地候选，另有许可和验收条件。尚未开发包括只有算法或预览的项目。授权阻塞指优先厘清数据许可。待核表示第三方传输许可仍需核实。幕指幕数据，T 指 TuShare。除明确写 POST 外均为 GET。写接口只用于定位能力。
+
+03–09 为第一批。market 对应 get_market_overview，research 对应 get_sector_rankings，quotes 对应 get_batch_quotes，screen 对应 screen_cached_stocks。concept 与 etf 为额外范围。第二批补滚动、详细行情、多周期技术、筹码及风险。第三批接入其余可用策略、归因、财务、宏观和完整复盘。分钟数据独立验证后接入。各批次遵循[时效与发布验收](MCP_P0_DEPLOY_PLAN_20261221.md)及[来源授权矩阵](MCP_DATA_AUTHORIZATION_MATRIX_20261221.md)。普通 ChatGPT 独立验收。
+
+| 功能 | 实际状态及许可 | 网站入口 | 来源、缓存或模块 | 接入方案 | 自然语言验收要点 |
+|---|---|---|---|---|---|
+| 01 单股快照 | 已开放 · 原范围 | `/api/realtime/raw` | 幕 L1 或新浪兜底，Web 内存 | 现有 get_real_stock_snapshot 单代码，复核逐股源及转传边界 | 查询单股时返回行情时刻及陈旧标记 |
+| 02 原始批量接口 | 部分开放 · 原范围 | `/api/realtime/raw` | 同一接口支持多代码 | 当前仅单股白名单，禁止循环替代全市场 | 两只证券应明确当前限制 |
+| 03 市场概览与广度 | 已开发待部署 · 待核 | `/api/realtime/board` `/realtime` | 幕，MarketSnapshot | market 排除混源及过期，未核实总成交额留空 | 涨跌平缺失之和等于入样数 |
+| 04 行业强度及主动资金 | 已开发待部署 · 待核 | `/api/realtime/board` | 幕＋T 申万，realtime_fund | research 按均涨和估算净额分别排序 | 前五行业及流出榜附样本数 |
+| 05 概念强度及主动资金 | 已开发待部署 · 待核 | `/api/realtime/board` | 幕＋T 同花顺成员缓存 | research + concept，按网站规则去重叠 | 缺映射时不生成题材榜 |
+| 06 批量股票行情 | 已开发待部署 · 待核 | `/api/realtime/raw` | 幕，Web 内存 | quotes 单次最多八只，检查各自时间 | 验证正常、缺失及过期混合批次 |
+| 07 ETF 快照 | 已开发待部署 · 待核 | `/api/realtime/raw` | 幕，品种权益待核 | quotes + etf，限三只候选代码 | 基金与指数区分，逐只核品种 |
+| 08 全市场收盘因子筛选 | 已开发待部署 · 待核 | `/screener` POST `/api/screen` | T，screener v45 | screen 按精确交易日投影读取，最多十条 | 前一交易日 RPS 与 MA 条件交集 |
+| 09 行业及概念内筛选 | 已开发待部署 · 待核 | POST `/api/screen` | T 行业及概念缓存 | screen 限定行业，概念另需 concept | 只返回指定范围内符合条件的代码 |
+| 10 滚动资金与广度 | 尚未开发 · 待核 | `/api/realtime/board` | realtime_hub 内存双队列 | 已有本地序列算法，补帧来源和断档后再接 | 区分净额为正与持续增加 |
+| 11 竞价、盘口与异动 | 尚未开发 · 待核 | `/api/realtime/board` | 幕，realtime_fund 和 realtime_scan | 拆竞价、五档、内外盘、量比及急拉事件，去自选 | 竞价虚拟价格不得作成交价 |
+| 12 尾盘回放 | 尚未开发 · 待核 | `/api/realtime/replay` | tail_archive | 只读有日期归档，核对采样源 | 收盘后复看当日最后有效帧 |
+| 13 指数与多周期走势 | 授权阻塞 · 待核 | `/api/index-kline` | 新浪＋T，index_board | 分离实时源和日线缓存，标注未收盘 | 指数周线不能混入基金价格 |
+| 14 市场情绪与体检 | 尚未开发 · 待核 | `/api/market/overview` `/api/sentiment` `/overview` `/sentiment` | market_sentiment、market_overview 日线缓存 | 拆历史强弱、轮动与成交序列 | 解释涨跌与量能是否背离 |
+| 15 冰点及风格雷达 | 尚未开发 · 待核 | `/api/market/ice-radar` `/api/market/radar` `/api/market/style-radar` | ice_radar、style_radar、market_radar | 读取最后快照，隔离后台扫描 | 冷启动返回缺口且不开线程 |
+| 16 盘后资金脉冲 | 授权阻塞 · 待核 | `/api/market/fund-pulse` | T，market_fund | 只读盘后分档流量，标实际日期 | 解释与 L1 估算的差异 |
+| 17 行业资金与持续性 | 尚未开发 · 待核 | `/api/industry` `/api/industry/detail` `/api/industry/persistent` `/api/industry/persistent-detail` `/industry` | T，industry_flow、industry_detail | 按日限行业数，分离研判和成员查询 | 跟踪行业五日净流入和覆盖 |
+| 18 概念资金与切换 | 尚未开发 · 待核 | `/api/concept` `/api/concept/detail` `/api/concept/persistent` `/api/concept/persistent-detail` `/api/concept/switch-radar` `/api/concept/theme-map` `/concept` | T，concept_flow、concept_detail | 拆持续性、题材映射和切换，禁止联网补全 | 对比两个题材近五日资金变化 |
+| 19 板块诊断及结构 | 尚未开发 · 待核 | `/api/diagnosis` `/api/diagnosis/sector-fund-series` `/api/diagnosis/sector-leaders` `/api/diagnosis/structure-radar` `/diagnosis` | sector_diagnosis、market_structure | 读取诊断及领涨、资金序列 | 比较龙头与板块强度 |
+| 20 板块多周期 | 尚未开发 · 待核 | `/api/diagnosis/sector-mtf` `/api/diagnosis/sector-mtf-kline` `/api/sector-trend` `/sector-trend` | sector_mtf、sector_trend | 缓存重采样和趋势阶段 | 行业日周冲突有明确周期 |
+| 21 板块强度广度热度 | 尚未开发 · 待核 | `/api/sector/breadth` `/api/sector/heat` `/api/sector/radar` `/api/sector/strength` `/api/sectorscope` `/sectorscope` | sector_scope、sector_radar、sector_strength | 拆日线广度、热度和排名，排除关注标记 | 板块上涨占比与样本日一致 |
+| 22 主线与生命周期 | 尚未开发 · 待核 | `/api/diagnosis/theme-lifecycle` `/api/mainline` `/api/mainline-board` `/mainline` | mainline、theme_lifecycle | 复用既有主线分数和生命周期结果 | 举证主线切换及失效日 |
+| 23 题材与产业链 | 授权阻塞 · 待核 | `/api/chain` `/api/chain/levels` `/api/theme/detail` `/api/theme/list` `/chain` `/llm` | theme_llm、tech_chain | 仅读已有主题关系和上下游映射，不触发生成 | 查询行业链位置且无新模型费用 |
+| 24 涨停及连板 | 尚未开发 · 待核 | `/api/demons` `/api/demons/live` `/api/limitup` `/demons` `/limitup` | T，limitup_review、demon_profile | 分离历史连板与实时强度 | 核对连板天数及停牌缺口 |
+| 25 资金一致性 | 尚未开发 · 待核 | `/api/fund-alignment` `/fundalign` | fund_alignment | 按原窗口比较渠道并保留冲突 | 解释资金分歧 |
+| 26 龙虎榜 | 授权阻塞 · 待核 | `/api/lhb/inst` `/api/lhb/review` `/api/lhb/seats` `/lhb` | T，lhb_inst、lhb_seats、lhb_review | 按日期聚合机构与席位，删除私人笔记 | 区分上榜原因与净买入 |
+| 27 人气与活跃度 | 授权阻塞 · 待核 | `/api/hot-reversal` `/api/hotrank/universe` `/api/market/concept` `/api/market/hot` `/hotpicks` | 第三方热榜，activity_rank、hot_reversal | 仅读已有排名快照，核实转载范围 | 热度回升与价格趋势分开 |
+| 28 市场新闻与日历 | 授权阻塞 · 待核 | `/api/market/calendar` `/api/market/news` `/market` | 新闻源、经济日历，market_extras | 按许可返回事件索引及时间，禁止正文整批外传 | 核对消息发布时间 |
+| 29 股票画像及日周月技术 | 尚未开发 · 待核 | `/api/stock/profile` `/stock` | T，stock_profile、mcp_p1_local | 已有本地指标预览，补只读 API、复权与未闭合标识 | 比对 MA、MACD、BOLL、KDJ |
+| 30 ETF 日周月指标 | 授权阻塞 · 待核 | 跨模块 | mcp_p1_local 仅注入日线 | 核实基金日线来源和调整方式 | 创业板与科创50 ETF 多周期对照 |
+| 31 趋势阶段与关键位 | 尚未开发 · 待核 | `/api/stock/profile` `/api/trend-stage` `/trend` | trend_stage、key_levels | 提取可重复计算的支撑压力和失效条件 | 回踩候选需前收盘和当前价格双时点 |
+| 32 筹码及成本 | 授权阻塞 · 待核 | `/api/chips` `/api/chips/industries` `/api/stock/chipcost` `/chips` | T，chip_board、chip_cost | 分开真实筹码和代理估计，限制分位数输出 | 解释成本区所用日期与单位 |
+| 33 个股日资金及两融 | 授权阻塞 · 待核 | `/api/stock/fund` `/api/stock/margin` | T，moneyflow、margin_watch | 从已有资金及融资融券缓存读取 | 两融滞后单独披露 |
+| 34 公司财务与经营 | 授权阻塞 · 待核 | `/api/stock/company` `/api/stock/financials` | T，company_profile、fundamentals | 按披露日提取财务、主营和业绩 | 跨期比较杜绝未来信息 |
+| 35 监管与风险 | 尚未开发 · 待核 | `/api/stock/alert` `/api/stock/regulatory` | reg_risk、news_guard | 隔离联网和付费推理，仅返回有依据的风险事件 | 解释监管观察窗口 |
+| 36 研报与分析师 | 授权阻塞 · 待核 | `/analysts` `/api/analyst/picks` `/api/analysts` `/api/research` `/api/stock/analyst` `/api/stock/research` `/research` | T、第三方研报，analysts | 先核转载许可，限索引和汇总 | 按覆盖机构与时间比较预期 |
+| 37 股性学习 | 尚未开发 · 待核 | `/api/learn` `/api/learn/industries` `/api/learn/live` `/learn` | stock_learn | 缓存历史统计与实时对照分列 | 分行业说明有效样本 |
+| 38 高级条件及预设 | 尚未开发 · 待核 | `/screener` POST `/api/screen` | screener 因子库及模板预设 | 冻结条件版本，复用条件函数，拆实时覆盖和保存历史 | 逐个对照网站相同日期及阈值 |
+| 39 选股池与催化 | 尚未开发 · 待核 | `/api/bull/ambush` `/api/bull/catalysts` `/api/stockpool` `/bull` `/stockpool` | stock_pool、bull_hunter | 仅读已落库策略命中和风险标记 | 解释候选来自哪条策略 |
+| 40 埋伏与盘中跟踪 | 尚未开发 · 待核 | `/ambush` `/api/ambush` `/api/ambush/live` `/api/ambush/stocks` | ambush_board、ambush_live | 拆行业、股票及盘中确认 | 区分前日入池与盘中表现 |
+| 41 共振与 LPS | 尚未开发 · 待核 | `/api/lps-screen` `/api/resonance` `/lps` `/resonance` | resonance、lps_screen | 输出维度命中和结构失效条件 | 复核各维度贡献 |
+| 42 做 T 候选 | 尚未开发 · 待核 | `/api/tstock` `/tstock` | t_screener | 只读预计算结果，排除持仓 | 按流动性和波动条件筛选 |
+| 43 分钟行情与精细技术 | 授权阻塞 · 待核 | `/api/tcoach/minute` | 新浪、minute_store、幕原生权限未证 | 隔离私人采样库，核实标准分钟 OHLC | 核 1、3、5、15、30、60 分钟分桶 |
+| 44 因子及池评估 | 尚未开发 · 待核 | `/api/factor-efficacy` `/api/pool/eval` | backtest.factor_efficacy、pool_eval | 仅读既有样本外评估 | 列样本量、基准和失败期 |
+| 45 回测与策略探索 | 尚未开发 · 待核 | `/backtest` POST `/api/backtest/scout` POST `/api/backtest/sector` POST `/api/backtest/stock` | backtest.engine、sector_backtest、strategy_scout | 只读已算匿名摘要，隔离原 POST 和重算 | 核对费用、未来函数、回撤 |
+| 46 策略绩效与追踪 | 尚未开发 · 待核 | `/api/strategy` `/api/tracking` `/strategy` `/tracking` | analyzer、db | 仅匿名策略级聚合，屏蔽账户及交易明细 | 区别实盘记录和回测区间 |
+| 47 宏观及领先指标 | 授权阻塞 · 待核 | `/api/fedwatch` `/api/leadind/panel` `/api/macro/breakdown` `/api/macro/panel` `/leadind` `/macro` | macro.store、compute、fed_watch、leadind | 按供应商和发布日期分层，仅读缓存 | 解释最新可得读数与修订 |
+| 48 海外地图与期货 | 授权阻塞 · 待核 | `/api/asiamap` `/api/asiamap/live` `/api/usmap` `/api/usmap/futures` `/asiamap` `/usmap` | us_map、asia_map、us_futures | 核海外源及延迟，分交易所时区 | 跨日对比有明确交易日 |
+| 49 既有报告与复盘 | 尚未开发 · 待核 | `/` `/report/{name}` | 报告文件、历史归档 | 白名单提取去隐私摘要，禁止任意文件读取 | 分清报告生成时点和行情时点 |
+| 50 综合投研与复盘 | 尚未开发 · 待核 | 跨模块 | 以上多源交集 | 按市场、板块、筛选、行情、技术组合，保留缺口 | 新会话能说明观察理由、风险与失效条件 |
+| 51 认证及分享 | 不适合开放 · 隔离 | `/login` `/logout` `/s/{token}` `/s/{token}/api/board` `/s/{token}/api/feed` `/s/{token}/api/index-kline` `/s/{token}/api/market/fund-pulse` POST `/login` POST `/s/{token}/login` | auth_session、share | 保持分享入口隔离 | 不可取得 Cookie 或分享凭据 |
+| 52 手工任务与推送 | 不适合开放 · 隔离 | `/api/hotrank/activity/refresh` `/api/hotrank/detail-script` `/api/market/hot/sync-script` `/generate` POST `/api/generate/{session}` POST `/api/generate_selection` POST `/api/hotrank/history/ingest` POST `/api/market/hot/ingest` POST `/api/realtime/scan` | 调度、采集及通知 | 不注册任务触发器 | 只读询问不唤醒任务 |
+| 53 交易与个人信息 | 不适合开放 · 隔离 | `/api/diary/ai` `/api/diary/export` `/api/diary/list` `/api/hold/decide_one` `/api/hold/decisions` `/api/journal/ai` `/api/journal/export` `/api/journal/insight` `/api/journal/list` `/api/journal/quote` `/api/plan/export` `/api/plan/list` `/api/plan/qmt-script` `/api/portfolio` `/api/portfolio/list` `/api/portfolio/signals` `/api/swing` `/api/tcoach` `/api/watch-battlemap` `/api/watch-levels` `/api/watch/quotes` `/diary` `/diary/img/{name}` `/hold` `/journal` `/plan` `/portfolio` `/swing` `/tcoach` POST `/api/diary/delete` POST `/api/diary/image` POST `/api/diary/image/delete` POST `/api/diary/import` POST `/api/diary/save` POST `/api/journal/add` POST `/api/journal/delete` POST `/api/journal/import` POST `/api/journal/settings` POST `/api/journal/update` POST `/api/plan/add` POST `/api/plan/remove` POST `/api/plan/update` POST `/api/portfolio/add` POST `/api/portfolio/remove` POST `/api/portfolio/update` POST `/api/swing/add` POST `/api/swing/del` | 个人库、附件、自选和计划 | 屏蔽读取与写入，通用算法单独审查 | 查询板块无个人名单 |
+| 54 训练及个人认知 | 不适合开放 · 隔离 | `/api/cognition/history` `/api/cognition/snapshot` `/api/insight/card` `/api/insight/quiz` `/api/tplus/new` `/api/train/ai` `/api/train/new` `/api/train/stats` `/cognition` `/insight` `/perception` `/tplus` POST `/api/cognition/review` POST `/api/cognition/save` POST `/api/insight/discuss` POST `/api/insight/grade` POST `/api/tplus/settle` POST `/api/train/answer` | 训练、打分、记录 | 关闭会话和答题接口 | 不启动训练或保存答题 |
+| 55 历史、保存与删除 | 不适合开放 · 隔离 | `/api/backtest/history` `/api/backtest/history/get` `/api/screen/history` `/api/stock/360/get` `/api/stock/360/history` `/api/strategy/list` POST `/api/backtest/history/delete` POST `/api/backtest/scout/note` POST `/api/lhb/review/note` POST `/api/stock/360/delete` POST `/api/stock/360/save` POST `/api/strategy/delete` POST `/api/strategy/save` | 策略、报告和个人历史 | 屏蔽原始历史及修改入口 | 不产生历史记录 |
+| 56 模型推理及对话 | 不适合开放 · 隔离 | `/api/chat/session/{sid}` `/api/chat/session/{sid}/stream` `/api/chat/sessions` `/api/diagnosis/sector-mtf-ai` `/api/leadind/ai` `/api/mainline-board-ai` `/api/usmap/ai` `/chat` POST `/api/backtest/brief` POST `/api/chat/session` POST `/api/chat/session/{sid}/delete` POST `/api/chat/stream` POST `/api/chips/ai` POST `/api/macro/explain` POST `/api/stock/verdict` | LLMClient 和对话记录 | 不暴露触发推理或私聊端点 | 无新增模型调用 |
+| 57 股吧审计 | 不适合开放 · 隔离 | `/guba-audit` `/guba-audit/{run_id}` `/guba-audit/{run_id}.json` POST `/guba-audit/run` | guba_audit，外部身份和内容 | 隔离任务和个人原始资料 | 不可访问个人审计结果 |
+
+### 选股能力细目
+
+网站筛选器有 16 组、187 个不同条件键和 78 个自定义字段。当前无已开放筛选。V1 仅候选六个 AND 条件，其余条件与自定义算子待开发。v45 表示缓存格式。
+
+| 组别 | 网站条件数 | V1 候选键 | 其余条件的验收 |
+|---|---|---|---|
+| 估值与市值 | 7 | 无 | 同日同范围核对命中集合、缺失列及单位 |
+| 🐂 牛股画像·基本面质量（据《估值实战》文档·均为最新财报口径·季度滞后） | 15 | 无 | 同日同范围核对命中集合、缺失列及单位 |
+| 量能与活跃度 | 6 | 无 | 同日同范围核对命中集合、缺失列及单位 |
+| 趋势与均线 | 24 | above_ma20, ma_bull_full, ma20_up, rps50_ge70, rps120_ge70, sector_strong | 同日同范围核对命中集合、缺失列及单位 |
+| 技术与资金 | 23 | 无 | 同日同范围核对命中集合、缺失列及单位 |
+| 🐌 慢牛吸筹（多日·主力悄悄进） | 14 | 无 | 同日同范围核对命中集合、缺失列及单位 |
+| 🔥 妖股/情绪启动（连板基因+启动+排雷） | 26 | 无 | 同日同范围核对命中集合、缺失列及单位 |
+| 📈 业绩催化（二季度中报预告·7-8月旺季） | 4 | 无 | 同日同范围核对命中集合、缺失列及单位 |
+| 💎 强势龙头·超跌低吸（错杀的好票） | 6 | 无 | 同日同范围核对命中集合、缺失列及单位 |
+| 情绪与人气 | 3 | 无 | 同日同范围核对命中集合、缺失列及单位 |
+| 🔥 人气反转（活跃度洗盘反转·服务器自算·零本地） | 5 | 无 | 同日同范围核对命中集合、缺失列及单位 |
+| 🎯 确定性维度（多信号共振·独立正交·越多越确定） | 5 | 无 | 同日同范围核对命中集合、缺失列及单位 |
+| 🌊 资金暗流·吸筹埋伏（资金进+价没涨·资金领先价格·对标吴川） | 5 | 无 | 同日同范围核对命中集合、缺失列及单位 |
+| 🎼 威科夫·量价结构（OBV吸筹/背离·蓄势·阶段·仅OHLCV可算） | 11 | 无 | 同日同范围核对命中集合、缺失列及单位 |
+| 📍 价格位置·横盘形态（⚠️看图筛选用·回测无超额·不构成信号） | 14 | 无 | 同日同范围核对命中集合、缺失列及单位 |
+| K线形态/量价 | 19 | 无 | 同日同范围核对命中集合、缺失列及单位 |
+
+选股池内置策略 主升突破、资金回调低吸、资金跟随、反转低吸、主题选股 均待开发。仅读取落库结果，用同日网站的策略命中、降级理由和风险条件验收。
+
+下列预设先提取模板条件与参数版本，再复用无写入的条件函数。保留策略失效记录。
+
+| 预设键 | 网站名称 | 状态 | 验收 |
+|---|---|---|---|
+| accum | 慢牛吸筹 | 尚未开发 | 复核同日条件、排序与空结果 |
+| demon | 🔥 妖股启动 | 尚未开发 | 复核同日条件、排序与空结果 |
+| dip | 💎 强势龙头·超跌低吸 | 尚未开发 | 复核同日条件、排序与空结果 |
+| earn | 📈 二季度业绩预增 | 尚未开发 | 复核同日条件、排序与空结果 |
+| break5 | 🔄 破五反五·放量真反抽 | 尚未开发 | 复核同日条件、排序与空结果 |
+| ma20life | 🛡️ 机构生命线·稳站20日线 | 尚未开发 | 复核同日条件、排序与空结果 |
+| repeat | 💰 资金反复吸筹·潜伏 | 尚未开发 | 复核同日条件、排序与空结果 |
+| hotrev | 🔥 人气反转埋伏 | 尚未开发 | 复核同日条件、排序与空结果 |
+| reso | 🎯 多维共振·高确定性 | 尚未开发 | 复核同日条件、排序与空结果 |
+| flow | 🌊 资金暗流·吸筹埋伏 | 尚未开发 | 复核同日条件、排序与空结果 |
+| wyckoff | 🎼 威科夫·吸筹蓄势 | 尚未开发 | 复核同日条件、排序与空结果 |
+| mainrise | 🚀 强势主升浪·趋势确立 | 尚未开发 | 复核同日条件、排序与空结果 |
+| qualfund | 💎 质量资金共振 | 尚未开发 | 复核同日条件、排序与空结果 |
+| bottom | 🔍 底部横盘·温和放量 | 尚未开发 | 复核同日条件、排序与空结果 |
+| rsidiv | 📉 活跃优质×RSI实时超卖 | 尚未开发 | 复核同日条件、排序与空结果 |
+| dryignite | 🤫 缩量横盘→放量点火 | 尚未开发 | 复核同日条件、排序与空结果 |
+| firstsurge | 🚦 首次放量启动·1~3根红K内 | 尚未开发 | 复核同日条件、排序与空结果 |
+| volburst | ⚡ 量能异动·突然放量还没大涨 | 尚未开发 | 复核同日条件、排序与空结果 |
+| surgeon | 🚦 放量启动·已在途中 | 尚未开发 | 复核同日条件、排序与空结果 |
+| chipbuild | 🧲 主力建仓·筹码收敛 | 尚未开发 | 复核同日条件、排序与空结果 |
+| smallactive | 🎈 小盘活跃+板块景气 | 尚未开发 | 复核同日条件、排序与空结果 |
+| yaochip | 🔥 游资妖股·筹码股性版 | 尚未开发 | 复核同日条件、排序与空结果 |
+| trendpull | 📉 趋势回调·强势票回踩生命线 | 尚未开发 | 复核同日条件、排序与空结果 |
+| mapierce | 🗡 一阳穿多线·震荡后放量全穿 | 尚未开发 | 复核同日条件、排序与空结果 |
+| bull | 🐂 牛股画像·基本面质量 | 尚未开发 | 复核同日条件、排序与空结果 |
+| growth3y | ⭐ 连续3年高成长 | 尚未开发 | 复核同日条件、排序与空结果 |
+| derisk | 🛡 财务排雷体检 | 尚未开发 | 复核同日条件、排序与空结果 |
+| gap | 🪂 跳空突破缺口 | 尚未开发 | 复核同日条件、排序与空结果 |
+| glue | 🧬 均线粘合蓄能 | 尚未开发 | 复核同日条件、排序与空结果 |
+| secross | 🔄 二次金叉启动 | 尚未开发 | 复核同日条件、排序与空结果 |
+| yinbao | 🎯 阴线反包洗盘 | 尚未开发 | 复核同日条件、排序与空结果 |
+
+## 长期时效验收
+
+所有金融工具及新增网站功能遵循 [V1 统一时效及故障判定](MCP_P0_DEPLOY_PLAN_20261221.md#统一时效及故障判定)。按获准来源和类别核实交易日或发布时间，盘中临时值与已收盘指标分开，自动识别跨日新分区、同日替换和故障恢复，缺失或已有旧缓存均要明确说明，禁止回源补造。上线后必须以全新桌面 Codex 会话验证，不用 CLI 或旧会话代替。检查网站增量路由和筛选预设时运行 tests/test_mcp_site_coverage.py。
+
+## 八个真实场景的早期设计记录
+
+以下为 14:20 及此前的历史设计。路由和交付范围以本页顶部和最新版发布方案为准。V1 不开放滚动历史、动态回踩和原始资金榜单。GitHub 独立增量方案已获批准。
 
 依据 `MCP_REAL_WORLD_ACCEPTANCE_TASK.md`。状态含义：**线上**为当前真实 MCP 可调用；**本地候选**为代码和 MOCK 测试完成、生产未部署且 REAL Tool 未注册；**缺口**为尚无安全完整数据或授权。每项最终须在全新 Codex 会话自然语言验收，记录工具、来源、交易日和行情时点、覆盖、计算口径、缺失及失效条件。
 

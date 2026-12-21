@@ -1,0 +1,48 @@
+diff --git a/app/data/fullpush/snapshot.py b/app/data/fullpush/snapshot.py
+index 6bb8a21..e3e14c8 100644
+--- a/app/data/fullpush/snapshot.py
++++ b/app/data/fullpush/snapshot.py
+@@ -20,0 +21 @@ class MarketSnapshot:
++        self._external_codes: set[str] = set()  # merged fallback rows cannot certify L1 fields
+@@ -31,0 +33 @@ class MarketSnapshot:
++            self._external_codes.discard(code)
+@@ -43,0 +46 @@ class MarketSnapshot:
++                    self._external_codes.discard(code)
+@@ -61,0 +65 @@ class MarketSnapshot:
++                self._external_codes.add(code)
+@@ -83,0 +88,14 @@ class MarketSnapshot:
++    def read_l1(self, codes: list[str] | None = None) -> tuple[dict, set[str]]:
++        """Shallow snapshot under lock. Updates replace whole rows, including fallback merges."""
++        with self._lock:
++            if codes is None:
++                return self._data.copy(), self._external_codes.copy()
++            return ({c: self._data[c] for c in codes if c in self._data},
++                    self._external_codes.intersection(codes))
++
++    def read_status(self) -> dict:
++        """Return feed metadata atomically; never start a feed or copy quote rows."""
++        with self._lock:
++            return {"source": self._source, "updated_at": self._updated_at,
++                    "fullpush_at": self._fullpush_at, "count": len(self._data)}
++
+diff --git a/app/strategy/trade_calendar.py b/app/strategy/trade_calendar.py
+index 0e4334f..46b70b7 100644
+--- a/app/strategy/trade_calendar.py
++++ b/app/strategy/trade_calendar.py
+@@ -48,0 +49,7 @@ def is_trading_day(date: str | None = None) -> bool:
++def cached_trading_day(date: str) -> bool | None:
++    """Read an already loaded calendar only; unknown never triggers a supplier call."""
++    if _CACHE["key"] != date or not _CACHE["open"]:
++        return None
++    return date in _CACHE["open"]
++
++
+diff --git a/app/web/main.py b/app/web/main.py
+index 210edc2..ef6f04f 100644
+--- a/app/web/main.py
++++ b/app/web/main.py
+@@ -4106,0 +4107,4 @@ async def api_tracking(_user: str = Depends(require_auth)):
++# Narrow in-memory MCP reads; production release requires separate approval.
++from app.web.mcp_readonly import make_router as _make_mcp_readonly_router
++app.include_router(_make_mcp_readonly_router(require_auth))
++

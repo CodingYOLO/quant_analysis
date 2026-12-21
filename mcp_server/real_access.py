@@ -8,10 +8,12 @@ import json
 import os
 import re
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from dotenv import dotenv_values
+
+from mcp_server.freshness import session_evidence, tick_evidence
 
 
 _CODE = re.compile(r"\d{6}\.(?:SH|SZ|BJ)\Z")
@@ -39,7 +41,8 @@ class RealSnapshotAccess:
             raw = body["data"][symbol]
         except (KeyError, TypeError):
             raise RuntimeError("Unexpected Web API response") from None
-        observed = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        now = datetime.now(timezone.utc)
+        observed = now.isoformat(timespec="seconds")
         if raw is None:
             return {"data_kind": "REAL", "source": "existing Web in-memory realtime snapshot",
                     "symbol": symbol, "observed_at_utc": observed, "available": False,
@@ -52,16 +55,18 @@ class RealSnapshotAccess:
         raw_ts = quote.get("ts")
         if isinstance(raw_ts, (int, float)) and not isinstance(raw_ts, bool) and 1577836800 <= raw_ts <= 2051222400:
             quote_time = datetime.fromtimestamp(raw_ts, timezone.utc)
-            age_seconds = max(0, int((datetime.now(timezone.utc) - quote_time).total_seconds()))
-        recent = age_seconds is not None and age_seconds <= 300
+            age_seconds = (now - quote_time) // timedelta(seconds=1)
+        evidence = tick_evidence(now, quote)
+        recent = evidence["usable"]
         return {"data_kind": "REAL", "source": "existing Web in-memory realtime snapshot",
                 "symbol": symbol, "observed_at_utc": observed, "available": True,
-                "quote": quote,
+                "quote": quote, "time_evidence": evidence,
+                "session": session_evidence(now, None), "live": False,
                 "quote_time_utc": quote_time.isoformat(timespec="seconds") if quote_time else None,
                 "snapshot_age_seconds": age_seconds, "recent_within_5m": recent,
                 "units": {"price": "CNY/share", "pct_chg": "%", "vol": "upstream raw units", "amount": "upstream raw units"},
                 "notice": ("Quote timestamp is within five minutes; this alone does not prove the market is open."
-                           if recent else "Quote is older than five minutes or its timestamp is unknown; do not describe it as live.")}
+                           if recent else "Quote is incomplete, stale or has an invalid time. Do not describe it as live.")}
 
     def _read_web(self, path: str) -> dict:
         """Read one internally constructed GET path through the existing loopback tunnel."""
@@ -74,6 +79,10 @@ class RealSnapshotAccess:
         try:
             connection.request("GET", path, headers={"Authorization": f"Basic {auth}", "Accept": "application/json"})
             response = connection.getresponse()
+            if response.status == 429:
+                raise RuntimeError("Web API HTTP 429: bounded read busy, pause before retry")
+            if response.status == 503:
+                raise RuntimeError("Web API HTTP 503: data or service unavailable, verify cache and authentication")
             if response.status != 200:
                 raise RuntimeError(f"Web API returned HTTP {response.status}; check tunnel and local credentials")
             payload = response.read(65537)
@@ -82,7 +91,7 @@ class RealSnapshotAccess:
         finally:
             connection.close()
         if len(payload) > 65536:
-            raise RuntimeError("Web API response exceeded the one-symbol limit")
+            raise RuntimeError("Web API response exceeded the 64 KiB limit")
         try:
             body = json.loads(payload)
         except ValueError:
@@ -93,7 +102,7 @@ class RealSnapshotAccess:
 
 
 class P0RealAccess(RealSnapshotAccess):
-    """Candidate client for new Web routes; not registered as REAL MCP tools yet."""
+    """Fixed-path V1 adapter. Tool registration is separately scoped."""
 
     def status(self) -> dict:
         return self._read_web("/api/mcp/status")

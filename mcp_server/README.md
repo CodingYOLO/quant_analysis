@@ -1,5 +1,11 @@
 # astock-agent 本地 MCP
 
+## V1 候选与每日自动更新
+
+V1 只覆盖全站矩阵的首批问题。生产和 Mac 默认新增范围为空。共享 `v1.ENABLED` 仅在获得许可和部署批准时按范围发布，市场、板块、批量和收盘筛选分别为 `market`、`research`、`quotes`、`screen`，概念和指定 ETF 还需 `concept`、`etf`。V1 不注册历史及动态回踩接口。目录随本进程的注册清单生成，不证明远端可用。
+
+`freshness.py` 管理时效证据。V1 按上海交易日历选最近已收盘分区，盘中保留前收盘因子时点，通过批量工具独立核对现价。只读校验同日日线和 v45，分区更换自动失效。新分区缺失、断流、休市或数据不足时说明原因。沪深北股票和指定基金按代码区分。板块资金是内外盘净差乘价格的估算，只描述当前样本。日常无需用户记日期或手动刷新。详见[验收与回滚](../docs/MCP_P0_DEPLOY_PLAN_20261221.md)。
+
 **真实投研验收目标**见 [`docs/MCP_REAL_WORLD_ACCEPTANCE_TASK.md`](../docs/MCP_REAL_WORLD_ACCEPTANCE_TASK.md) 和 [能力—工具—接口—场景矩阵](../docs/MCP_DATA_CAPABILITY_AUDIT_20261221.md)。当前 `astock_real` 仍只有单股真实快照；全市场强弱、板块资金持续性、全市场筛选、ETF 多周期及完整复盘尚未通过新会话真实场景验收。本地 `research_preview.py` 与 `factor_screen_preview.py` 分别复用网站板块纯函数和已有 v45 因子缓存，`/api/mcp/research`、`/api/mcp/screen` 位于默认关闭的数据路由内，尚未部署或注册为真实 MCP Tools。MOCK 单测通过不能代替真实授权、质量及生产负载验证。
 
 候选研究/筛选模块依赖网站环境的 pandas 与 pyarrow；其测试在 `tests/test_research_preview.py`、`tests/test_factor_screen_preview.py`，用网站 `.venv` 运行。轻量 `.venv-mcp` 只运行 `mcp_server/tests` 的协议/客户端测试，不为本地候选模块安装网站依赖。
