@@ -28,6 +28,10 @@ def test_candidate_routes_enforce_auth_and_bounds(monkeypatch):
     assert client.get("/api/mcp/status").status_code == 401
     assert client.get("/api/mcp/quotes", params=[("codes", str(n)) for n in range(9)]).status_code == 401
 
+    no_password_app = FastAPI()
+    no_password_app.include_router(mcp_readonly.make_router(lambda: "anonymous"))
+    assert TestClient(no_password_app).get("/api/mcp/status").status_code == 503
+
     def allowed():
         return "MOCK user"
 
@@ -69,3 +73,39 @@ def test_market_uses_only_memory_and_reuses_five_second_cache(monkeypatch):
     assert first["overview"]["breadth"]["up"] == 3
     assert first["industry_active_flow"]["rows"][0]["industry"] == "MOCK行业"
     assert first["concept_active_flow"][0]["concept"] == "MOCK概念"
+
+
+def test_main_router_requires_real_basic_credentials_without_startup(monkeypatch):
+    from types import SimpleNamespace
+    from app.web import main
+
+    monkeypatch.setattr(main, "get_settings", lambda: SimpleNamespace(
+        web_username="MOCK-user", web_password="MOCK-password"))
+    monkeypatch.setattr(mcp_readonly, "_status", lambda: {"data_kind": "MOCK"})
+    client = TestClient(main.app)  # no lifespan entry, so local background tasks do not start
+    assert client.get("/api/mcp/status").status_code == 401
+    response = client.get("/api/mcp/status", auth=("MOCK-user", "MOCK-password"))
+    assert response.status_code == 200
+    assert response.json()["data_kind"] == "MOCK"
+
+
+def test_market_concurrent_misses_make_one_snapshot_copy(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import pandas as pd
+    from app.strategy import realtime_hub as hub
+
+    copies = []
+    class Snapshot:
+        def to_df(self):
+            copies.append(1)
+            return pd.DataFrame([{"ts_code": "600001.SH", "price": 10, "pct_chg": 1}])
+
+    monkeypatch.setattr(hub, "snapshot", lambda: Snapshot())
+    monkeypatch.setattr(hub, "_IND_MAP", {})
+    monkeypatch.setattr(hub, "_CONCEPT_MAP", {})
+    monkeypatch.setattr(mcp_readonly, "_status", lambda: {"data_kind": "MOCK"})
+    monkeypatch.setattr(mcp_readonly, "_market_cache", (0.0, {}))
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: mcp_readonly._market(), range(8)))
+    assert copies == [1]
+    assert all(result == results[0] for result in results)

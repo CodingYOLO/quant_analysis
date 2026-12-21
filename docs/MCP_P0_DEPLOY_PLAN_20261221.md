@@ -4,13 +4,13 @@
 
 网站拟同步文件：`app/data/fullpush/snapshot.py`（受锁保护的元信息副本）、`app/strategy/trade_calendar.py`（仅查已加载交易日历）、`app/web/mcp_readonly.py`（新窄路由）、`app/web/main.py`（注册路由）、`mcp_server/p0_preview.py`（纯计算函数，被路由引用）。Mac 侧另有 `mcp_server/real_access.py` 的候选客户端；真实 MCP Tool 注册需等生产和授权验收后单独启用。不要同步任何 `.env`、`data_cache/`、虚拟环境、数据库或用户文件。
 
-新增路由均继承 `require_auth`：`GET /api/mcp/status`、`/market`、`/history`、`/quotes`。复用 `MarketSnapshot.get()/to_df()`、已存在的内存 deque、`_IND_MAP`/`_CONCEPT_MAP` 已加载缓存，以及原有单股 `/api/realtime/raw`。不调用 board/radar/fund-pulse、provider、LLM、自选持仓或后台扫描。`/market` 每进程至多约每 5 秒计算一次，锁串行；`/history` 最多 60 分钟请求、64 帧、5 个板块；`/quotes` 最多 8 个规范且不重复代码。行业/概念资金为 L1 内外盘估算、单位亿元；概念映射缓存未加载时**概念资金返回空并明确说明**，不触发冷回源。交易日历缓存未加载时状态为 `unknown`；ETF 是否有快照仍待实证，不能承诺覆盖。
+新增路由均继承 `require_auth`，未配置 Web 密码时返回 503 而不匿名开放：`GET /api/mcp/status`、`/market`、`/history`、`/quotes`。复用 `MarketSnapshot.get()/to_df()`、已存在的内存 deque、`_IND_MAP`/`_CONCEPT_MAP` 已加载缓存，以及原有单股 `/api/realtime/raw`。不调用 board/radar/fund-pulse、provider、LLM、自选持仓或后台扫描。`/market` 每进程至多约每 5 秒计算一次，锁串行；`/history` 最多 60 分钟请求、64 帧、5 个板块；`/quotes` 最多 8 个规范且不重复代码。行业/概念资金为 L1 内外盘估算、单位亿元；概念映射缓存未加载时**概念资金返回空并明确说明**，不触发冷回源。交易日历缓存未加载时状态为 `unknown`；ETF 是否有快照仍待实证，不能承诺覆盖。
 
 ## 授权与负载闸门
 
 - 数据授权矩阵见 `docs/MCP_DATA_AUTHORIZATION_MATRIX_20261221.md`。上线路由会使已认证 Web 用户可访问新增有限数据；MCP 真实工具保持关闭，直到对应供应商确认第三方 AI 转传范围。若合同只允许网站内展示、不允许 AI 转传，不能在 MCP 开放该类数据。状态元信息可先单独评估发布。
 - 本地 5400 条 MOCK 行的市场广度+行业聚合 10 次平均约 14 毫秒；这不包括 pandas 全快照复制、认证、Web 并发与真实单进程负载。部署前应在本地用同量级 MOCK DataFrame 对整条路由压测，目标是 `/market` 缓存命中及未命中均不阻塞现有页面；生产验收仅低频单请求并观察 Web CPU/延迟/采集日志。超标则回滚，不提高生产并发或扩大请求。
-- 当前本地结果：MCP 12 passed、候选 Web 路由 3 passed；主 App 的本机 TestClient 未认证请求返回 401。未运行网站全量回归，旧基线四项失败仍按历史记录。发布前需追加主 app 正确凭据 200、空/陈旧/兜底、交易日历未知、5 秒缓存并发、异常与响应大小检查。不得为通过测试改旧预期。
+- 当前本地结果：MCP 12 passed、候选 Web 路由 5 passed，相关日历/全推解析/实时资金回归 44 passed；主 App 的本机 TestClient 未认证请求返回 401、使用 MOCK 凭据返回 200，未配置 Web 密码时返回 503；8 个并发模拟请求只复制一次快照。未运行网站全量回归，旧基线四项失败仍按历史记录。发布前仍需追加空/陈旧/兜底、交易日历未知、真实单进程负载、异常与响应大小检查。不得为通过测试改旧预期。
 
 ## 部署、备份与回滚（执行须另获批准）
 

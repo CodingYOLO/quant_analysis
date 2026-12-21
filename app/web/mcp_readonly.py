@@ -87,7 +87,12 @@ def _quotes(codes: list[str]) -> dict:
 
 
 def make_router(auth: Callable) -> APIRouter:
-    router = APIRouter(prefix="/api/mcp", dependencies=[Depends(auth)])
+    def require_configured_auth(user: str = Depends(auth)) -> str:
+        if user == "anonymous":
+            raise HTTPException(status_code=503, detail="MCP read access requires configured Web authentication")
+        return user
+
+    router = APIRouter(prefix="/api/mcp", dependencies=[Depends(require_configured_auth)])
 
     @router.get("/status")
     async def status() -> dict:

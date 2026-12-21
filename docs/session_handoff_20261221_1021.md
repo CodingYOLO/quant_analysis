@@ -9,7 +9,7 @@
 - 网站候选代码：`MarketSnapshot.read_status()` 受锁保护元信息；`trade_calendar.cached_trading_day()` 只读已加载日历，不回源；`app/web/mcp_readonly.py` 提供继承 `require_auth` 的 `/api/mcp/status`、`/market`、`/history`、`/quotes`，本地在 `main.py` 注册。市场聚合每进程约 5 秒缓存、锁串行；历史最多 64 帧/5 个板块/60 分钟请求；批量最多 8 个规范代码。只读进程内快照与现有 deque；未调用 provider、LLM、自选/持仓、board/radar。概念映射仅已加载缓存命中才计算，否则明确缺失；交易日历未加载为 unknown；ETF 覆盖未证实。
 - Mac 候选访问层 `P0RealAccess` 固定 GET 新路由、校验参数、5 秒超时和 64 KiB 响应上限；**未注册 astock_real 新工具，也未对生产新路由发请求**。原 `get_real_stock_snapshot` 的现有能力保留。
 - `docs/MCP_P1_DESIGN_20261221.md` 审计 D/W/M K、分钟限制、指标、个股资金、筹码、只读筛选与多周期；`docs/MCP_DATA_AUTHORIZATION_MATRIX_20261221.md` 按供应商与 Tool 明确 AI 转传待核；`docs/MCP_P0_DEPLOY_PLAN_20261221.md` 给出文件、鉴权、负载、备份、回滚与验收清单。AGENTS、README、能力目录同步更新，新增工具仍列未开放。
-- 本地 MCP 测试 **12 passed**，候选 Web 路由 **3 passed**；主 App 未认证请求实测 401（本机 TestClient，未接生产），MOCK 5400 行市场+行业聚合十次均值约 14 毫秒，不等于真实 Web 负载。旧网站基线 4 失败未改预期、未重跑。`git diff --check` 通过；P0 候选补丁可对本地业务版本 `git apply --reverse --check`。
+- 本地 MCP 测试 **12 passed**，候选 Web 路由 **5 passed**，相关日历/全推解析/实时资金回归 **44 passed**；主 App 本机模拟鉴权实测未认证 401、MOCK 凭据 200、未配置密码 503；8 个并发模拟请求只复制一次市场快照（均未接生产），MOCK 5400 行市场+行业聚合十次均值约 14 毫秒，不等于真实 Web 负载。旧网站基线 4 失败未改预期、未重跑。`git diff --check` 通过；P0 候选补丁可对本地业务版本 `git apply --reverse --check`。
 
 ## GitHub 与生产状态
 
