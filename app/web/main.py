@@ -3299,6 +3299,10 @@ async def api_tracking(_user: str = Depends(require_auth)):
 # 启动
 # ──────────────────────────────────────────────
 
+# Narrow in-memory MCP reads; production release requires separate approval.
+from app.web.mcp_readonly import make_router as _make_mcp_readonly_router
+app.include_router(_make_mcp_readonly_router(require_auth))
+
 def start_server(host: str = "0.0.0.0", port: int = 8000) -> None:
     import uvicorn
     logger.info("Web UI 启动: http://%s:%d", host, port)

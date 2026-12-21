@@ -86,7 +86,8 @@ def _quotes(codes: list[str]) -> dict:
             **batch_quotes(codes, hub.snapshot().get)}
 
 
-def make_router(auth: Callable) -> APIRouter:
+def make_router(auth: Callable, *, enable_data_routes: bool = False) -> APIRouter:
+    """Register status by default; quote and aggregate routes need explicit approval."""
     def require_configured_auth(user: str = Depends(auth)) -> str:
         if user == "anonymous":
             raise HTTPException(status_code=503, detail="MCP read access requires configured Web authentication")
@@ -97,6 +98,9 @@ def make_router(auth: Callable) -> APIRouter:
     @router.get("/status")
     async def status() -> dict:
         return await run_in_threadpool(_status)
+
+    if not enable_data_routes:
+        return router
 
     @router.get("/market")
     async def market() -> dict:

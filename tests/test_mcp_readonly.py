@@ -24,7 +24,7 @@ def test_candidate_routes_enforce_auth_and_bounds(monkeypatch):
         raise HTTPException(status_code=401, detail="MOCK unauthorized")
 
     app = FastAPI()
-    app.include_router(mcp_readonly.make_router(auth))
+    app.include_router(mcp_readonly.make_router(auth, enable_data_routes=True))
     client = TestClient(app)
     assert client.get("/api/mcp/status").status_code == 401
     assert client.get("/api/mcp/quotes", params=[("codes", str(n)) for n in range(9)]).status_code == 401
@@ -37,7 +37,7 @@ def test_candidate_routes_enforce_auth_and_bounds(monkeypatch):
         return "MOCK user"
 
     app2 = FastAPI()
-    app2.include_router(mcp_readonly.make_router(allowed))
+    app2.include_router(mcp_readonly.make_router(allowed, enable_data_routes=True))
     client2 = TestClient(app2)
     monkeypatch.setattr(mcp_readonly, "_status", lambda: {"data_kind": "MOCK", "freshness": "unknown"})
     monkeypatch.setattr(mcp_readonly, "_market", lambda: {"data_kind": "MOCK"})
@@ -47,6 +47,17 @@ def test_candidate_routes_enforce_auth_and_bounds(monkeypatch):
     assert client2.get("/api/mcp/quotes", params=[("codes", "600001.SH")]).json()["codes"] == ["600001.SH"]
     assert client2.get("/api/mcp/quotes", params=[("codes", str(n)) for n in range(9)]).status_code == 422
     assert client2.get("/api/mcp/history?kind=industry&minutes=61").status_code == 422
+
+
+def test_default_router_keeps_unapproved_data_routes_closed(monkeypatch):
+    app = FastAPI()
+    app.include_router(mcp_readonly.make_router(lambda: "MOCK user"))
+    monkeypatch.setattr(mcp_readonly, "_status", lambda: {"data_kind": "MOCK"})
+    client = TestClient(app)
+    assert client.get("/api/mcp/status").status_code == 200
+    for path in ("/api/mcp/market", "/api/mcp/history?kind=breadth",
+                 "/api/mcp/quotes?codes=600001.SH"):
+        assert client.get(path).status_code == 404
 
 
 def test_market_uses_only_memory_and_reuses_five_second_cache(monkeypatch):
@@ -88,6 +99,9 @@ def test_main_router_requires_real_basic_credentials_without_startup(monkeypatch
     response = client.get("/api/mcp/status", auth=("MOCK-user", "MOCK-password"))
     assert response.status_code == 200
     assert response.json()["data_kind"] == "MOCK"
+    assert client.get("/api/mcp/market", auth=("MOCK-user", "MOCK-password")).status_code == 404
+    assert client.get("/api/mcp/quotes?codes=600001.SH",
+                      auth=("MOCK-user", "MOCK-password")).status_code == 404
 
 
 def test_market_concurrent_misses_make_one_snapshot_copy(monkeypatch):

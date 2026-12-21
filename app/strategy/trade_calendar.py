@@ -46,6 +46,13 @@ def is_trading_day(date: str | None = None) -> bool:
     return _dt.datetime.strptime(d, _FMT).weekday() < 5      # 降级：周一~五视为交易日
 
 
+def cached_trading_day(date: str) -> bool | None:
+    """Read an already loaded calendar only; unknown never triggers a supplier call."""
+    if _CACHE["key"] != date or not _CACHE["open"]:
+        return None
+    return date in _CACHE["open"]
+
+
 def next_trading_day(date: str | None = None) -> str:
     """date 之后最近的交易日；查不到返回空串。"""
     d = _dt.datetime.strptime(date or _today(), _FMT).date()

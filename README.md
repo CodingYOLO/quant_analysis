@@ -1,5 +1,15 @@
 # A股多Agent选股系统
 
+## Codex 本地金融数据 MCP
+
+项目现有 `astock_real` 通过本机 STDIO、既有 SSH 通道读取网站进程内**单只 A 股**快照，普通金融提问默认优先调用真实工具并注明来源与行情时间；其他 P0 金融能力仍在本地 MOCK 验证阶段，不能当作已开放真实数据。现有 `astock_mock` 只供明确的模拟测试。参见 [MCP 说明](mcp_server/README.md)、[能力审计](docs/MCP_DATA_CAPABILITY_AUDIT_20261221.md)和[最新 P0 本地合同](docs/MCP_P0_LOCAL_CONTRACT_20261221.md)。普通 ChatGPT 桌面对话是否能直连本地服务见[独立核验](docs/CHATGPT_DESKTOP_MCP_20261221.md)。
+
+P0 网站只读接口已有本地候选实现，**尚未部署到生产**；默认仅状态接口注册，市场、历史、批量行情路由保持关闭，新增真实工具未开放。收盘部署清单见 [P0 部署方案](docs/MCP_P0_DEPLOY_PLAN_20261221.md)，[本地成果发布盘点](docs/LOCAL_RELEASE_READINESS_20261221.md)、[网站需求清单](docs/WEBSITE_FEATURE_BACKLOG_20261221.md)、[幕数据审计](docs/MUSHUJU_API_COVERAGE_AUDIT.md)分别独立维护；P1 与供应商许可见 [P1 设计](docs/MCP_P1_DESIGN_20261221.md)和[数据授权矩阵](docs/MCP_DATA_AUTHORIZATION_MATRIX_20261221.md)。
+
+P1 多周期 K 线和批量指标已有仅使用注入数据或现有本地缓存的计算层；ETF 真实历史来源与第三方 AI 转传权限仍待确认。[供应商询问草稿](docs/MCP_VENDOR_AUTHORIZATION_REQUESTS_20261221.md)尚未发送。
+
+开发和生产部署按 [AGENTS.md](AGENTS.md) 及 [运维手册](docs/Codex接管与运维手册.md)执行；本地 MCP 开发无需重新部署网站。
+
 每日盘后自动运行的选股简报系统，产出「市场状态 + 候选股 + 理由 + 风险」推送到微信。
 
 ## 快速开始

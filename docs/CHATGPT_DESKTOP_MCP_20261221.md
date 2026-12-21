@@ -1,5 +1,7 @@
 # 普通 ChatGPT 桌面对话与本地 MCP：2026-12-21 核验
 
+**独立研发任务**：普通 ChatGPT 对话直连本地 MCP 的产品能力、账户权限、成本和安全验证单独排期；不作为 P0 状态接口发布、P1 本地计算或已授权单股 Codex MCP 的前置条件。下一次只在官方能力或本人账户权限出现可核实变化时复测：普通对话能否发现本地工具、是否有零新增费方案、是否需要公网 HTTPS/Tunnel、模型调用和数据留存边界。未证实前不创建隧道、订阅或新服务器，不发送未获准金融数据。
+
 ## 结论
 
 现有 `astock_real` 是 Mac 本地 STDIO MCP，Codex CLI 已实际调用，本轮盘中也通过 MCP Tool 调用成功。[OpenAI MCP 文档](https://learn.chatgpt.com/docs/extend/mcp) 将桌面 App、Codex CLI、IDE 共用 `~/.codex/config.toml` 的能力列在 **Connect Codex to an MCP server** 下；这支持桌面 App 中的 **Codex 工作模式**使用同一 STDIO 配置，但不等于普通 ChatGPT 对话自动读取 Codex 配置。桌面 App 普通对话的实际调用在本会话仍未实测，不能标为已连通。

@@ -66,6 +66,12 @@ class MarketSnapshot:
         with self._lock:
             return len(self._data)
 
+    def read_status(self) -> dict:
+        """Return feed metadata atomically; never start a feed or copy quote rows."""
+        with self._lock:
+            return {"source": self._source, "updated_at": self._updated_at,
+                    "fullpush_at": self._fullpush_at, "count": len(self._data)}
+
     def prices(self) -> dict[str, float]:
         """{ts_code: 现价} 轻量快照（供急拉/涨速采样）。"""
         with self._lock:
