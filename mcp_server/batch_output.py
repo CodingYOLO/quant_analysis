@@ -94,10 +94,13 @@ def rankings(body, scopes, now):
             values = summary[key]
             _require(type(values) is list and len(values) <= 5)
             outputs = []
+            seen = set()
             for row in values:
                 name, n = row[group], row["n"]
                 _require(isinstance(name, str) and re.fullmatch(r"[\w ·.+&（）()/-]{1,40}", name)
-                         and type(n) is int and 0 < n <= 10000 and _number(row["avg_pct"]))
+                         and name not in seen and type(n) is int and 0 < n <= 10000
+                         and _number(row["avg_pct"]) and row["avg_pct"] > -100)
+                seen.add(name)
                 if n < 3:
                     continue
                 output = {group:name, "n":n, "avg_pct":row["avg_pct"]}
@@ -114,6 +117,13 @@ def rankings(body, scopes, now):
             if key.endswith("_strength"):
                 values = [r["avg_pct"] for r in outputs]
                 _require(values == sorted(values, reverse="weakest" not in scopes))
+            else:
+                values = [abs(r["net_yi"]) for r in outputs]
+                _require(values == sorted(values, reverse=True))
+        if "flow" in enabled:
+            inflow = "concept_active_flow" if group == "concept" else "industry_active_inflow"
+            _require(not {r[group] for r in fields[inflow]} &
+                     {r[group] for r in fields[group+"_active_outflow"]})
     if "flow" in enabled:
         evidence = summary.get("coverage", {})
         valid, recent = evidence.get("valid_flow_rows"), evidence.get("recent_quote_rows")
@@ -365,4 +375,68 @@ def daily(body, code, scopes, now):
         _require(bands["lower"] <= bands["mid"] <= bands["upper"]
                  and bands["mid"] == result["indicators"]["ma"]["ma20"])
         result["method"] = "网站日线指标用连续 65 个交易日初始化，递推指标与更长窗口可有差异。布林带为总体标准差。"
+    return result
+
+
+def snapshot(body, symbol, now):
+    """Only the fields of one previously supported site quote. Never infer a second tick."""
+    from datetime import timezone
+    from mcp_server.freshness import session_evidence
+
+    source = "existing Web in-memory realtime snapshot"
+    _require(body["data_kind"] == "REAL" and body["source"] == source and body["symbol"] == symbol
+             and symbols_for([symbol], set()) == [symbol] and type(body["available"]) is bool)
+    received = datetime.fromisoformat(body["observed_at_utc"])
+    _require(0 <= (now - received).total_seconds() <= 30)
+    result = dict(data_kind="REAL", source=source, symbol=symbol, available=body["available"],
+                  observed_at_utc=received.astimezone(timezone.utc).isoformat(timespec="seconds"),
+                  session=session_evidence(now, None), live=False,
+                  source_note="网站内存快照，逐股来源未核明，可能含备用源。时间接近不证明当前开市。")
+    if not body["available"]:
+        return dict(result, notice="本次快照未覆盖该股票，未用其他来源补数。")
+    raw = body["quote"]
+    _require(type(raw) is dict)
+    quote = {k:raw[k] for k in ("price","prev_close","pct_chg","open","high","low","vol","amount","ts")
+             if _number(raw.get(k))}
+    if isinstance(raw.get("name"), str) and re.fullmatch(r"[\w ·.*+&（）()-]{1,32}", raw["name"]):
+        quote["name"] = raw["name"]
+    ts = quote.get("ts")
+    stamp = datetime.fromtimestamp(ts, SHANGHAI) if ts and 1577836800 <= ts <= now.timestamp() else None
+    local = now.astimezone(SHANGHAI)
+    evidence = tick_evidence(now, quote)
+    recent = bool(stamp and evidence["usable"] and stamp.date() == local.date())
+    result.update(quote=quote, time_evidence=evidence, recent_within_5m=recent,
+                  snapshot_age_seconds=int(now.timestamp()-ts) if stamp else None,
+                  quote_time_utc=stamp.astimezone(timezone.utc).isoformat() if stamp else None,
+                  quote_time_shanghai=stamp.isoformat() if stamp else None,
+                  units=dict(price="CNY/share", pct_chg="%", vol="upstream raw units", amount="upstream raw units"))
+    def unavailable(reason):
+        return dict(result, analysis=dict(available=False, reason=reason), notice=reason)
+    if not recent:
+        return unavailable("缺有效价格、昨收、同日时戳或快照超过五分钟，仅供辨认数据缺口。")
+    phase = market_state(stamp,None)["clock_phase"]
+    if (stamp.weekday() >= 5 or phase not in ("continuous_am","continuous_pm")
+            or phase != result["session"]["clock_phase"]):
+        return unavailable("仅在同一连续交易时段计算快照指标，休市和竞价不推断当下走势。")
+    if (quote.get("vol",0) <= 0 or any(quote.get(k,0) <= 0 for k in ("open","high","low"))):
+        return unavailable("缺少当日有效成交或完整开高低数据。")
+    price, prev, opening, high, low = [quote[k] for k in ("price","prev_close","open","high","low")]
+    if not low <= min(price, opening) <= max(price, opening) <= high:
+        return unavailable("开盘、最新价与日内高低区间矛盾。")
+    if "pct_chg" in quote and abs((price/prev - 1)*100 - quote["pct_chg"]) > .02:
+        return unavailable("现价、昨收与网站涨跌幅不一致。")
+    values = dict(gap_pct=100*(opening/prev-1), since_open_pct=100*(price/opening-1),
+                  amplitude_pct=100*(high-low)/prev, drawdown_from_high_pct=100*(price/high-1))
+    if high > low:
+        values["range_position_pct"] = 100*(price-low)/(high-low)
+    _require(all(_number(x) for x in values.values()))
+    result["analysis"] = dict(available=True, provisional=True, unit="%",
+                              **{k:round(x,4) for k,x in values.items()},
+                              above_previous_close=price > prev, above_open=price > opening,
+                              at_day_high=price == high, at_day_low=price == low,
+                              positive_but_below_open=price > prev and price < opening,
+                              negative_but_above_open=price < prev and price > opening,
+                              range_position_pct_defined=high > low,
+                              method="开盘缺口、振幅以昨收为基准。开盘以来按开盘价计算。回撤以最高价为基准，回落为负。区间位置从低到高为 0 至 100。")
+    result["notice"] = "仅按本次快照计算。缺少时序、成交方向与逐股来源证据，不据此判断持续走势、资金流或交易信号。"
     return result

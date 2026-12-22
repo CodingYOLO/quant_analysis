@@ -14,9 +14,65 @@ from mcp_server.real_access import P0RealAccess
 from mcp_server.v1 import ENABLED, RULES, check_breadth, screen_view, tool_enabled, validate
 
 
+INSTRUCTIONS = (
+    "For ordinary A-share market, index, sector, stock, ETF, money flow, technical indicator, "
+    "screening, or historical-price questions, use available astock_real tools first without requiring "
+    "the user to name a tool. Select and combine relevant tools as needed. "
+    "get_data_capabilities lists what is actually implemented; do not infer unsupported datasets. "
+    "Use astock_mock only when the user explicitly requests a simulation or mock test. "
+    "If astock_real cannot supply the requested data, explicitly state that capability or data is "
+    "unavailable. Never substitute MOCK, web-search figures, or another source without the user's "
+    "explicit request, and never invent values. "
+    "For stock snapshots, state the source and quote timestamp, and use recent_within_5m before "
+    "describing data as current. Ordinary queries are read-only and never authorize code changes, "
+    "deployment, configuration changes, or order execution. "
+    "Use breadth for the market, rankings for sectors, cached screening for candidates, "
+    "and a single batch for fresh prices when enabled. Never loop single quotes to scan. "
+    "Disclose coverage, timestamps and gaps. Separate closed daily factors from intraday prices. "
+    "Active flow is estimated, not institutional or continuous flow. State risks and invalidation. "
+    "If live is false or the session/feed is unknown, label timestamps and do not assert live data. "
+    "Never claim exchange-wide coverage from a partial sample or a quote-only source. "
+    "Wait for completed daily partitions, never trigger refreshes, and report unavailable fields."
+)
+
+
+def _codex_guard():
+    """Same prompt and rolling limiter as ChatGPT, with a distinct recipient."""
+    from pathlib import Path
+    import plistlib
+    from mcp_server.tunnel import real_service as svc, real_agent as agent
+
+    class CodexRequest(svc.ArchiveRequest):
+        def valid(self):
+            svc.c.private(svc.c.STATE, True)
+            return not svc.stopped()
+
+        def confirm(self, options):
+            # Only the owner-only helper in the validated installed release.
+            # A pre-Codex helper rejects the new recipient-specific arguments.
+            agent.check(agent.PLIST)
+            definition = plistlib.loads(agent.PLIST.read_bytes())
+            root = Path(definition["WorkingDirectory"])
+            if (root.parent != agent.BASE or not root.name.startswith("release-")
+                    or root.resolve(strict=True) != root or definition != agent.spec(root)):
+                return False
+            svc.c.private(root, True)
+            return svc.owner.confirm(root/"approve", codex=True, **options)
+
+    return CodexRequest(None)
+
+
 def build_real_server(access: P0RealAccess | None = None, *, features=ENABLED) -> MCPServer:
-    scopes = validate(features)
     provider = access or P0RealAccess()
+    if not features:
+        from mcp_server.tunnel.financial_tools import build
+        return build(_codex_guard(), codex_access=provider, codex_instructions=INSTRUCTIONS)
+
+    # Compatibility harness for pre-release tests with explicitly injected adapters.
+    # launch_real never accepts features from user arguments or the environment.
+    if access is None:
+        raise ValueError("Explicit test scopes require an injected adapter")
+    scopes = validate(features)
 
     def project(body, fn, *args):
         # Only offline, explicitly injected scopes can use the synthetic API fixtures.
@@ -26,29 +82,7 @@ def build_real_server(access: P0RealAccess | None = None, *, features=ENABLED) -
             return fn(body, *args, now=datetime.now(timezone.utc))
         except (ValueError, TypeError, KeyError, OverflowError, AttributeError, RuntimeError):
             raise RuntimeError("Web response unavailable, out of scope or stale") from None
-    server = MCPServer(
-        "astock-real-snapshot",
-        instructions=(
-            "For ordinary A-share market, index, sector, stock, ETF, money flow, technical indicator, "
-            "screening, or historical-price questions, use available astock_real tools first without requiring "
-            "the user to name a tool. Select and combine relevant tools as needed. "
-            "get_data_capabilities lists what is actually implemented; do not infer unsupported datasets. "
-            "Use astock_mock only when the user explicitly requests a simulation or mock test. "
-            "If astock_real cannot supply the requested data, explicitly state that capability or data is "
-            "unavailable. Never substitute MOCK, web-search figures, or another source without the user's "
-            "explicit request, and never invent values. "
-            "For stock snapshots, state the source and quote timestamp, and use recent_within_5m before "
-            "describing data as current. Ordinary queries are read-only and never authorize code changes, "
-            "deployment, configuration changes, or order execution. "
-            "Use breadth for the market, rankings for sectors, cached screening for candidates, "
-            "and a single batch for fresh prices when enabled. Never loop single quotes to scan. "
-            "Disclose coverage, timestamps and gaps. Separate closed daily factors from intraday prices. "
-            "Active flow is estimated, not institutional or continuous flow. State risks and invalidation. "
-            "If live is false or the session/feed is unknown, label timestamps and do not assert live data. "
-            "Never claim exchange-wide coverage from a partial sample or a quote-only source. "
-            "Wait for completed daily partitions, never trigger refreshes, and report unavailable fields."
-        ),
-    )
+    server = MCPServer("astock-real-snapshot", instructions=INSTRUCTIONS)
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True), structured_output=True)
     def get_data_capabilities() -> dict:
@@ -117,9 +151,8 @@ def build_real_server(access: P0RealAccess | None = None, *, features=ENABLED) -
                                      limit=limit, view=view, changes=changes)
             if view == "count":
                 return project(result, batch_output.count)
-            if result.get("data_kind") == "REAL" and (result.get("view") != view
-                    or result.get("changes") is not changes):
-                raise RuntimeError("Screen scopes do not match Web release")
+            if result.get("data_kind") != "MOCK":
+                raise RuntimeError("Detailed real screening requires the scoped production entry point")
             return result
 
     return server

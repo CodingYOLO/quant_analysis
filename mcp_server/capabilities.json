@@ -1,5 +1,5 @@
 {
-  "catalog_version": "2026-12-22-v1-research-candidate",
+  "catalog_version": "2026-12-22-dual-research",
   "scope": "astock_real local STDIO service; this catalog is metadata only",
   "enabled_tools": [
     {
@@ -14,14 +14,14 @@
     },
     {
       "name": "get_real_stock_snapshot",
-      "data": "single A-share in-memory quote: raw name, price, percent change, OHLC, previous close, raw volume/amount, upstream timestamp",
+      "data": "One A-share snapshot and same-snapshot gap, change from open, amplitude, drawdown and range position if valid.",
       "source": "existing Web MarketSnapshot, fed by Mushuju L1 or possible Sina fallback",
       "upstream": "GET /api/realtime/raw?codes=<canonical-code> over loopback SSH",
       "coverage": "one 6-digit .SH/.SZ/.BJ code per call; ETF and index coverage unverified",
       "max_records": 1,
       "additional_data_cost": "no new subscription; reuses existing Web memory",
       "authorization": "vendor permission for transfer to third-party AI remains to be confirmed",
-      "limitations": "may be stale; no source-specific per-symbol health; vol and amount units unverified"
+      "limitations": "No per-row provenance or calendar proof. Unverified volume and amount units. Intraday metrics require a consistent fresh continuous-session sample."
     }
   ],
   "not_enabled": [
@@ -56,6 +56,14 @@
       "source": "Web L1",
       "limits": "Up to eight distinct symbols, row timestamps checked, ETF requires its own scope",
       "reason": "Deployed but disabled. Historical stock sample matched daily close. Live timing, ETF coverage and external use unverified."
+    },
+    {
+      "scope": "technical",
+      "priority": "P1",
+      "capability": "Single-stock closed daily MA, MACD, BOLL, KDJ or last ten OHLC bars",
+      "source": "Website daily cache, 65 consecutive sessions, unadjusted",
+      "limits": "daily_indicators and daily_bars are separate scopes",
+      "reason": "Site package and external processing not approved. Cross-checked for one stock inside the site."
     },
     {
       "priority": "P0",
@@ -100,6 +108,7 @@
     "For ordinary A-share finance questions, choose available astock_real tools automatically; the user need not name MCP or a tool.",
     "Call get_data_capabilities before assuming a financial dataset is available.",
     "Use get_real_stock_snapshot only for one canonical code; check quote_time_utc and recent_within_5m before analysis.",
+    "When snapshot analysis is available, explain price position relative to open and high, gaps and limits. One tick cannot establish money flow, sustained trend or a trading signal.",
     "Never infer missing market-wide, ETF or intraday-history data from the single-stock tool.",
     "Only use astock_mock for explicit simulation tests; do not silently replace missing real data with MOCK or web figures."
   ],
@@ -110,6 +119,6 @@
       "get_market_overview": "Latest completed session archive verification and timestamps only, never live quotes or breadth counts.",
       "describe_screen_rules": "Six built-in v45 conditions only. No hits or candidate data."
     },
-    "note": "Owner confirmed both calls in ordinary ChatGPT. Receipts and methods only. No external research result accepted. STDIO unchanged."
+    "note": "Owner confirmed two plugin calls. No new ChatGPT research output enabled. Codex and ChatGPT share projection logic with independent permissions. The installed Mac copy is separate."
   }
 }

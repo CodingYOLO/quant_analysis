@@ -33,3 +33,33 @@ def get_data_capabilities(features=ENABLED) -> dict:
                                  "note": "Definitions only. No user strategies or match results."}
     catalog["v1_scopes"] = sorted(scopes)
     return catalog
+
+
+def codex_capabilities(scopes) -> dict:
+    """Describe active Codex grants, without inheriting the ChatGPT registry."""
+    from mcp_server.batch_policy import DAILY
+
+    catalog = get_data_capabilities()
+    conditions = {
+        "market": ({"market","archive","last_breadth"}, "get_market_overview",
+                   "Live, same-day close and previous completed close are independent."),
+        "research": ({"research","concept","close_industry","close_concept"}, "get_sector_rankings",
+                     "Five groups per ranking. Weakest groups and estimated flows need additional grants."),
+        "screen": ({"screen_count"}, "screen_cached_stocks",
+                   "Count only by default. Candidates and intraday observations require separate grants."),
+        "quotes": ({"quotes"}, "get_batch_quotes", "Up to eight symbols, ETFs require etf."),
+        "technical": (DAILY, "get_stock_technical",
+                      "Single stock, closed unadjusted daily sessions. Indicators and OHLC are independent."),
+    }
+    pending = []
+    for item in catalog["not_enabled"]:
+        condition = conditions.get(item.get("scope"))
+        if not condition or not (scopes & condition[0]):
+            pending.append(item)
+            continue
+        _, name, limits = condition
+        catalog["enabled_tools"].append(dict(name=name, data=item["capability"], source=item["source"],
+                                             limits=limits, approval="Mac owner on every call"))
+    catalog["not_enabled"] = pending
+    catalog["v1_scopes"] = sorted(scopes)
+    return catalog

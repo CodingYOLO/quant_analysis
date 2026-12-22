@@ -71,6 +71,9 @@ class ArchiveRequest:
     def valid(self):
         return not stopped() and policy() == self.cfg
 
+    def confirm(self, options):
+        return owner.confirm(APPROVE, **options)
+
     @contextmanager
     def authorized(self, tool, purpose=None, allowed=lambda: True):
         from mcp.server.mcpserver.exceptions import ToolError
@@ -101,7 +104,7 @@ class ArchiveRequest:
                 save(path, history)
                 reason = "owner_denied"
                 options = {"archive_check": True} if purpose is None else {"purpose": purpose}
-                if owner.confirm(APPROVE, **options) is not True:
+                if self.confirm(options) is not True:
                     raise PermissionError
                 reason = "access_denied"
                 after = datetime.now(archive.SHANGHAI)
