@@ -183,6 +183,52 @@ def breadth_metrics(result):
                 denominator="上涨、下跌与平盘合计，仅限网站有效样本")
 
 
+def industry_context(market, sectors):
+    """Compare two validated projections. Never join raw rows or unrelated sessions."""
+    _require(market["trade_date"] == sectors["trade_date"] and market["live"] == sectors["live"]
+             and market["market_state"] == sectors["market_state"] and sectors["available"]
+             and sectors["ordering"] == "strongest")
+    if market["live"]:
+        sample = sectors["sampled_at"]
+        skew = datetime.fromisoformat(sample).timestamp() - market["sample_at_epoch"]
+        _require(abs(skew) <= 10)
+    else:
+        sample = sectors["as_of"]
+        _require(sample == market["as_of"])
+        skew = 0
+    rows = sectors["rankings"].get("industry_strength", [])
+    change = sectors.get("rotation")
+    moves = {item["industry"]:item for k in ("increases","decreases") for item in change[k]} if change else {}
+    if not market["live"]:
+        _require(sum(r["n"] for r in rows) <= market["included"] and
+                 (not change or change["pairs"] <= market["included"]))
+    out = []
+    for row in rows:
+        n = row["n"]
+        # A ratio rounded to six decimal places must still describe a whole number of stocks.
+        advances = round(row["up_ratio"] * n)
+        _require(abs(row["up_ratio"] - advances/n) <= .00000051)
+        edge = 100*(advances/n - market["up"]/market["included"])
+        item = dict(row, up=advances, up_percent=round(100*advances/n,2),
+                    vs_market_percentage_points=round(edge,2), majority_up=2*advances>n)
+        hit = moves.get(row["industry"])
+        if hit:
+            _require(hit["n"] <= n)
+            item["tail_change_yi"] = hit["delta_yi"]
+            item["tail_end_yi"] = hit["end_yi"]
+            item["tail_n"] = hit["n"]
+        out.append(item)
+    _require(out or change)
+    return dict(available=True, source=sectors["source"], sampled_at=sample,
+                snapshot_difference_seconds=round(skew,3), leaders=out,
+                majority_advancing_groups=sum(r["majority_up"] for r in out),
+                ranked_groups_shown=len(out), tail_estimates=change,
+                note="按行业等权涨跌幅前五。up 为组内上涨数，n 为有效样本。相对大盘按上涨比例相差的百分点。"
+                     "当均涨幅为正但上涨未过半时仍有内部分化。不能据此确认指数贡献。"
+                     "尾盘仅对同名上榜行业列出主动净额变化和期末估算，单位亿元。缺席不等于零，"
+                     "净额改善仍可能为负，双时点无法证明持续性或机构意图。")
+
+
 def _checked_day(body, now):
     local = now.astimezone(SHANGHAI)
     query = datetime.fromisoformat(body["query_time"])

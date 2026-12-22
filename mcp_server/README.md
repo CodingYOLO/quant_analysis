@@ -6,7 +6,7 @@
 
 用户无需记工具名。Codex 新进程的既有单股查询可以回答“贵州茅台今天高开还是低开？现在比开盘和日内高点分别差多少？”核对代码与名称。只用一次网站快照，给出相对昨收的开盘缺口和振幅、相对开盘的涨跌、相对最高价的回撤及区间位置。同价时区间位置无定义。要求同一连续交易时段、五分钟内有效报价、当日成交、开高低昨收与涨跌幅一致。时刻接近不能证明逐股来源或实际开市，休市不把旧快照当作当前走势。
 
-普通 ChatGPT 运行中的版本仍限收盘回执和规则。两个入口的候选工具共享数据校验与提问指引，按接收方分别决定可见内容。以下为获准后应能回答的问题。回答时先说明判断和证据，保留反例、时点、样本及不能推断的结论。
+两个入口共用取数与解读规则。证券级结果、行业和资金按个人使用范围及数据质量分别控制。旧会话可能只列出早期工具。回答先说明判断和证据，保留反例、时点、样本及不能推断的结论。
 
 | 实际提问 | 自动获取和核对的内容 |
 |---|---|
@@ -17,22 +17,22 @@
 
 部署边界、各端私有开关和恢复方式见 [Mac 运维手册](../docs/MCP_REAL_MAC_SERVICE.md)。每种结果需要分别在新 Codex 和新普通 ChatGPT 对话与网站对照。离线输入一致不代表获得数据许可或通过真实问答。
 
-## 2026-12-22 研究功能候选
+## 2026-12-22 收盘研究版
 
-用户已确认普通 ChatGPT 能调用归档核验和规则说明。当前没有向该插件新增数字、报价、排名、技术指标或候选。继续走原网站、常驻服务和本人逐次确认，不新增本地展示。以[增量发布清单](../docs/MCP_BATCH2_PLAN_20261221.md)和[按输出核准的范围](../docs/MCP_DATA_AUTHORIZATION_MATRIX_20261221.md)为准。
+用户已确认普通 ChatGPT 收到网站实际涨跌家数，首轮未回答行业与尾盘资金。现在两个入口均支持以下字段，客户端可见性与真实问答分别验收。
 
-- get_market_overview 在获准统计范围内计算上涨、下跌、平盘、上涨占比、净上涨家数。可用 last_close 明确选最近已收盘日，查实时失败不得自动补上历史数字。
+- get_market_overview 对照样本涨跌平、净上涨家数及分母。last_close 选最近完成收盘，实时失败不回退旧数。启用 overview_context 时，一次复盘确认涵盖两次独立 GET。收盘对齐同日同一时点，盘中同阶段采样相差不超过十秒。比较各行业上涨比例与市场相差的百分点、平均涨幅和多数方向。尾盘同名组同时看净额和变化，未上榜不记零。缺行业时保留可信广度。
 - get_sector_rankings 在同一价格样本上按等权涨跌幅取强或弱五组。weakest 单独受控。资金估算采用独立样本。盘后两点仅支持行业，无法从单帧确认连续流入。get_batch_quotes 继续限连续交易、最多八只，ETF 需单独允许。
 - screen_cached_stocks 默认只取命中统计。candidates 额外取按 RPS120 降序、同分代码升序的前五及共同条件。changes 需同时选择候选，给出盘中对前一收盘日 MA20 的相对状态，缺失时保留收盘候选。
 - get_stock_technical 只查一只股票，indicators 和 bars 分开选择。日线不复权，分别提供网站指标和十根日 K 的开高低收。周月、ETF 历史及分钟线尚未接入。
 
-以上为待审批代码的调用约定。未经授权不能通过编辑开关试取数据。技术验收使用 tests/test_mcp_research_delivery.py 与 mcp_server/tests/test_financial_tools.py，普通 ChatGPT 验收需另做真实问答。
+以上为服务端配置能力。技术验收使用 tests/test_mcp_research_delivery.py 与 mcp_server/tests/test_dual_research.py。用户端验收看实际回答，记录插件或本地入口及是否有交叉分析。
 
 ## 统一真实 Tunnel
 
 普通 ChatGPT 已连接 AStock Real，所有真实工具共用 `astock-real`。Codex 本机 `astock_real` 不变。禁止按工具增建隧道。
 
-**日常使用**　采用[用户级常驻服务](../docs/MCP_REAL_MAC_SERVICE.md)。Mac 登录后由系统启动，可能需要在钥匙串弹窗中仅允许本次访问。正常在线时直接在普通 ChatGPT 网页新对话问“请核验网站最近已完成的收盘归档，给出交易日、快照、归档和核验时间”。仅在刚发出请求时确认本机身份。标明历史回放与核验时间。也可问“网站 v45 的 RPS120 和站上 MA20 怎么组合”。规则解释不读取命中结果。
+**日常使用**　采用[用户级常驻服务](../docs/MCP_REAL_MAC_SERVICE.md)。只在系统提示时核对钥匙串并允许本次访问。在普通对话直接问“今天市场是不是普跌？结合强势行业的内部上涨比例和尾盘资金，判断强势是否有支撑”。在 Mac 确认本人发起的复盘，不发送密钥。
 
 [查看状态](tunnel/real_status.command) · [启动](tunnel/real_start.command) · [停止](tunnel/real_stop.command) · [重启](tunnel/real_restart.command) · [禁用自启](tunnel/real_disable.command) · [启用自启](tunnel/real_enable.command)
 
@@ -54,15 +54,15 @@
 
 ## V1 第二批与每日自动更新
 
-第二批[部署与验收清单](../docs/MCP_BATCH2_PLAN_20261221.md)包含四个网站文件。盘中广度与当日收盘归档分开授权。v45 每次核对目标交易日的因子和日线文件内容，命中缓存前也检查同路径覆盖。只做收盘条件交集计数，不输出名单。
+[部署与验收清单](../docs/MCP_BATCH2_PLAN_20261221.md)含最新六件和原四件历史。v45 每次核对目标交易日的因子和日线文件，命中缓存时也检查原地覆盖。
 
-普通 ChatGPT 的常驻入口为 [financial_tools.py](tunnel/financial_tools.py)。已切换本机副本，注册 latest_check 对应的收盘回执及 rules 对应的规则说明。新副本仅在私有目录中 `real-permitted.json` 的已核准数据范围与 `real-enabled.json` 的启用范围同时满足时注册对应工具，沿用原有逐次身份确认与共享限流。两个文件均为本机运维专用，不能自行写入许可。无有效交集时沿用原归档核验。工具发现时不创建授权文件、不读取网站。网站侧开关和 Codex 本机工具清单分别管理。
+普通 ChatGPT 的常驻入口为 [financial_tools.py](tunnel/financial_tools.py)。在私有目录按 real-permitted 与 real-enabled 交集注册。Codex 经 launch_real.py 使用独立的 codex 两份清单。共用滚动限流及配套本人确认程序。工具发现不读取网站。
 
-V1 只覆盖全站矩阵的首批问题。生产网站已注册五条鉴权 GET。status 和 market 可用，收盘分支 archive 与全市场计数 screen_count 已启用。Mac 新增金融数值范围为空。共享 `v1.ENABLED` 仅在获得许可和部署批准时按范围发布，市场、板块、批量和收盘筛选分别为 `market`、`research`、`quotes`、`screen`，概念和指定 ETF 还需 `concept`、`etf`。V1 不注册历史及动态回踩接口。目录随本进程的注册清单生成，不证明远端可用。
+站内 status、market、research、quotes、screen、technical 均在鉴权后按范围可读。概念和盘中资金暂停，history 未注册。v1.ENABLED 为旧入口的兼容逻辑，不用全局开关替代个人清单。
 
 `freshness.py` 管理时效证据。V1 按上海交易日历选最近已收盘分区，盘中保留前收盘因子时点，通过批量工具独立核对现价。只读校验同日日线和 v45，分区更换自动失效。新分区缺失、断流、休市或数据不足时说明原因。沪深北股票和指定基金按代码区分。板块资金是内外盘净差乘价格的估算，只描述当前样本。日常无需用户记日期或手动刷新。详见[验收与回滚](../docs/MCP_P0_DEPLOY_PLAN_20261221.md)。
 
-**真实投研验收目标**见 [`docs/MCP_REAL_WORLD_ACCEPTANCE_TASK.md`](../docs/MCP_REAL_WORLD_ACCEPTANCE_TASK.md) 和 [能力—工具—接口—场景矩阵](../docs/MCP_DATA_CAPABILITY_AUDIT_20261221.md)。当前 `astock_real` 仍只有单股真实快照；全市场强弱、板块资金持续性、全市场筛选、ETF 多周期及完整复盘尚未通过新会话真实场景验收。本地 `research_preview.py` 与 `factor_screen_preview.py` 分别复用网站板块纯函数和已有 v45 因子缓存，`/api/mcp/research`、`/api/mcp/screen` 均已部署，前者关闭，后者只在网站限全市场计数，均未注册为真实数据工具。MOCK 单测通过不能代替真实授权、质量及生产负载验证。
+**真实投研验收目标**见[用户场景](../docs/MCP_REAL_WORLD_ACCEPTANCE_TASK.md)和[能力矩阵](../docs/MCP_DATA_CAPABILITY_AUDIT_20261221.md)。两端须以实际数据和模型分析分别验收。stock_study.py 仅用于单股收盘日周月、筹码和资金的站内隔离验证，不能用它绕过网络接口或本人确认。
 
 候选研究/筛选模块依赖网站环境的 pandas 与 pyarrow；其测试在 `tests/test_research_preview.py`、`tests/test_factor_screen_preview.py`，用网站 `.venv` 运行。轻量 `.venv-mcp` 只运行 `mcp_server/tests` 的协议/客户端测试，不为本地候选模块安装网站依赖。
 
@@ -72,9 +72,9 @@ V1 只覆盖全站矩阵的首批问题。生产网站已注册五条鉴权 GET�
 
 `get_data_capabilities` 只读取随服务打包的 `capabilities.json`，列出已开放工具和 P0–P3 尚未开放的能力，不访问生产或金融数据，也不启动 SSH。完整审计和待批准的接口设计见 `docs/MCP_DATA_CAPABILITY_AUDIT_20261221.md`。能力目录只把真实实现标为已开放；新增工具时须同步更新目录和测试。
 
-本项目的一般 A 股金融提问默认由客户端选择 `astock_real` 工具，并按需组合；无需在问题中指定 MCP 或工具名称。仅用户明确要求模拟测试时使用 `astock_mock`。当前真实工具只覆盖单股快照及能力目录；市场、ETF、资金流、指标、选股和历史数据未开放时须说明限制，不得用模拟值或网页数字静默补齐。用户明确要求外部来源时另行注明来源与口径。普通查询只读，不触发代码、配置或生产部署改动。
+本项目的一般 A 股金融提问默认由客户端选择 `astock_real` 工具，并按需组合；无需在问题中指定 MCP 或工具名称。仅用户明确要求模拟测试时使用 `astock_mock`。市场、ETF、资金流、指标、选股和历史数据未开放时须说明限制，不得用模拟值或网页数字静默补齐。用户明确要求外部来源时另行注明来源与口径。普通查询只读，不触发代码、配置或生产部署改动。
 
-真实行情可能在休市或断流时陈旧；`observed_at_utc` 是读取时间，`quote.ts` 是上游行情时间戳，两者不可混同。适配器提供 `quote_time_utc`、`snapshot_age_seconds` 和 `recent_within_5m`；超过五分钟或时间戳未知时，不得描述为实时。即使五分钟内，也仍需结合交易时段判断。返回 `available: false` 时不能编造价格。当前仅实现单只股票快照，市场概览和历史分析须逐个审查候选接口后再扩展。
+真实行情可能在休市或断流时陈旧；`observed_at_utc` 是读取时间，`quote.ts` 是上游行情时间戳，两者不可混同。适配器提供 `quote_time_utc`、`snapshot_age_seconds` 和 `recent_within_5m`；超过五分钟或时间戳未知时，不得描述为实时。即使五分钟内，也仍需结合交易时段判断。返回 `available: false` 时不能编造价格。
 
 现有 `.venv-mcp` 已含 `mcp==2.4.0`。需要在新环境复现时，可按 `requirements.txt` / `requirements-dev.txt` 安装；不要装到网站的 `.venv`。
 
@@ -85,6 +85,8 @@ codex mcp get astock_mock
 codex mcp add astock_real -- /绝对路径/astock-agent/.venv-mcp/bin/python /绝对路径/astock-agent/mcp_server/launch_real.py
 codex mcp get astock_real
 ```
+
+## 以下为早期开发与通道记录，现有范围以本页上方为准
 
 CLI 实测成功调用 MOCK、REAL 快照和静态能力目录工具。桌面端通常需在设置里重启 MCP 连接或新开会话后查看工具；当前会话无法直接操控桌面 app UI，因此桌面端实际调用仍待独立复核。真实快照依赖现有 SSH 免交互登录和本地 `.env` 中与网站匹配的 Web 凭据；任何一项失效都会返回错误，不会自动改用付费数据源。
 

@@ -4,6 +4,10 @@ import os
 if __package__:
     from . import prepare_mcp_batch2 as prior
 else:
+    # The documented isolated launcher (-I) does not include this directory.
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     import prepare_mcp_batch2 as prior
 
 BASE = {**prior.BASE, **prior.TARGET}

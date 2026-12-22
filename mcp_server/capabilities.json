@@ -1,5 +1,5 @@
 {
-  "catalog_version": "2026-12-22-dual-research",
+  "catalog_version": "2026-12-22-research-close",
   "scope": "astock_real local STDIO service; this catalog is metadata only",
   "enabled_tools": [
     {
@@ -20,7 +20,7 @@
       "coverage": "one 6-digit .SH/.SZ/.BJ code per call; ETF and index coverage unverified",
       "max_records": 1,
       "additional_data_cost": "no new subscription; reuses existing Web memory",
-      "authorization": "vendor permission for transfer to third-party AI remains to be confirmed",
+      "authorization": "Personal single-symbol questions only. Mixed sources possible. No scanning.",
       "limitations": "No per-row provenance or calendar proof. Unverified volume and amount units. Intraday metrics require a consistent fresh continuous-session sample."
     }
   ],
@@ -37,17 +37,17 @@
       "priority": "P0",
       "scope": "market",
       "capability": "Sample up/down/flat, rising fraction and coverage",
-      "source": "Web L1 snapshot",
+      "source": "Web L1 continuous session or checked website closing archives",
       "limits": "One aggregate, 5s cache, age <=300s and same date. No total-market guarantee or private rows.",
-      "reason": "Internal live route deployed. External breadth numbers require approval and live comparison. Closing archive numbers are separately gated."
+      "reason": "Authenticated live and completed close projections deployed. Client scopes and session evidence required."
     },
     {
       "priority": "P0",
       "scope": "research",
       "capability": "Top five sectors by mean change and rising fraction",
       "source": "Web L1 and cached sector membership",
-      "limits": "Industry: research, themes: concept. Minimum three samples per group. Estimated active flow requires flow. Snapshot only.",
-      "reason": "Live scopes deployed but disabled. Undeployed closed-session industry leaders, laggards and two-point estimates checked inside site. No valid theme mapping as of sampled close. AI permission pending."
+      "limits": "Up to five industries per ranking. Estimated tail changes use paired members and separate sample sizes.",
+      "reason": "Industry leaders, laggards and two-point closing estimates deployed. Concept membership and live flow off."
     },
     {
       "priority": "P0",
@@ -55,7 +55,7 @@
       "capability": "Batch quotes",
       "source": "Web L1",
       "limits": "Up to eight distinct symbols, row timestamps checked, ETF requires its own scope",
-      "reason": "Deployed but disabled. Historical stock sample matched daily close. Live timing, ETF coverage and external use unverified."
+      "reason": "Continuous trading only. Check per-symbol age, missing data and ETF availability before comparing."
     },
     {
       "scope": "technical",
@@ -63,15 +63,15 @@
       "capability": "Single-stock closed daily MA, MACD, BOLL, KDJ or last ten OHLC bars",
       "source": "Website daily cache, 65 consecutive sessions, unadjusted",
       "limits": "daily_indicators and daily_bars are separate scopes",
-      "reason": "Site package and external processing not approved. Cross-checked for one stock inside the site."
+      "reason": "Requires 65 consecutive sessions through the required close. No automatic fallback."
     },
     {
       "priority": "P0",
       "scope": "screen",
       "capability": "Closed-session v45 AND filters",
       "source": "Existing v45 Parquet",
-      "limits": "Website only, screen_count on a verified v45 closed partition. No candidates or intraday changes.",
-      "reason": "On-site count and top five order independently checked. Candidates and intraday observations are undeployed. AI use of counts, codes and observations must be reviewed separately."
+      "limits": "Count by default, opt-in up to five candidate codes and provisional MA20 comparisons.",
+      "reason": "Deployed. Client scope and the target day's completed v45 cache required. No cold rebuild."
     },
     {
       "priority": "P0",
@@ -86,7 +86,7 @@
     {
       "priority": "P1",
       "capability": "stock/ETF D-W-M K-line and batch MA/MACD/BOLL/KDJ",
-      "reason": "Undeployed daily study cross-checked on site for one A-share. 65 closed sessions, raw prices and indicators gated separately. No external transfer. ETF history, D/W/M batch outputs and intraday bars unavailable."
+      "reason": "Single-stock D/W/M, chip cost and historical flow checked on the site in isolation. Only daily stock bars and indicators are available via the deployed endpoint."
     },
     {
       "priority": "P2",
@@ -114,11 +114,16 @@
   ],
   "separate_channels": {
     "snapshot_date_shanghai": "2026-12-22",
-    "website": "Batch 2 deployed. Authenticated status, market with conditional close replay, and full-universe v45 count. Research, concepts, flows, batch quotes and ETFs off.",
+    "website": "Six authenticated routes. Market, industry, closing flow estimates, selected quotes, screens and daily studies. Concepts and live money flow disabled.",
     "mac_registered": {
-      "get_market_overview": "Latest completed session archive verification and timestamps only, never live quotes or breadth counts.",
-      "describe_screen_rules": "Six built-in v45 conditions only. No hits or candidate data."
+      "get_market_overview": "Sample breadth and optional same-session industry comparison including estimated net changes after close.",
+      "get_sector_rankings": "Top or bottom five industries. No concepts or intraday flow.",
+      "get_real_stock_snapshot": "Single stock only, may be stale.",
+      "get_batch_quotes": "1 to 8 including three allowlisted ETF codes in continuous trading.",
+      "screen_cached_stocks": "Six conditions. Counts, first five and provisional changes by scope.",
+      "get_stock_technical": "Unadjusted daily indicators or ten OHLC bars for one stock.",
+      "describe_screen_rules": "Six built-in rule definitions."
     },
-    "note": "Owner confirmed two plugin calls. No new ChatGPT research output enabled. Codex and ChatGPT share projection logic with independent permissions. The installed Mac copy is separate."
+    "note": "Release registry only. Runtime permissions, cached client discovery, owner confirmation, availability and successful conversation are separate. Consult latest handoff."
   }
 }

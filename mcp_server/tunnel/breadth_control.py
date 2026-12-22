@@ -56,6 +56,7 @@ def confirm(binary, *, offline=False, archive_check=False, purpose=None, codex=F
         action = "--test" if offline else ("--archive-check" if archive_check else "--once")
         if purpose is not None:
             action = {"single":"--single", "sector": "--sector", "quotes":"--quotes", "count":"--count", "breadth":"--once",
+                      "overview_close":"--overview-close", "overview_industry":"--overview-industry",
                       "candidates":"--candidates", "changes":"--changes",
                       "daily_indicators":"--indicators", "daily_bars":"--bars", "daily_both":"--daily",
                       "latest_check":"--latest-check", "rules":"--rules"}[purpose]

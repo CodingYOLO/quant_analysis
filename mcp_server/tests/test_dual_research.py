@@ -326,3 +326,90 @@ assert 'mcp_server.catalog' not in sys.modules
 """
         subprocess.run([sys.executable,"-I","-B","-c",check], cwd=folder, timeout=15, check=True,
                        env={"HOME": folder,"PATH":"/usr/bin:/bin"})
+
+
+def close_inputs(env):
+    env.now = NOW.replace(hour=17)
+    day = env.now.date().isoformat()
+    stamp = env.now.replace(hour=15,minute=0,second=2,microsecond=0)
+    common = dict(source="Web closed session v1",data_kind="REAL",live=False,
+                  trade_date=day,required_day=day.replace("-",""),as_of=stamp.isoformat(),
+                  query_time=env.now.isoformat(),today_open=True)
+    summary = dict(common,scopes=["last_breadth"],archive=dict(
+        schema="web_close_replay_v1",data_kind="REAL",session="after_close",trade_date=day,
+        as_of="15:00:02",saved_at="15:00:09",live=False,total=1000,up=200,down=790,flat=10))
+    groups = [dict(industry="MOCK甲",n=5,up_ratio=.4,avg_pct=2,coverage_ratio=.9,other=SECRET),
+              dict(industry="MOCK乙",n=4,up_ratio=.75,avg_pct=1,coverage_ratio=1)]
+    sectors = dict(common,scopes=["close_flow","close_industry"],rankings={"industry_strength":groups},
+                   rotation=dict(base_at=stamp.replace(hour=14,minute=30).isoformat(),groups=1,pairs=4,
+                       increases=[dict(industry="MOCK甲",n=4,start_yi=-3,end_yi=-1,delta_yi=2)],
+                       decreases=[]))
+    env.api.last_close = lambda: summary
+    env.api.research = lambda scopes: sectors
+    return sectors
+
+
+CONTEXT = {"last_breadth","close_industry","close_flow","overview_context"}
+
+
+@pytest.mark.parametrize("client", ["codex","chatgpt"])
+def test_one_prompt_for_verified_close_with_industry_and_signed_tail_changes(client,env,desktop,tmp_path):
+    close_inputs(env)
+    env.grant(CONTEXT)
+    grant(tmp_path,CONTEXT)
+    server = desktop() if client=="codex" else svc.build_service()
+    result = answer(server,"get_market_overview")
+    assert env.approvals[0]["purpose"]=="overview_close" and len(env.approvals)==1
+    context = result["industry_context"]
+    assert context["ranked_groups_shown"]==2 and context["majority_advancing_groups"]==1
+    a,b = context["leaders"]
+    assert not a["majority_up"] and a["up"]==2 and a["vs_market_percentage_points"]==20
+    assert a["tail_change_yi"]==2 and a["tail_end_yi"]==-1 and a["tail_n"]==4
+    assert "tail_change_yi" not in b and b["majority_up"] and SECRET not in str(result)
+
+
+@pytest.mark.parametrize("failure",["denied","revoke","time","ratio","timeout","disabled","unavailable"])
+def test_context_never_leaks_on_invalid_secondary_or_changed_consent(failure,env):
+    data = close_inputs(env)
+    env.grant(CONTEXT if failure!="disabled" else CONTEXT-{"overview_context"})
+    server=svc.build_service()
+    seen=[]
+    def fetch(scopes):
+        seen.append(scopes)
+        if failure=="revoke":
+            env.grant(CONTEXT-{"close_flow"})
+        if failure=="timeout":
+            raise TimeoutError(SECRET)
+        return data
+    env.api.research=fetch
+    if failure=="denied":
+        env.decision=False
+    if failure=="time":
+        data["as_of"] = data["as_of"].replace("15:00:02","15:00:09")
+    if failure=="ratio":
+        data["rankings"]["industry_strength"][0]["up_ratio"]=.345
+    if failure=="unavailable":
+        data["data_kind"]="MOCK"
+    if failure in {"denied","revoke"}:
+        with pytest.raises(ToolError):
+            answer(server,"get_market_overview")
+        assert len(seen)==int(failure=="revoke")
+        return
+    result=answer(server,"get_market_overview")
+    assert result["up"]==200 and SECRET not in str(result) and "MOCK甲" not in str(result)
+    if failure=="disabled":
+        assert not seen and "industry_context" not in result
+    else:
+        assert result["industry_context"]["available"] is False and len(seen)==1
+
+
+def test_live_joint_request_rechecks_lag_and_does_not_include_overnight_flows(env):
+    env.grant({"market","research","overview_context","close_industry","close_flow"})
+    server=svc.build_service()
+    result=answer(server,"get_market_overview")
+    assert result["industry_context"]["tail_estimates"] is None
+    assert result["industry_context"]["leaders"][0]["up"]==3
+    assert env.approvals==[{"purpose":"overview_industry"}]
+    env.now += timedelta(seconds=5)
+    env.api.research=lambda scopes:dict(sector(),sample_at_epoch=NOW.timestamp()-12)
+    assert not answer(server,"get_market_overview")["industry_context"]["available"]
