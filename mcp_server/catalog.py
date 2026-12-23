@@ -60,6 +60,11 @@ def codex_capabilities(scopes) -> dict:
         _, name, limits = condition
         catalog["enabled_tools"].append(dict(name=name, data=item["capability"], source=item["source"],
                                              limits=limits, approval="Mac read-only owner session"))
+    from mcp_server import v2_tools
+    for name, kind in v2_tools.TOOLS.items():
+        if v2_tools.visible(name,scopes):
+            catalog["enabled_tools"].append(dict(name=name,data=kind,source="Web closed cache",
+                limits=v2_tools.parts(scopes) if kind=="study" else "closed sessions only"))
     catalog["not_enabled"] = pending
     catalog["v1_scopes"] = sorted(scopes)
     return catalog

@@ -1,5 +1,9 @@
 # astock-agent 本地 MCP
 
+### V2 集中候选
+
+见[发布清单](../docs/MCP_V2_RELEASE.md)。五项新查询共用原身份会话、独立清单与只读映射，不随代码检出开启。网站环境运行 tests/test_mcp_v2.py，MCP 环境运行 mcp_server/tests/test_v2_tools.py。v2_fields.json 仅由网站预设和字段定义导出，无行情记录。变更须用 v2_screen.dictionary() 比对，禁止直接从网页执行脚本。保留老版筛选和技术工具。
+
 ### 2026-12-23 研究输出
 
 两个入口在既有授权内增加市场涨跌差、行业内参与度对照、资金增减与正负、筛选覆盖和可比时点检查。单股同时请求 bars 和 indicators 时用十根未复权日线回算 MA5、MA10，观察前九根价格范围，不能由此判断周月共振。见[覆盖与实测](../docs/MCP_V2_COVERAGE.md)。

@@ -1,5 +1,13 @@
 {
-  "catalog_version": "2026-12-23-v2-evidence",
+  "catalog_version": "2026-12-23-v2-candidates",
+  "v2_release_candidates": {
+    "state": "Offline only until website release, separate receiver scopes and real acceptance",
+    "compare_closed_industries": "Two consecutive completed close leader lists, no skipping gaps",
+    "get_tail_distribution": "All paired industry counts and at most one negative counterexample",
+    "get_closed_turnover": "Six Shanghai and Shenzhen stock close samples. No Beijing component.",
+    "screen_v45": "187 website conditions, 78 custom fields and 31 presets, exact industry, at most five codes",
+    "study_stock_structure": "Closed daily, weekly and monthly periods. Chip cost and flow require separate scopes."
+  },
   "research_evidence": "Existing grants only. Compare participation against market breadth, distinguish flow sign from change, report screening denominators, cross-check MA5/10 with unadjusted daily bars when both are permitted.",
   "owner_session": "First protected request uses Mac owner authentication. Default 480 minutes, configurable 30/60/240/480. Separate channel grants. Lock, logout, service restart, expiry or revocation invalidates access.",
   "scope": "astock_real local STDIO service; this catalog is metadata only",

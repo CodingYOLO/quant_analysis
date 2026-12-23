@@ -1,0 +1,611 @@
+{
+  "fields": {
+    "accum_score": "🐌吸筹评分",
+    "act_peak": "活跃度峰值",
+    "act_rank": "活跃度排名(当前)",
+    "act_recover": "人气回升位",
+    "act_trough": "活跃度谷值",
+    "amount_100m": "成交额(亿)",
+    "amp20": "近20日均振幅%",
+    "amp_contract": "振幅收敛比",
+    "amp_contract60": "📍横盘收敛比(<1=在收敛)",
+    "amplitude": "振幅%",
+    "box_age": "横盘天数(箱龄)",
+    "box_width60": "📍箱体宽度%",
+    "circ_mv_100m": "流通市值(亿)",
+    "comment_score": "千评得分",
+    "consec_inflow": "连续净流入天数",
+    "debt_to_assets": "资产负债率%",
+    "down_excess": "跌时跑赢%(抗跌)",
+    "dt_netprofit_yoy": "🐂扣非净利同比%(最新财报)",
+    "dtnp_cagr3": "⭐扣非3年复合增速%",
+    "dtnp_yoy_3y_min": "⭐近3年扣非增速最小值%",
+    "dtnp_yoy_pos": "🐂扣非同比%(仅本期盈利股)",
+    "dv_ratio": "💰股息率%",
+    "elg_net": "超大单(亿)",
+    "forecast_chg": "预告净利变动%",
+    "fund_pulse_ratio": "资金脉冲集中度",
+    "fund_recent2d": "近2日资金(亿)",
+    "goodwill_ratio": "🛡商誉占净资产%",
+    "grossprofit_margin": "🐂毛利率%(最新财报)",
+    "inflow_days_10": "主力净流入天数(近10)",
+    "inst_net_yi": "龙虎榜机构净买(亿)",
+    "institution_pct": "机构参与度%",
+    "lead_resist": "🐲领涨抗跌分(近20日)",
+    "lead_resist_mid": "领涨抗跌分(中期55日)",
+    "limit_ups_60d": "近60日涨停数",
+    "ma20_slope": "MA20斜率%",
+    "main_net_3d": "主力近3日(亿)",
+    "main_net_amount": "主力净流入(亿)",
+    "max_consec_limit": "最高连板",
+    "near_high": "距60日高(→1贴箱顶)",
+    "netprofit_yoy": "净利同比%",
+    "np_yoy_pos": "🐂净利同比%(仅本期盈利股)",
+    "obv_div": "OBV背离(量比价·%)",
+    "obv_slope": "OBV斜率(吸筹强度)",
+    "off_high250": "📍距年内高点%",
+    "or_cagr3": "⭐营收3年复合增速%",
+    "or_yoy": "🐂营收同比%(最新财报)",
+    "or_yoy_3y_min": "⭐近3年营收同比最小值%(年报)",
+    "pb": "市净率PB",
+    "pct_chg": "当日涨跌%",
+    "pe_pct": "💰PE历史分位%(近4年·越低越低估)",
+    "pe_ttm": "市盈率PE",
+    "peg": "💰PEG(粗略近似·仅5-70%稳增股)",
+    "popularity_rank": "人气排名",
+    "pos250": "📍年内位置%(0=年内最低)",
+    "ps_ttm": "💰市销率PS",
+    "recv_inv_yoy": "🛡应收+存货同比增速%",
+    "rel1d": "近1日跑赢大盘%(噪音大)",
+    "rel3d": "⚡近3日跑赢大盘%",
+    "rel5d": "⚡近5日跑赢大盘%(启动)",
+    "ret20": "近20日涨幅%",
+    "ret5": "近5日涨幅%",
+    "roe": "ROE%",
+    "roe_yr": "🐂ROE%(年报口径·非单季)",
+    "rps120": "RPS120",
+    "rps50": "RPS50",
+    "rps_combo": "RPS综合",
+    "rsi14": "RSI",
+    "sector_inflow_days": "板块流入天数(近10)",
+    "squeeze_pctile": "蓄势收窄分位",
+    "temp3": "🌡温度(0冷100热·自身节奏分位)",
+    "total_mv_100m": "总市值(亿)",
+    "turnover_rate": "换手率%",
+    "up_down_vol": "量价配合(涨量/跌量)",
+    "up_excess": "涨时跑赢%",
+    "vol5_vol20": "量能比5/20日",
+    "volume_ratio": "量比",
+    "vwap_dev": "VWAP偏离%",
+    "youzi_relay_days": "游资接力天数"
+  },
+  "keys": {
+    "above_ma10": "站上MA10",
+    "above_ma120": "站上半年线MA120",
+    "above_ma144": "站上MA144",
+    "above_ma20": "站上MA20(机构生命线)",
+    "above_ma250": "站上年线MA250⭐",
+    "above_ma5": "站上MA5",
+    "above_ma60": "站上MA60",
+    "above_ma90": "站上MA90",
+    "accum_contract": "振幅收敛(锁筹·近<前)",
+    "accum_fund3d": "主力近3日净流入(大单估算·弱)",
+    "accum_hidden": "隐蔽(近20日无大涨/涨停)",
+    "accum_low_amp": "低波动(近20日均振幅≤5.5%)",
+    "accum_ma20_up": "MA20斜率向上",
+    "accum_quiet_vol": "温和放量(5/20日量比1.2~2.5)",
+    "accum_score60": "吸筹评分≥60",
+    "accum_slow_rise": "缓慢走高(近20日3~25%)",
+    "accum_volprice": "量价配合(涨放量·跌缩量)",
+    "act_recover10": "人气刚拐头回升(≥10位)",
+    "act_recover50": "人气拐头回升≥50位(趋势明确)",
+    "act_recover_ok": "回升50-200位(明确但不追高·甜蜜点)",
+    "act_top800": "🔥股性活跃(人气榜前800)",
+    "act_was_hot": "曾进活跃Top100(峰值·曾是焦点)",
+    "act_washed": "洗盘跌到300-800名(谷值·弱手清出)",
+    "amount_ge1": "成交额≥1亿",
+    "amt_ge5kw": "💧流动性底线(日成交额≥5000万·低于此大资金进出困难)",
+    "box20_narrow": "🤫横盘整理(20日箱体≤15%)",
+    "box_aged": "横盘≥20日(箱龄·横有多长竖有多高)",
+    "box_near_high": "临近箱顶(现价≥60日高95%·新高动量)",
+    "box_no_ut": "🛡无假突破UT(突破后跌回箱内=剔除)",
+    "bull_debt60": "🐂资产负债率≤60%(财务稳健)",
+    "bull_dtnp_cagr20": "🐂扣非净利3年复合≥20%(允许单年波动·看总斜率·需四年均盈利)",
+    "bull_dtnp_yoy20": "🐂扣非净利同比≥20%(去非经常性·真主业增速·已剔除仍亏损股)",
+    "bull_gpm40": "🐂毛利率≥40%(定价权直接证据)",
+    "bull_growth3y20": "⭐连续3年营收+扣非双≥20%(年报口径·真成长·排除一年爆发)",
+    "bull_mv_50_300": "🐂总市值50-300亿(十倍股起点体格)",
+    "bull_np_yoy20": "🐂净利同比≥20%(已剔除仍亏损股)",
+    "bull_or3y_min15": "🐂近3年营收每年≥15%(增长不断档·年报口径)",
+    "bull_or_yoy20": "🐂营收同比≥20%(成长第一证据·较难造假)",
+    "bull_profitable": "🐂本期扣非净利为正(排除『亏损收窄』伪增长)",
+    "bull_roe15": "🐂ROE≥15%(牛股共同基因·**年报口径**·原用单季ROE门槛失真已修)",
+    "chg_ge3": "🔥今日大阳(涨≥3%)",
+    "chg_ge5": "🚦今日大涨≥5%(启动确认)",
+    "chip_conc_tight": "🧲筹码高度集中(90分位成本区间≤25%)",
+    "chip_converging": "🧲筹码在收敛(集中度较20日前变小·有人在收货)",
+    "chip_cost_up": "🧲筹码重心上移(平均成本较20日前抬高·主力抬价吸筹)",
+    "circ_ge100": "流通市值≥100亿",
+    "circ_le50": "流通市值≤50亿",
+    "comment_ge80": "千评得分≥80",
+    "consec_inflow3": "主力连续净流入≥3天(估算·真持续)",
+    "demon_board2": "有过连板(≥2连板)",
+    "demon_gene2": "连板基因·近60日涨停≥2次",
+    "demon_hot_turn": "高换手≥7%(情绪活跃)",
+    "demon_lowprice": "低价≤15元(可选偏好·非必须)",
+    "demon_lu_today": "今日涨停(点火)",
+    "demon_midfloat": "中小流通≤150亿(可选·剔超大盘)",
+    "demon_small_float": "小流通≤50亿(可选·偏好微盘妖)",
+    "demon_volup": "放量·量比≥2",
+    "demon_youzi_any": "🔥近期有游资进场(≥1日)",
+    "demon_youzi_relay": "🔥有游资接力(近20日≥2日)",
+    "dip_leader": "龙头体格·流通≥100亿",
+    "dip_liquid": "成交活跃·额≥3亿",
+    "dip_oversold5": "近5日超跌(≤-5%)",
+    "dip_rsi": "RSI回落(≤45)",
+    "dip_strong": "前期强势(RPS120≥70)",
+    "dip_trend_ok": "趋势未破·站上MA60(防接刀)",
+    "down_resist": "抗跌·跌时跑赢大盘(逆涨/少亏≥0)",
+    "dry_before10": "🤫近10日有极度缩量日(量≤0.4×20日均·⚠️回测:前置增量≈0)",
+    "earn_chg100": "预告净利翻倍(≥100%)",
+    "earn_chg30": "预告净利增≥30%",
+    "earn_good": "业绩预喜(预增/扭亏/略增)",
+    "earn_h1": "有中报预告(二季度催化)",
+    "elg_inflow": "超大单净流入>0",
+    "ema_bull": "EMA14>EMA26(多头)",
+    "first_surge_setup": "🚦启动前置(40日窄箱≤25%·箱内下半·前20日安静·昨日视角)",
+    "flow_consec3": "主力连续净流入≥3天(估算·持续吸筹)",
+    "flow_days6": "近10日净流入≥6天(估算·反复吸筹)",
+    "flow_in_today": "今日主力净流入>0(估算·资金在进)",
+    "flow_lag5": "5日滞涨(涨幅≤3%·价未被推动)",
+    "flow_price_flat": "今日价没涨(≤0%·资金进价没动)",
+    "fund_no_pulse": "剔除假流入(脉冲后退潮·估算)",
+    "fund_sustained": "真·持续吸筹(非脉冲·近期未退潮·估算)",
+    "holder_down": "🧲股东户数减少≥3%(最新一期vs上期·筹码向少数人集中)",
+    "holder_down2": "🧲户数连续2期以上减少(持续集中·季度慢变量)",
+    "holder_fresh": "🧲户数数据新鲜(≤45天·含互动易/自愿披露·非只看季报)",
+    "ignite_vr2": "🔥今日放量点火(量≥2×前20日均)",
+    "ind_mom_top30": "行业20日动量前30%(共振·补测唯一各年不亏的切法)",
+    "inst_ge50": "机构参与度≥50%",
+    "kdj_gold": "KDJ金叉(低位)",
+    "lead_resist_durable": "🐲持续龙头(中期55日·超额分≥15·近期+中期都强)",
+    "lead_resist_strong": "🐲领涨抗跌·龙头(近20日·超额分≥10)",
+    "limit_up": "今日涨停",
+    "long_lower": "长下影线(承接)",
+    "long_upper": "长上影线(抛压)",
+    "ma20_up": "MA20拐头向上",
+    "ma250_up": "年线向上(牛熊确认)",
+    "ma60_up": "MA60拐头向上(中期趋势确立·主升浪)",
+    "ma_bull_full": "均线多头排列(5>10>20>60)",
+    "ma_bunch6": "均线粘合(MA5/10/20/60簇宽≤6%·蓄势)",
+    "ma_pierce": "🗡一阳穿多线(均线粘合≤6%·昨收簇下·今收全穿·涨≥4%·量≥1.5×20日均)",
+    "macd_bdiv": "📉MACD底背离(近40日价新低·DIF低点抬高·近5日内形成)",
+    "macd_gold": "MACD金叉",
+    "main_inflow": "主力净流入>0",
+    "mv_50_200": "总市值50-200亿",
+    "mv_ge500": "总市值≥500亿",
+    "narrow_box60": "窄箱体(60日区间≤25%)",
+    "off_high30": "距年内高点≥30%(深跌)",
+    "off_high50": "距年内高点≥50%(腰斩)",
+    "only_leader": "🏆只看板块龙头(行业内前2)",
+    "pat_big_yang_volume": "放量大阳线(≥6%)",
+    "pat_break5_recover": "破五反五(跌破MA5又收回)",
+    "pat_break5_recover_vol": "破五反五·放量反抽(量比≥1.5)",
+    "pat_breakout_high_20": "放量突破20日新高",
+    "pat_first_above_ma10": "首次站上MA10",
+    "pat_gap_breakout": "跳空突破缺口(放量2倍·平台边缘)",
+    "pat_ma5_cross_ma10": "MA5上穿MA10(短线金叉)",
+    "pat_ma_bull_stack": "均线多头排列",
+    "pat_ma_glue": "均线粘合(MA5/10/20间距<2%·蓄能待发)",
+    "pat_ma_second_cross": "二次金叉(MA5二次上穿MA10·洗盘后)",
+    "pat_ma_short_bull": "短期多头(MA5>MA10>MA20)",
+    "pat_macd_gold_above_zero": "MACD零轴上金叉",
+    "pat_platform_breakout": "平台突破",
+    "pat_platform_breakout_long": "长平台突破(≈2月长底·放量)",
+    "pat_rsi_oversold_recover": "RSI超卖回升(<30上穿)",
+    "pat_shrink_pullback_ma10": "缩量回踩MA10企稳",
+    "pat_shrink_pullback_ma20": "缩量回踩MA20企稳",
+    "pat_vol_price_surge": "量价齐升",
+    "pat_yin_reclaim": "阴线反包(放量大阴后次日实体反包)",
+    "pb_le3": "市净率0~3",
+    "pe_le30": "市盈率0~30(剔亏损)",
+    "popular_top500": "人气排名前500",
+    "pos_high60": "年内高位(位置≥60%·⭐回测中唯一正超额区间)",
+    "pos_le60": "年内中低位(位置≤60%·从低位区起来)",
+    "pos_low20": "年内极低位(位置≤20%)",
+    "pos_low30": "年内低位(位置≤30%)",
+    "pos_mid": "年内中位(30~60%)",
+    "rel3d_hi": "⚡近3日跑赢大盘≥3点(更敏感·刚启动)",
+    "rel5d_hi": "⚡近5日跑赢大盘≥5点(启动敏感·刚领涨)",
+    "repeat_inflow6": "主力反复净流入(近10日≥6天·估算)",
+    "reso_grow": "③基本面·净利同比>0(增长)",
+    "reso_money": "②龙虎榜机构真钱净买>0(唯一真机构钱)",
+    "reso_roe8": "③基本面·ROE≥8%",
+    "reso_sector": "①板块强势(自上而下·行业RPS中位≥55)",
+    "ret20_5_40": "已启动·初中段(近20日涨5~40%)",
+    "ret20_le15": "还没大涨(近20日涨幅≤15%)",
+    "risk_debt70": "🛡排雷·资产负债率≤70%",
+    "risk_goodwill30": "🛡排雷·商誉≤净资产30%(防商誉减值暴雷)",
+    "risk_no_bigcashdebt": "🛡排雷·非大存大贷(疑似造假信号·启发式需核实)",
+    "risk_no_recvbloat": "🛡排雷·应收存货未虚增(增速未超营收30pp·防赊账/滞销暴雷)",
+    "risk_not_huge_loss": "🛡排雷·净利同比≥-50%(非断崖)",
+    "risk_not_st": "🛡排雷·排除ST/*ST",
+    "risk_pos_equity": "🛡排雷·净资产为正(PB>0)",
+    "roe_ge5": "③基本面·ROE≥5%(质量·🟢IC验证稳健正)",
+    "rps120_ge70": "RPS120≥70",
+    "rps50_ge70": "RPS50≥70",
+    "rps_ge80": "RPS综合≥80",
+    "rsi_oversold": "RSI超卖(<30)",
+    "rsi_strong": "RSI强势(50-70)",
+    "sector_inflow5": "板块资金偏持续流入(近10日≥5天·估算)",
+    "sector_strong": "板块走强(行业RPS中位≥55)",
+    "squeeze60": "横盘蓄势(近60日振幅<前60日·收敛≤0.85)",
+    "stable_above_ma20": "稳站20日线(近5日·机构生命线)",
+    "surge_vr25": "🚦今日放量(量/前20日均量≥2.5·回测口径)",
+    "surge_within3": "🚦启动1~3根红K内(启动日=窄箱安静+涨≥5%放量·其后连红)",
+    "td_buy9": "TD神奇九转(买入9)",
+    "temp3_cold": "🌡超跌区(3日节奏冷于自身一年90%时刻·⚠️23/26年为负·事实标注非抄底信号)",
+    "temp3_hot": "🌡超涨区(前瞻T+20 -1.3%·大涨别追·可用于反向排除)",
+    "turnover_ge3": "换手率≥3%",
+    "turnover_lt1": "换手率<1%(低)",
+    "up_excess_hi": "领涨·近期涨时跑赢大盘≥8点",
+    "val_dv3": "💰股息率≥3%(红利·熊市底部锚)",
+    "val_pe_pct_low": "💰PE处历史低估区(≤30%分位·跟自己近4年比·需≥2年PE史)",
+    "val_peg_le12": "💰PEG≤1.2(彼得林奇标尺·粗略近似=PE/净利同比·仅5-70%稳增股·扭亏/低基数不算)",
+    "val_ps_le10": "💰市销率PS≤10",
+    "vol20_ge2": "量比≥2(vs20日均量·主升浪放量)",
+    "vol_ratio_ge15": "量比≥1.5",
+    "vol_regime2": "⚡量能上台阶(近5日均量≥2×前60日·态势非脉冲)",
+    "vol_regime_fresh": "⚡刚上台阶≤5天(异动初期·越早越低位)",
+    "vwap_low": "VWAP低吸回踩(±3%)",
+    "winner_hi": "💠筹码干净(获利盘≥70%·中登口径·上方套牢薄·描述维度非alpha)",
+    "wy_bottom_div": "OBV强于价(底背离·量比价强)",
+    "wy_no_dt": "🛡无双顶破位(风险过滤·跌破颈线剔除)",
+    "wy_no_topdiv": "🛡无顶背离(价涨OBV不跟=剔除)",
+    "wy_obv_up": "OBV上行(价平量增·吸筹签名·涨停量已剔)",
+    "wy_phase_accum": "阶段=吸筹候选(蓄势收窄+OBV上行)",
+    "wy_phase_sos": "阶段=SOS突破(放量破60日高·稳健点·回测已验证)",
+    "wy_phase_spring": "阶段=Spring(假破位缩量承接·早埋点)",
+    "wy_squeeze": "蓄势收窄(ATR/价250日分位≤30%·横有多长)"
+  },
+  "presets": {
+    "accum": {
+      "keys": [
+        "above_ma20",
+        "accum_quiet_vol",
+        "accum_volprice",
+        "accum_slow_rise",
+        "accum_hidden"
+      ],
+      "label": "慢牛吸筹（主力悄悄进）",
+      "order": "accum_score"
+    },
+    "bottom": {
+      "keys": [
+        "pos_low30",
+        "squeeze60",
+        "narrow_box60",
+        "accum_quiet_vol",
+        "risk_not_st"
+      ],
+      "label": "🔍 底部横盘·温和放量（看图筛选用·回测无超额·非信号）",
+      "order": "box_width60"
+    },
+    "break5": {
+      "keys": [
+        "pat_break5_recover_vol",
+        "rps120_ge70",
+        "above_ma20",
+        "sector_strong",
+        "risk_not_st"
+      ],
+      "label": "🔄 破五反五·放量真反抽（高质量）",
+      "order": "rps120"
+    },
+    "bull": {
+      "keys": [
+        "bull_or_yoy20",
+        "bull_np_yoy20",
+        "bull_dtnp_yoy20",
+        "bull_roe15",
+        "bull_gpm40",
+        "bull_debt60",
+        "risk_not_st",
+        "risk_goodwill30",
+        "risk_no_bigcashdebt",
+        "above_ma20"
+      ],
+      "label": "🐂 牛股画像·基本面质量（营收/净利≥20%·ROE≥15%·毛利≥40%·负债≤60%·据《估值实战》文档）",
+      "order": "rps120"
+    },
+    "chipbuild": {
+      "keys": [
+        "holder_down",
+        "chip_converging",
+        "demon_midfloat",
+        "act_top800",
+        "ind_mom_top30",
+        "risk_not_st",
+        "risk_pos_equity",
+        "risk_debt70"
+      ],
+      "label": "🧲 主力建仓·筹码收敛（描述档·户数增量≈0）",
+      "order": "comment_score"
+    },
+    "demon": {
+      "keys": [
+        "risk_not_st",
+        "risk_pos_equity",
+        "risk_debt70",
+        "demon_gene2",
+        "demon_volup"
+      ],
+      "label": "🔥 妖股启动（排雷版）",
+      "order": "limit_ups_60d"
+    },
+    "derisk": {
+      "keys": [
+        "risk_not_st",
+        "risk_pos_equity",
+        "risk_debt70",
+        "risk_not_huge_loss",
+        "risk_goodwill30",
+        "risk_no_bigcashdebt",
+        "risk_no_recvbloat"
+      ],
+      "label": "🛡 财务排雷体检（一票否决全打包：ST/负债/商誉/大存大贷·排雷比选股更重要）",
+      "order": "circ_mv_100m"
+    },
+    "dip": {
+      "keys": [
+        "dip_strong",
+        "dip_oversold5",
+        "dip_trend_ok",
+        "dip_leader",
+        "risk_not_st",
+        "risk_pos_equity"
+      ],
+      "label": "💎 强势龙头·超跌低吸",
+      "order": "rps120"
+    },
+    "dryignite": {
+      "keys": [
+        "box20_narrow",
+        "dry_before10",
+        "ignite_vr2",
+        "risk_not_st"
+      ],
+      "label": "🤫 缩量横盘→放量点火（看图筛选用·缩量前置增量≈0·非信号）",
+      "order": "surge_vr20"
+    },
+    "earn": {
+      "keys": [
+        "earn_h1",
+        "earn_good",
+        "risk_not_st"
+      ],
+      "label": "📈 二季度业绩预增",
+      "order": "forecast_chg"
+    },
+    "firstsurge": {
+      "keys": [
+        "surge_within3",
+        "ind_mom_top30",
+        "risk_not_st"
+      ],
+      "label": "🚦 首次放量启动·1~3根红K内（看图筛选用·回测无超额·非信号）",
+      "order": "surge_vr20"
+    },
+    "flow": {
+      "keys": [
+        "flow_consec3",
+        "flow_lag5",
+        "above_ma20",
+        "risk_not_st"
+      ],
+      "label": "🌊 资金暗流·吸筹埋伏（资金进+价没涨）",
+      "order": "consec_inflow"
+    },
+    "gap": {
+      "keys": [
+        "pat_gap_breakout",
+        "risk_not_st"
+      ],
+      "label": "🪂 跳空突破缺口（放量2倍·平台边缘·稀有）",
+      "order": "rps120"
+    },
+    "glue": {
+      "keys": [
+        "pat_ma_glue",
+        "above_ma20",
+        "risk_not_st"
+      ],
+      "label": "🧬 均线粘合蓄能（MA5/10/20间距<2%·埋伏待发）",
+      "order": "consec_inflow"
+    },
+    "growth3y": {
+      "keys": [
+        "bull_growth3y20",
+        "bull_roe15",
+        "bull_debt60",
+        "risk_not_st",
+        "risk_goodwill30",
+        "risk_no_bigcashdebt",
+        "above_ma20"
+      ],
+      "label": "⭐ 连续3年高成长（年报口径·营收+扣非每年≥20%·排除\"一年爆发\"伪成长）",
+      "order": "or_cagr3"
+    },
+    "hotrev": {
+      "keys": [
+        "act_was_hot",
+        "act_washed",
+        "act_recover_ok",
+        "above_ma20",
+        "risk_not_st"
+      ],
+      "label": "🔥 人气反转埋伏（曾火→洗盘→回升）",
+      "order": "act_recover"
+    },
+    "ma20life": {
+      "keys": [
+        "stable_above_ma20",
+        "ma20_up",
+        "rps120_ge70",
+        "risk_not_st"
+      ],
+      "label": "🛡️ 机构生命线·稳站20日线",
+      "order": "rps120"
+    },
+    "mainrise": {
+      "keys": [
+        "ma60_up",
+        "rsi_strong",
+        "consec_inflow3",
+        "sector_strong",
+        "above_ma20",
+        "risk_not_st"
+      ],
+      "label": "🚀 强势主升浪·趋势确立（回测优选·MA60向上+RSI强+资金+板块·追趋势非追突破）",
+      "order": "rps120"
+    },
+    "mapierce": {
+      "keys": [
+        "ma_pierce",
+        "risk_not_st"
+      ],
+      "label": "🗡 一阳穿多线·震荡后放量全穿（看图筛选用·回测无超额·非信号）",
+      "order": "volume_ratio"
+    },
+    "qualfund": {
+      "keys": [
+        "roe_ge5",
+        "consec_inflow3",
+        "accum_fund3d",
+        "above_ma20",
+        "risk_not_st"
+      ],
+      "label": "💎 质量资金共振（因子归因验证·稳健正alpha：ROE+资金持续+千评）",
+      "order": "comment_score"
+    },
+    "repeat": {
+      "keys": [
+        "fund_sustained",
+        "sector_inflow5",
+        "above_ma20",
+        "risk_not_st"
+      ],
+      "label": "💰 资金反复吸筹·潜伏（多日净流入）",
+      "order": "inflow_days_10"
+    },
+    "reso": {
+      "keys": [
+        "reso_sector",
+        "reso_money",
+        "above_ma20",
+        "risk_not_st"
+      ],
+      "label": "🎯 多维共振·高确定性",
+      "order": "rps120"
+    },
+    "rsidiv": {
+      "keys": [
+        "demon_gene2",
+        "act_top800",
+        "amt_ge5kw",
+        "rsi_oversold",
+        "risk_not_st",
+        "risk_pos_equity",
+        "risk_debt70"
+      ],
+      "label": "📉 活跃优质×RSI实时超卖（参考档 +1.68%·23/26年负·底背离经回测为减分项已剔除）",
+      "order": "rsi14"
+    },
+    "secross": {
+      "keys": [
+        "pat_ma_second_cross",
+        "above_ma20",
+        "risk_not_st"
+      ],
+      "label": "🔄 二次金叉启动（洗盘后真启动·比首次可靠）",
+      "order": "rps120"
+    },
+    "smallactive": {
+      "keys": [
+        "demon_midfloat",
+        "demon_gene2",
+        "ind_mom_top30",
+        "amt_ge5kw",
+        "risk_not_st",
+        "risk_pos_equity",
+        "risk_debt70"
+      ],
+      "label": "🎈 小盘活跃+板块景气（描述档·四年全正）",
+      "order": "comment_score"
+    },
+    "surgeon": {
+      "keys": [
+        "vol_regime2",
+        "pos_le60",
+        "ret20_5_40",
+        "risk_not_st"
+      ],
+      "label": "🚦 放量启动·已在途中（宽松版·低位起量初中段·看图用·未回测）",
+      "order": "vol_regime"
+    },
+    "trendpull": {
+      "keys": [
+        "ma60_up",
+        "stable_above_ma20",
+        "vwap_low",
+        "risk_not_st"
+      ],
+      "label": "📉 趋势回调·强势票回踩生命线（筛选工具·回测无超额）",
+      "order": "rps120"
+    },
+    "volburst": {
+      "keys": [
+        "vol_regime2",
+        "vol_regime_fresh",
+        "ret20_le15",
+        "risk_not_st"
+      ],
+      "label": "⚡ 量能异动·突然放量还没大涨（看图筛选用·顺风市形态·非信号）",
+      "order": "vol_regime"
+    },
+    "wyckoff": {
+      "keys": [
+        "wy_obv_up",
+        "wy_squeeze",
+        "wy_no_topdiv",
+        "wy_no_dt",
+        "above_ma20",
+        "risk_not_st"
+      ],
+      "label": "🎼 威科夫·吸筹蓄势（OBV上行+收窄+无背离）",
+      "order": "accum_score"
+    },
+    "yaochip": {
+      "keys": [
+        "demon_gene2",
+        "demon_small_float",
+        "winner_hi",
+        "amt_ge5kw",
+        "risk_not_st",
+        "risk_pos_equity",
+        "risk_debt70",
+        "risk_not_huge_loss"
+      ],
+      "label": "🔥 游资妖股·筹码股性版（观察筛选用·接力负期望）",
+      "order": "limit_ups_60d"
+    },
+    "yinbao": {
+      "keys": [
+        "pat_yin_reclaim",
+        "risk_not_st"
+      ],
+      "label": "🎯 阴线反包洗盘（放量大阴后次日实体反包）",
+      "order": "rps120"
+    }
+  }
+}

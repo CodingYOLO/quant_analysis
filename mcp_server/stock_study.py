@@ -164,8 +164,35 @@ def _flows(reader, days):
                 note="日频大单加超大单净额，单位亿元。与盘中内外盘推算的主动净额口径不同。")
 
 
-def _periods(reader, dates, mock):
-    from app.strategy.mcp_p1_local import compare_closed_trends, build_local_kline
+def _next_open(cache, day, files):
+    """Only a complete continuation of a known calendar can certify a short week."""
+    import pyarrow.parquet as pq
+
+    stamp = datetime.strptime(day,"%Y%m%d")
+    folder = cache/"tushare_trade_cal"
+    path = folder/f"{stamp-timedelta(days=15):%Y%m%d}_{stamp+timedelta(days=15):%Y%m%d}.parquet"
+    if not path.exists():
+        return None
+    files[path]=_version(path,2<<20)
+    with pq.ParquetFile(path) as pf:
+        _require(0 < pf.metadata.num_rows <= 31)
+        rows=pf.read(columns=["cal_date","is_open"],use_threads=False).to_pylist()
+    calendar = {str(r["cal_date"]):r["is_open"] for r in rows}
+    _require(len(calendar)==len(rows) and calendar.get(day)==1)
+    for offset in range(1,16):
+        key = (stamp+timedelta(days=offset)).strftime("%Y%m%d")
+        if key not in calendar:
+            return None
+        _require(calendar[key] in (0,1))
+        if calendar[key]:
+            return key
+    return None
+
+
+def _periods(reader, dates, mock, next_session=None):
+    from app.strategy.mcp_p1_local import (
+        compare_closed_trends, indicator_snapshot, FREQUENCIES, _closed_periods,
+    )
     import pandas as pd
 
     # Never bridge missing sessions. The continuous suffix may still support D or W.
@@ -173,15 +200,25 @@ def _periods(reader, dates, mock):
     _require(len(rows)>=22)
     frame = pd.DataFrame(rows[::-1])
     frame.attrs["data_kind"] = "MOCK" if mock else "REAL_LOCAL_CACHE"
-    args = dict(adjustment="none",closed_through=dates[-1])
+    args = dict(adjustment="none",closed_through=dates[-1],next_session=next_session)
     result = compare_closed_trends(reader.code,"stock",frame,None,**args)
     _require(result["available"])
     for frequency, item in result["periods"].items():
-        if item["closed_bars"] < 9:
+        if not item["closed_bars"]:
             continue
-        built = build_local_kline(reader.code,"stock",frame,None,frequency=frequency,output_bars=1,**args)
-        if built.get("available"):
-            item["indicators"] = built["indicators"]
+        bars, _ = _closed_periods(frame,FREQUENCIES[frequency],dates[-1],next_session)
+        _require(len(bars)==item["closed_bars"] and item["as_of"]==bars.iloc[-1].trade_date)
+        # Labels can fall on a non-trading day. Publish actual last included sessions.
+        def trading_day(label):
+            return next(d for d in reversed(dates[-len(frame):]) if d<=label)
+        item["period_label"]=item["as_of"]
+        item["as_of"]=trading_day(item["period_label"])
+        if len(bars)>=5:
+            item["indicators"]=indicator_snapshot(bars)
+        if len(bars)>=10:
+            prior=bars.iloc[:-1]
+            item["previous_at"]=trading_day(prior.iloc[-1].trade_date)
+            item["previous"]=indicator_snapshot(prior)
     result.update(sessions=len(rows),start=dates[-len(rows)],continuous_suffix_only=len(rows)<len(dates),
                   source="Tushare daily",price_unit="CNY/share",
                   note="仅连续完整收盘数据，不复权。周月排除首残段及未确认结束的末段。周期末标签可能为休市日。")
@@ -214,7 +251,7 @@ def _sector(cache, code, now, day):
                 note="仅对照同日榜单，未入榜或无证据时为空。尾盘双时点估算差不代表持续净流入。")
 
 
-def study(cache, code, *, now, mock=False):
+def study(cache, code, *, now, mock=False, components=None):
     """No public route. Single code, independent components, one calendar cutoff."""
     from app.strategy.realtime_hub import _is_a_stock
     _require(now.utcoffset() is not None and code.isascii() and CODE.fullmatch(code) and _is_a_stock(code))
@@ -230,13 +267,17 @@ def study(cache, code, *, now, mock=False):
                 source="Website Tushare closed partitions and site tail archive",
                 data_kind="MOCK" if mock else "REAL_LOCAL_CACHE", live=False)
     parts={"chips":lambda:_chips(reader,day,price), "flows":lambda:_flows(reader,dates[-20:]),
-           "periods":lambda:_periods(reader,dates,mock)}
+           "periods":lambda:_periods(reader,dates,mock,_next_open(cache,day,files))}
     if not mock:
         parts["industry"]=lambda:_sector(cache,code,now,day)
+    selected = set(parts) if components is None else set(components)
+    _require(selected and selected <= set(parts))
     for key,part in parts.items():
+        if key not in selected:
+            continue
         try:
             result[key]=part()
-        except (TypeError,KeyError,OSError,ValueError,OverflowError,RuntimeError):
+        except (TypeError,KeyError,OSError,ValueError,OverflowError,RuntimeError,ZeroDivisionError):
             result[key]=dict(available=False,reason="缺少同日完整分区或数据校验未通过")
     reader.check()
     result["file_modified_at"] = {

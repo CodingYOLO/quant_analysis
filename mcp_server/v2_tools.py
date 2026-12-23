@@ -1,0 +1,121 @@
+"""Candidate tools. No grants shipped. Use the existing recipient guard for every read."""
+from functools import lru_cache
+import json
+from pathlib import Path
+from typing import Literal
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+from mcp_server import v2_contract as output, v2_request as rules
+from mcp_server.batch_output import symbols_for
+
+TOOLS = {"compare_closed_industries":"rotation", "screen_v45": "scan", "get_closed_turnover": "volume",
+         "study_stock_structure": "study", "get_tail_distribution": "tail"}
+
+
+@lru_cache(maxsize=1)
+def dictionary():
+    return json.loads(Path(__file__).with_name("v2_fields.json").read_text(encoding="utf8"))
+
+
+def parts(active):
+    return [key for key,scope in rules.STUDIES.items()
+            if scope in active and (key!="periods" or "daily_indicators" in active)]
+
+
+def visible(name, active):
+    if name=="study_stock_structure":
+        return bool(parts(active))
+    if name=="screen_v45":
+        return {"v2_screen","screen_count","screen_candidates"} <= active
+    return rules.request(TOOLS[name],{})[0] <= active
+
+
+def describe(tool, active):
+    props=tool.input_schema["properties"]
+    if tool.name=="study_stock_structure":
+        props["parts"]["items"]["enum"]=parts(active)
+        props["parts"].update(minItems=1, maxItems=len(parts(active)), uniqueItems=True)
+    if tool.name=="screen_v45":
+        schema=dictionary()
+        props["keys"].update(maxItems=16,uniqueItems=True,description="可选条件，取交集。"+
+            "、".join(f"{key}={label}" for key,label in schema["keys"].items()))
+        props["keys"]["items"]["enum"]=list(schema["keys"])
+        props["filters"].update(maxItems=6,description="列名:比较符:数值。比较符为 ge/gt/le/lt/eq。"+
+            "、".join(f"{key}={label}" for key,label in schema["fields"].items()))
+        props["preset"].update(enum=["",*schema["presets"]],description="按网站预设筛选与排序。"+
+            "、".join(f"{key}={spec['label']}" for key,spec in schema["presets"].items()))
+
+
+def validate(name, raw, active):
+    try:
+        kind=TOOLS[name]
+        if type(raw) is not dict:
+            raise ValueError
+        args=dict({"keys":[],"filters":[],"industry":"","preset":""} if kind=="scan" else {},**raw)
+        required,path=rules.request(kind,args)
+        if not required <= active:
+            raise ValueError
+        if kind=="study":
+            symbols_for([args["code"]],set())
+        if kind=="scan":
+            data=dictionary()
+            if (not set(args["keys"])<=data["keys"].keys() or
+                    any(v.split(":")[0] not in data["fields"] for v in args["filters"]) or
+                    (args["preset"] and args["preset"] not in data["presets"])):
+                raise ValueError
+        return kind,args,required,path
+    except (TypeError,KeyError,ValueError):
+        raise ToolError("条件、品种或权限不匹配。不得省略条件重新查询。") from None
+
+
+def register(server, readonly, run):
+    def fetch(name, raw):
+        kind,args,scopes,path=validate(name,raw,server.current_scopes())
+
+        def checked(body,now):
+            result=output.project(body,kind,args,now)
+            if kind=="scan":
+                meta=dictionary()["presets"].get(args["preset"])
+                expected=meta if meta else dict(keys=args["keys"],order="rps120")
+                if any(result[k]!=expected[k] for k in ("keys","order")):
+                    raise ValueError("Screener definition changed")
+            return result
+
+        return run(name,kind,scopes,lambda api:api._read_web(path),checked)
+
+    def enabled(name):
+        if visible(name,server.initial):
+            server.exposed.add(name)
+            return True
+        return False
+
+    if enabled("compare_closed_industries"):
+        @server.tool(annotations=readonly,structured_output=True)
+        def compare_closed_industries() -> dict:
+            """最近两个相邻完整交易日，比较行业等权涨幅前五进出、同名行业排名和参涨率变化。不推断盘中连续轮动或资金去向。"""
+            return fetch("compare_closed_industries",{})
+
+    if enabled("get_tail_distribution"):
+        @server.tool(annotations=readonly,structured_output=True)
+        def get_tail_distribution() -> dict:
+            """最近完整收盘所有有效配对行业。改善后仍负、归零、负转正等计数及最多一个真实反例。两帧不能证明连续轮动。"""
+            return fetch("get_tail_distribution",{})
+
+    if enabled("get_closed_turnover"):
+        @server.tool(annotations=readonly,structured_output=True)
+        def get_closed_turnover() -> dict:
+            """沪深两市股票收盘成交额，对比上一交易日及此前五日均值。剔除北交所，不能当作盘中总额。"""
+            return fetch("get_closed_turnover",{})
+
+    if enabled("study_stock_structure"):
+        @server.tool(annotations=readonly,structured_output=True)
+        def study_stock_structure(code:str,parts:list[Literal["periods","chips","flows"]]) -> dict:
+            """一只股票，按需指定已开放模块。periods 比较未复权闭合日周月、前20根区间与量比，chips 为筹码成本，flows 为近1/5/20日大单估算。不以样本不足推共振。"""
+            return fetch("study_stock_structure",dict(code=code,parts=parts))
+
+    if enabled("screen_v45"):
+        @server.tool(annotations=readonly,structured_output=True)
+        def screen_v45(keys:list[str]=[],filters:list[str]=[],industry:str="",preset:str="") -> dict:
+            """最近闭合 v45，自定义条件如 pe_ttm:gt:0。精确行业名或全市场，按交集给逐步计数和前五。preset 与 keys 互斥，均可叠加 filters。不执行或保存私人策略。"""
+            return fetch("screen_v45",dict(keys=keys,filters=filters,industry=industry,preset=preset))

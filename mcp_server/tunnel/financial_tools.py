@@ -15,6 +15,7 @@ from mcp_server import batch_output, batch_policy, breadth_only, close_breadth
 from mcp_server.p0_preview import SHANGHAI, market_state
 from mcp_server.tunnel import archive_check, control as c
 from mcp_server.v1 import FACTORS, RULES
+from mcp_server import v2_tools, v2_request
 
 SECTORS = frozenset({"research", "concept", "flow"})
 CODEX_LIMIT = batch_policy.EXTENDED | {"market", "overview_context"}
@@ -22,11 +23,11 @@ LIMIT = CODEX_LIMIT | {"latest_check", "rules", "single_quote"}
 
 
 def permissions():
-    return _permissions("real", LIMIT)
+    return _permissions("real", LIMIT | v2_request.SCOPES)
 
 
 def codex_permissions():
-    return _permissions("codex", CODEX_LIMIT)
+    return _permissions("codex", CODEX_LIMIT | v2_request.SCOPES)
 
 
 def _permissions(channel, maximum):
@@ -152,10 +153,14 @@ class _Server(MCPServer):
                 tool.description += " " + guide[tool.name]
             if tool.name == "get_stock_technical" and {"daily_bars","daily_indicators"} <= active:
                 tool.description += "问短期关键位与均线是否相互支持，同时设 bars=true 和 indicators=true，核对 structure。"
+            if tool.name in v2_tools.TOOLS:
+                v2_tools.describe(tool, active)
             tools.append(tool)
         return tools
 
     def visible(self, name, active):
+        if name in v2_tools.TOOLS:
+            return v2_tools.visible(name,active)
         if name == "get_real_stock_snapshot":
             return self.local or "single_quote" in active
         if name == "get_market_overview":
@@ -167,6 +172,11 @@ class _Server(MCPServer):
         return name == "get_data_capabilities" or bool(active & required.get(name, set()))
 
     async def call_tool(self, name, arguments, context=None):
+        if name in v2_tools.TOOLS:
+            if name not in self.exposed:
+                raise ToolError("工具尚未开放")
+            v2_tools.validate(name, arguments, self.current_scopes())
+            return await super().call_tool(name,arguments,context)
         arg = {"get_batch_quotes": "codes", "screen_cached_stocks": "keys",
                "get_stock_technical": "code", "get_real_stock_snapshot": "code"}.get(name)
         extra = {"screen_cached_stocks":{"candidates", "changes"}, "get_stock_technical":{"bars","indicators"},
@@ -242,6 +252,18 @@ def research_instructions(scopes, local):
             steps.append("资金目前仅有最近收盘的行业尾盘变化，盘中实时资金不可用。"
                          "问盘后强势行业有无资金支持时，联合读取收盘广度与行业榜，"
                          "比对同日、样本家数和行业上涨比例，区分资金净额与增减额。")
+    if "v2_screen" in scopes and {"screen_count","screen_candidates"} <= scopes:
+        steps.append("精确行业、自定义条件或预设用 screen_v45，核对行业、排序、完整样本和逐步计数。"
+                     "不要将筛选结果当成盘中信号。")
+    if {"v2_rotation","close_industry"} <= scopes:
+        steps.append("行业轮动先取 compare_closed_industries 的相邻收盘榜，再看同日资金。"
+                     "区分排名变化、涨幅和参涨率，不把榜单更替称为资金迁移。")
+    if "v2_tail" in scopes and {"close_industry","close_flow"} <= scopes:
+        steps.append("问改善是否均已流入或寻找反例，取 get_tail_distribution 的全体配对统计。"
+                     "核对同日、两端时刻、样本数。改善数为零时不做方向推断。")
+    if v2_tools.parts(scopes):
+        steps.append("多周期、成本或日资金用 study_stock_structure，限已开放的 parts。"
+                     "分周期核对样本、截至日期、复权、价量冲突与失效条件。日资金不可与尾盘估算相加。")
     if "screen_count" in scopes:
         steps.append("问符合条件的股票，调用 screen_cached_stocks。仅支持全市场交集，"
                      "不得把全市场候选当作指定板块的筛选。仅选用户要求的条件，不得省略不支持的条件。"
@@ -268,6 +290,9 @@ def build(guard, *, codex_access=None, codex_instructions=""):
     local = codex_access is not None
     permitted = codex_permissions if local else permissions
     initial = permitted()
+    # Optional studies require the resident session broker on the matching channel.
+    if getattr(guard, "recipient", None) != ("codex" if local else "real"):
+        initial = initial - v2_request.SCOPES
     instructions = codex_instructions if local else (
         "本人询问 A 股时优先使用已开放工具。报告来源、北京时间、"
         "交易日和样本范围。已收盘与盘中分开，缺失不可当作零。不得补数、自动重试或循环扫描。"
@@ -501,4 +526,6 @@ def build(guard, *, codex_access=None, codex_instructions=""):
                        lambda api: api.screen(mode="factor", keys=keys, view="count", limit=1, changes=False),
                        lambda body, now: dict(batch_output.count(body, now), rules=[RULES[k] for k in keys],
                                               combination="AND", universe="全市场 v45 有效样本"))
+    if initial & v2_request.SCOPES:
+        v2_tools.register(server,readonly,run)
     return server
