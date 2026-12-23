@@ -7,7 +7,7 @@ from typing import Literal
 from mcp.server.mcpserver.exceptions import ToolError
 
 from mcp_server import v2_contract as output, v2_request as rules
-from mcp_server import context_contract, v3_scenes
+from mcp_server import context_contract, v3_scenes, v3_pool_contract as pool
 from mcp_server.batch_output import symbols_for
 
 TOOLS = {"compare_closed_industries":"rotation", "screen_v45": "scan", "get_closed_turnover": "volume",
@@ -59,6 +59,21 @@ def describe(tool, active):
             props["with_quotes"]["description"]="仅连续交易时按需取前五候选的一次批量行情，不复算盘中因子。"
             tool.description += " 连续交易时要比较候选当日表现，指定 with_quotes=true，核对原排名、报价时间及缺失。"
         schema=dictionary()
+        if pool.GRANTS <= active:
+            props["symbols"] = dict(type="array",items=dict(type="string"),minItems=1,maxItems=pool.MAX_POOL,
+                description="用户指定的股票池。代码、交易所前后缀或精确简称，不传文件正文。")
+            props["fields"].update(maxItems=8,uniqueItems=True,description="附加比较列，使用 filters 的字段名。")
+            props["fields"]["items"]["enum"]=list(schema["fields"])
+            props["sort_by"].update(enum=["",*schema["fields"]],description="默认预设排序列，无预设默认 rps120。")
+            props["limit"].update(minimum=1,maximum=pool.MAX_POOL)
+            props["cursor"].update(description="下一页照传 next_cursor 和原有条件，快照变化时重新查询首页。")
+            tool.description += (" 指定股票池用 symbols，一次最多100项，不设条件可直接对比。"
+                                 "横向诊断按需加 ret20、volume_ratio、pe_ttm、roe 等字段。对照筛选前池中位数和反向证据。"
+                                 "股票池支持 fields、sort_by、ascending、limit 和 cursor，不与 with_quotes 合用。"
+                                 "逐项说明缺失、落选和排名。仅全市场或行业旧模式返回前五。")
+        else:
+            for arg in pool.DEFAULTS:
+                props.pop(arg,None)
         props["keys"].update(maxItems=16,uniqueItems=True,description="可选条件，取交集。"+
             "、".join(f"{key}={label}" for key,label in schema["keys"].items()))
         props["keys"]["items"]["enum"]=list(schema["keys"])
@@ -85,13 +100,23 @@ def validate(name, raw, active):
             if type(with_quotes) is not bool or (with_quotes and "quotes" not in active):
                 raise ValueError
         args=dict({"keys":[],"filters":[],"industry":"","preset":""} if kind=="scan" else {},**raw)
-        required,path=context_contract.request(kind,args)
+        if kind=="scan" and raw.keys() & pool.DEFAULTS.keys():
+            if with_quotes or "symbols" not in raw:
+                raise ValueError
+            kind,required,path="pool",pool.GRANTS,pool.PATH
+            args={**pool.DEFAULTS,**args}
+            pool.encode(args)
+        else:
+            required,path=context_contract.request(kind,args)
         if not required <= active:
             raise ValueError
         if kind=="study":
             symbols_for([args["code"]],set())
-        if kind=="scan":
+        if kind in ("scan","pool"):
             data=dictionary()
+            if kind=="pool" and (set(args["fields"])-data["fields"].keys() or
+                                 (args["sort_by"] and args["sort_by"] not in data["fields"])):
+                raise ValueError
             if (not set(args["keys"])<=data["keys"].keys() or
                     any(v.split(":")[0] not in data["fields"] for v in args["filters"]) or
                     (args["preset"] and args["preset"] not in data["presets"])):
@@ -104,6 +129,9 @@ def validate(name, raw, active):
 def register(server, readonly, run):
     def fetch(name, raw):
         kind,args,scopes,path=validate(name,raw,server.current_scopes())
+        if kind=="pool":
+            return run(name,"scan",scopes,lambda api:api._read_web(path,selection=args),
+                       lambda body,now:pool.project(body,args,now,dictionary()))
 
         def checked(body,now):
             result=output.project(body,kind,args,now)
@@ -165,7 +193,11 @@ def register(server, readonly, run):
     if enabled("screen_v45"):
         @server.tool(annotations=readonly,structured_output=True)
         def screen_v45(keys:list[str]=[],filters:list[str]=[],industry:str="",preset:str="",
-                       with_quotes:bool=False) -> dict:
+                       with_quotes:bool=False,symbols:list[str]|None=None,fields:list[str]=[],
+                       sort_by:str="",ascending:bool=False,limit:int=20,cursor:str="") -> dict:
             """最近闭合 v45，自定义条件如 pe_ttm:gt:0。精确行业名或全市场，按交集给前五、缺失和顺序淘汰人数。preset 与 keys 互斥，均可叠加 filters。不执行或保存私人策略。"""
-            return fetch("screen_v45",dict(keys=keys,filters=filters,industry=industry,preset=preset,
-                                           with_quotes=with_quotes))
+            args=dict(keys=keys,filters=filters,industry=industry,preset=preset,with_quotes=with_quotes)
+            if symbols is not None:
+                args.update(symbols=symbols,fields=fields,sort_by=sort_by,ascending=ascending,
+                            limit=limit,cursor=cursor)
+            return fetch("screen_v45",args)

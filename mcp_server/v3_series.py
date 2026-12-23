@@ -98,6 +98,42 @@ def checked_calendar(paths):
     _require(all(_version(p, 2<<20)==stamp for p,stamp in paths.items()))
 
 
+def period_series(frame, following, limit):
+    """One verified daily frame, one cutoff for all three horizons."""
+    used = frame.trade_date.tolist()
+    _require(used and used==sorted(set(used)) and (not following or following>used[-1]))
+    result = {}
+    for freq, rule in daily.FREQUENCIES.items():
+        bars, finished = daily._closed_periods(frame, rule, used[-1], following)
+        labels = [used[bisect_right(used, label)-1] for label in bars.trade_date]
+        result[freq] = dict(count=len(bars), excluded_last_partial=not finished,
+                            history=series(bars, labels, limit) if labels else [],
+                            movement=movement(bars), missing_bars=max(0, limit-len(bars)))
+    return result
+
+
+def alignment(periods):
+    """Compare the same closed-bar predicate. A missing monthly MA cannot vote."""
+    evidence = {}
+    for freq in daily.FREQUENCIES:
+        rows = periods[freq]["history"]
+        if not rows:
+            continue
+        last = rows[-1]
+        ma = last["indicators"]["ma"]["ma20"]
+        if ma is None or ma<=0:
+            continue
+        dist = 100*(last["close"]/ma-1)
+        evidence[freq] = dict(end=last["end"],distance_pct=round(dist,3),
+                              side="above" if dist>0 else "below" if dist<0 else "flat")
+    sides = {r["side"] for r in evidence.values()}
+    return dict(evidence=evidence,missing=[k for k in daily.FREQUENCIES if k not in evidence],
+                conflict={"above","below"} <= sides,
+                all_above=len(evidence)==3 and sides=={"above"},
+                all_below=len(evidence)==3 and sides=={"below"},
+                note="仅比较各自闭合周期的收盘相对 MA20，不替代动量或成交确认。")
+
+
 def daily_series(cache, code, now, *, adjustment="none", limit=60, historical_end=None,
                  lookback=530):
     _require(adjustment in ("none","qfq") and symbols_for([code],set()) == [code]
@@ -120,13 +156,7 @@ def daily_series(cache, code, now, *, adjustment="none", limit=60, historical_en
         extra.deadline = reader.deadline
         adj = [extra.one("tushare_adj_factor", d, ["adj_factor"]) for d in used]
         frame = daily._validated_daily(daily._qfq_or_error(frame,pd.DataFrame(adj)))
-    result = {}
-    for freq, rule in daily.FREQUENCIES.items():
-        bars, finished = daily._closed_periods(frame, rule, end, following)
-        labels = [used[bisect_right(used, label)-1] for label in bars.trade_date]
-        result[freq] = dict(count=len(bars), excluded_last_partial=not finished,
-                            history=series(bars, labels, limit) if labels else [],
-                            movement=movement(bars), missing_bars=max(0, limit-len(bars)))
+    result = period_series(frame,following,limit)
     levels = build_key_levels(frame) if extra else None
     reader.check()
     if extra:
@@ -140,4 +170,5 @@ def daily_series(cache, code, now, *, adjustment="none", limit=60, historical_en
                 source="Tushare daily" + (" + adj_factor" if extra else ""),
                 units=dict(price="CNY/share",vol="手"), first_day=used[0], sessions=len(used),
                 requested=lookback, expected=len(dates), coverage=len(used)/len(dates), periods=result,
+                alignment=alignment(result),
                 note="仅连续后缀。周月去首残段，未闭合末段不计。指标预热不足为 null。前复权仅用于截至锚点的复盘。")

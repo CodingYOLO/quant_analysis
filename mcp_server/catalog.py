@@ -60,7 +60,7 @@ def codex_capabilities(scopes) -> dict:
         _, name, limits = condition
         catalog["enabled_tools"].append(dict(name=name, data=item["capability"], source=item["source"],
                                              limits=limits, approval="Mac read-only owner session"))
-    from mcp_server import v2_tools, context_contract, v3_scenes
+    from mcp_server import v2_tools, context_contract, v3_scenes, v3_pool_contract
     for name, kind in v2_tools.TOOLS.items():
         if v2_tools.visible(name,scopes):
             limits = {"study": v2_tools.parts(scopes), "context": context_contract.visible(scopes)}
@@ -70,6 +70,9 @@ def codex_capabilities(scopes) -> dict:
                 source += " and optional Web L1 batch"
             entry = dict(name=name,data=kind,source=source,
                          limits=limits.get(kind, "closed sessions only"))
+            if kind=="scan" and v3_pool_contract.GRANTS <= scopes:
+                entry["private_pool"] = dict(max_symbols=v3_pool_contract.MAX_POOL,
+                    mode="symbols only, closed factors, no live quotes, same-request cursor")
             if kind in v3_scenes.OPTIONS:
                 option, grants, note = v3_scenes.OPTIONS[kind]
                 if grants <= scopes:

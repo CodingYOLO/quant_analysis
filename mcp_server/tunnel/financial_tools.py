@@ -15,7 +15,7 @@ from mcp_server import batch_output, batch_policy, breadth_only, close_breadth
 from mcp_server.p0_preview import SHANGHAI, market_state
 from mcp_server.tunnel import archive_check, control as c
 from mcp_server.v1 import FACTORS, RULES
-from mcp_server import v2_tools, context_contract, v3_scenes
+from mcp_server import v2_tools, context_contract, v3_scenes, v3_pool_contract
 
 SECTORS = frozenset({"research", "concept", "flow"})
 CODEX_LIMIT = batch_policy.EXTENDED | {"market", "overview_context"}
@@ -23,11 +23,11 @@ LIMIT = CODEX_LIMIT | {"latest_check", "rules", "single_quote"}
 
 
 def permissions():
-    return _permissions("real", LIMIT | context_contract.SCOPES)
+    return _permissions("real", LIMIT | context_contract.SCOPES | {"v3_pool"})
 
 
 def codex_permissions():
-    return _permissions("codex", CODEX_LIMIT | context_contract.SCOPES)
+    return _permissions("codex", CODEX_LIMIT | context_contract.SCOPES | {"v3_pool"})
 
 
 def _permissions(channel, maximum):
@@ -47,6 +47,8 @@ def _permissions(channel, maximum):
         scopes -= {"screen_candidates"}
     if "screen_candidates" not in scopes:
         scopes -= {"screen_changes"}
+    if not v3_pool_contract.GRANTS <= scopes:
+        scopes -= {"v3_pool"}
     if not ({"market", "research"} <= scopes or {"last_breadth", "close_industry"} <= scopes):
         scopes -= {"overview_context"}
     return scopes
@@ -261,6 +263,11 @@ def research_instructions(scopes, local):
         steps.append("精确行业、自定义条件或预设用 screen_v45，核对行业、排序、完整样本和逐步计数。"
                      "结合 selection 区分缺失与淘汰。诊断收窄原因按原顺序，不能倒推取消条件后的命中数。"
                      "不补写未返回的名称和因子值。不要将筛选结果当成盘中信号。")
+        if "v3_pool" in scopes:
+            steps.append("文章、PDF、自选清单只提取代码或精确简称，保持前导零，清单一次传入 screen_v45 的 symbols。"
+                         "不传原文、链接、账户或持仓。不得换成全市场，不补猜简称。核对解析、分母、缺失和落选项，"
+                         "按同日相对强弱、均线距离、量价、估值与反证作比较，缺证据不作推断。"
+                         "需要全名单分类时不设筛选，并将 limit 设为名单数量。")
         if "quotes" in scopes:
             steps.append("连续交易时问高级筛选候选今天表现，设 with_quotes=true。使用同次 candidate_quotes，"
                          "按代码核对原排名和逐股时间，不补查范围外证券。仅 comparison.available 时比较，"
@@ -312,7 +319,7 @@ def build(guard, *, codex_access=None, codex_instructions=""):
     initial = permitted()
     # Optional studies require the resident session broker on the matching channel.
     if getattr(guard, "recipient", None) != ("codex" if local else "real"):
-        initial = initial - context_contract.SCOPES
+        initial = initial - context_contract.SCOPES - {"v3_pool"}
     instructions = codex_instructions if local else (
         "本人询问 A 股时优先使用已开放工具。报告来源、北京时间、"
         "交易日和样本范围。已收盘与盘中分开，缺失不可当作零。不得补数、自动重试或循环扫描。"

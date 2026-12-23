@@ -22,7 +22,7 @@ def _grid(days, through):
     return pd.DatetimeIndex([t for t in times if t <= through])
 
 
-def study_minutes(frame, code, confirmed_sessions, *, through, now, limit=60):
+def study_minutes(frame, code, confirmed_sessions, *, through, now, limit=60, adjustment="none", factors=None):
     """Caller supplies consecutive calendar sessions and the exact last closed minute.
     Input uses Shanghai end labels, shares, CNY and incremental size. Reject the
     watchlist snapshot store, daily H/L, interpolation and unverified adjustments.
@@ -52,6 +52,20 @@ def study_minutes(frame, code, confirmed_sessions, *, through, now, limit=60):
              and (bars.amount <= bars.high * bars.vol + .01).all())
     _require((bars.vol <= 1e13).all() and (bars.high <= 1e7).all())
     bars = bars.astype(float)
+    _require(adjustment in ("none","qfq") and (factors is None)==(adjustment=="none"))
+    if adjustment=="qfq":
+        from app.strategy.mcp_p1_local import _qfq_or_error
+        from app.strategy.realtime_hub import _is_a_stock
+        _require(_is_a_stock(code) and factors.attrs.get("data_kind")==frame.attrs["data_kind"]
+                 and factors.attrs.get("source")=="tushare_adj_factor"
+                 and factors.columns.is_unique and factors.ts_code.notna().all()
+                 and factors.ts_code.eq(code).all() and factors.trade_date.tolist()==confirmed_sessions)
+        # Restore the original minute order after the shared helper sorts by day.
+        marks = bars.assign(trade_date=times.strftime("%Y%m%d"),minute_order=range(len(bars)))
+        adjusted = _qfq_or_error(marks,factors).sort_values("minute_order")
+        for column in ("open","high","low","close"):
+            bars[column] = adjusted[column].to_numpy()
+            _require(bars[column].map(math.isfinite).all() and (bars[column]>0).all())
     result = {}
     # Each 120-minute session is divisible by every period. No bar crosses lunch.
     for width in PERIODS:
@@ -73,4 +87,5 @@ def study_minutes(frame, code, confirmed_sessions, *, through, now, limit=60):
                 units=dict(price="CNY",vol="shares / fund units",amount="CNY"),
                 trade_date=confirmed_sessions[-1], checked_at=now.isoformat(),
                 coverage=dict(required=len(times), observed=len(frame), start=times[0].isoformat()),
-                symbol=code, through=end.isoformat(), live=False, adjustment="none", periods=result)
+                symbol=code, through=end.isoformat(), live=False, adjustment=adjustment,
+                anchor=confirmed_sessions[-1] if adjustment=="qfq" else None, periods=result)

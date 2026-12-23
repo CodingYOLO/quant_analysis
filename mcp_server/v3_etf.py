@@ -10,6 +10,82 @@ from mcp_server.context_cache import _Files
 from mcp_server.v3_series import calendar, checked_calendar, SHANGHAI
 
 BENCHMARK = {"510300.SH":"399300.SZ", "159915.SZ":"399006.SZ", "588000.SH":"000688.SH"}
+# The site's index board archives CSI 300 under the Shanghai identifier.
+# Do not stitch it to the Shenzhen series or infer fund NAV from it.
+BOARD_REFERENCE = {**BENCHMARK,"510300.SH":"000300.SH"}
+
+
+def index_series(cache, index, now, *, historical_end=None, limit=60):
+    """Choose one complete website index range. Fail closed on gaps and replacements."""
+    import pyarrow.parquet as pq
+    from app.strategy.index_board import INDICES
+    from mcp_server.v3_series import daily, period_series, alignment, _next_open, build_key_levels
+    _require(index in dict(INDICES) and type(limit) is int and 1<=limit<=120)
+    dates, versions = calendar(cache,now,historical_end)
+    end = dates[-1]
+    following = _next_open(cache, end, versions)
+    folder = cache/"tushare_index_range"
+    _require(not folder.is_symlink() and len(dates)>=60)
+    candidates = []
+    for i,path in enumerate(folder.iterdir()):
+        _require(i<4096)
+        if not path.name.startswith(index+"_") or not path.name.endswith("_"+end+".parquet"):
+            continue
+        start = path.stem.split("_")[1]
+        if (path.name==f"{index}_{start}_{end}.parquet" and len(start)==8 and
+                start.isascii() and start.isdigit() and start<=dates[-60]):
+            candidates.append(path)
+    _require(candidates)
+    path = min(candidates)
+    stamp = _version(path,4<<20)
+    at = datetime.fromtimestamp(stamp[3]/1e9,SHANGHAI)
+    _require(at<=now and at.strftime("%Y%m%d%H%M%S")>=end+"150000")
+    with pq.ParquetFile(path) as pf:
+        _require(60<=pf.metadata.num_rows<=5000 and pf.num_row_groups<=64 and sum(
+            pf.metadata.row_group(i).total_byte_size for i in range(pf.num_row_groups))<=16<<20)
+        raw=pf.read(columns=["trade_date","ts_code","open","high","low","close","pre_close","vol"],
+                    use_threads=False).to_pandas()
+    _require(raw.ts_code.notna().all() and raw.ts_code.eq(index).all())
+    frame=daily._validated_daily(raw)
+    _require(frame.trade_date.iloc[-1]==end)
+    expected=[d for d in dates if d>=path.stem.split("_")[1]]
+    frame=frame.tail(len(expected)).reset_index(drop=True)
+    _require(frame.trade_date.tolist()==expected and len(frame)>=60
+             and (frame.close.shift()-frame.pre_close).iloc[1:].abs().le(.011).fillna(False).all())
+    periods=period_series(frame,following,limit)
+    levels=build_key_levels(frame)
+    _require(_version(path,4<<20)==stamp)
+    checked_calendar(versions)
+    return dict(source="TuShare index_daily / index_board",symbol=index,name=dict(INDICES)[index],
+                data_kind="REAL_LOCAL_CACHE",trade_date=end,first_day=expected[0],sessions=len(frame),
+                live=False,historical=historical_end is not None,checked_at=now.isoformat(),updated_at=at.isoformat(),
+                coverage=1,price_unit="点",adjustment="指数原值",periods=periods,levels=levels,
+                alignment=alignment(periods),returns_pct={str(n):round(
+                    100*(frame.close.iloc[-1]/frame.close.iloc[-n-1]-1),4) for n in (1,5,20)})
+
+
+def compare_references(cache, codes, now, *, historical_end=None, limit=30):
+    """Rank co-dated benchmark prices only. A missing ETF never inherits index data."""
+    _require(type(codes) is list and 1<=len(codes)<=len(ETF_CODES)
+             and set(codes)<=ETF_CODES and len(set(codes))==len(codes))
+    dates, versions=calendar(cache,now,historical_end)
+    parts={}
+    for code in codes:
+        try:
+            data=index_series(cache,BOARD_REFERENCE[code],now,historical_end=historical_end,limit=limit)
+            _require(data["trade_date"]==dates[-1])
+            parts[code]=data
+        except (OSError,KeyError,ValueError,TypeError,ArithmeticError):
+            continue
+    checked_calendar(versions)
+    _require(calendar(cache,now,historical_end)[0]==dates)
+    ordered=sorted(parts.values(),key=lambda v:(-v["returns_pct"]["20"],v["symbol"]))
+    return dict(source="网站指数区间缓存",trade_date=dates[-1],checked_at=now.isoformat(),
+                data_kind="REAL_LOCAL_CACHE",historical=historical_end is not None,live=False,
+                references=parts,missing_indices=[BOARD_REFERENCE[c] for c in codes if c not in parts],
+                order_20d=[v["symbol"] for v in ordered] if len(ordered)>=2 else [],
+                missing_fund_fields=["price","shares","nav","weights"],
+                note="只比较同日跟踪指数价格表现，不能据此判定ETF价格、申赎、成分贡献或跟踪误差。")
 
 
 def _db_version(db):

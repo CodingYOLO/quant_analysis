@@ -24,3 +24,15 @@ def test_documented_routes_and_presets():
     html = (root / "app/web/templates/screener.html").read_text(encoding="utf-8")
     presets = set(re.findall(r'id="preset-([a-z0-9_-]+)"', html))
     assert presets == set(re.findall(r"^\| ([a-z][a-z0-9_-]*) \|", doc.split("## 八个真实场景")[0], re.M))
+
+
+def test_pool_route_is_separate_from_the_deployed_business_inventory():
+    from mcp_server.v3_pool_contract import PATH
+    root = Path(__file__).resolve().parents[1]
+    tree = ast.parse((root / "mcp_server/v3_pool.py").read_text(encoding="utf-8"))
+    routes = [(dec.func.attr.upper(), "/api/mcp"+ast.literal_eval(dec.args[0]))
+              for fn in ast.walk(tree) if isinstance(fn,(ast.FunctionDef,ast.AsyncFunctionDef))
+              for dec in fn.decorator_list if isinstance(dec,ast.Call) and isinstance(dec.func,ast.Attribute)]
+    assert routes == [("GET",PATH)]
+    plan = (root / "docs/MCP_V3_RESEARCH.md").read_text(encoding="utf-8")
+    assert f"GET `{PATH}`" in plan

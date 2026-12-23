@@ -81,8 +81,14 @@ class RealSnapshotAccess:
                 "notice": ("Quote timestamp is within five minutes; this alone does not prove the market is open."
                            if recent else "Quote is incomplete, stale or has an invalid time. Do not describe it as live.")}
 
-    def _read_web(self, path: str) -> dict:
+    def _read_web(self, path: str, *, selection=None) -> dict:
         """Read one internally constructed GET path through the existing loopback tunnel."""
+        headers = {"Accept": "application/json"}
+        if selection is not None:
+            from mcp_server import v3_pool_contract as pool
+            if path != pool.PATH:
+                raise ValueError("Invalid selection route")
+            headers[pool.HEADER] = pool.encode(selection)
         before_get = _BEFORE_GET.get()
         if before_get is not None:
             before_get(path)
@@ -93,7 +99,7 @@ class RealSnapshotAccess:
         auth = base64.b64encode(f"{username}:{password}".encode()).decode("ascii")
         connection = http.client.HTTPConnection("127.0.0.1", self._port, timeout=5)
         try:
-            connection.request("GET", path, headers={"Authorization": f"Basic {auth}", "Accept": "application/json"})
+            connection.request("GET", path, headers={**headers,"Authorization": f"Basic {auth}"})
             response = connection.getresponse()
             if response.status == 429:
                 raise RuntimeError("Web API HTTP 429: bounded read busy, pause before retry")

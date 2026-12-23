@@ -1,5 +1,9 @@
 # astock-agent 本地 MCP
 
+### V3 股票池候选
+
+当前网站保持 V2。仅当 `screen_v45` 实际出现 `symbols` 时允许指定名单。自动从用户提交的内容提取证券标识，最多 100 项。可组合原站条件、预设和行业，选择比较字段、排序、方向和候选数量。未提供条件时按本人名单做全池比较。原文和账户不得进入请求。未识别和重复单列，分页重核原分区。不带名单时旧接口照常使用。使用与验收见[开发记录](../docs/MCP_V3_RESEARCH.md)。
+
 ### 12 月 23 日 23:02 Mac 连续查询
 
 常驻服务端保留 13 项工具。只读会话有效时串行调用，无总次数及跨工具统一等待。三组可选联查见[参数和口径](../docs/MCP_V3_RESEARCH.md)。get_close_context 可选 with_breadth，get_tail_distribution 可选 with_leaders，study_stock_structure 可选 with_bars。以当前接收方发现的参数为准。joint.available 为假不使用缺失数据。内部长序列、连续盘中资金、单基金份额及成分权重仍未对外启用。

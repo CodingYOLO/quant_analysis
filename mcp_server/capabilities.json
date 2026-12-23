@@ -1,7 +1,8 @@
 {
-  "catalog_version": "2026-12-23-v3-serial",
+  "catalog_version": "2026-12-23-v3-pool",
   "request_policy": "Authenticated reads have no Mac request-count quota or global minimum interval. Call serially. Shared website endpoints retain their own pacing. Do not replay a failed request or split requests to bypass disclosure limits.",
   "v3_research": {
+    "private_pool": "Candidate only until screen_v45 exposes symbols on this recipient. Closed factors for up to 100 user-selected A shares. Compare within the resolved pool. Never substitute an unrestricted scan or send article text.",
     "optional_join": "Use only options present in the live tool schema. One call can combine context and breadth, tail distribution and leaders, or stock study and ten daily bars. Check joint.available.",
     "internal_only": ["minute history", "intraday path", "daily fund-share series", "extended technical history", "historical order flow", "index constituents"],
     "charts": "Use verified OHLC only for candles, paired endpoints for tail changes, exact denominators for heatmaps, and intervals for cost percentiles. Do not interpolate absent data."
@@ -18,7 +19,7 @@
     "compare_closed_industries": "Two adjacent close leader lists, rank gains versus declining participation, positive averages without majority gains. No intraday path.",
     "get_tail_distribution": "All paired industry counts and at most one negative counterexample",
     "get_closed_turnover": "Six Shanghai and Shenzhen stock close samples. No Beijing component.",
-    "screen_v45": "187 website conditions, 78 custom fields and 31 presets. Ordered exclusions and at most five codes. Optional same-session quote comparison requires independent batch permission and continuous trading.",
+    "screen_v45": "187 website conditions, 78 custom fields and 31 presets. The original global/industry query returns up to five codes. Its optional quote comparison requires batch permission and continuous trading. Private pools are separately guarded.",
     "study_stock_structure": "Closed day, week and month. Boundary, relative volume and momentum conflicts. Cost percentiles and disjoint flow comparisons require their own scopes."
   },
   "research_evidence": "Existing grants only. Compare participation against market breadth, distinguish flow sign from change, report screening denominators, cross-check MA5/10 with unadjusted daily bars when both are permitted.",
