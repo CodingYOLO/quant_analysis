@@ -1,5 +1,12 @@
 {
-  "catalog_version": "2026-12-23-v2-candidates",
+  "catalog_version": "2026-12-23-v2-context-candidate",
+  "optional_context_candidate": {
+    "tool": "get_close_context",
+    "state": "Separate eight-file release required. Discovery also requires matching channel grants and an owner session for each read.",
+    "closed_only": ["indices", "themes", "valuation", "seats", "quality"],
+    "limits": "Three index benchmarks, five matched-session concept leaders, separate valuation samples, institutional seat direction counts and v45 disclosure/growth intersections. No constituents, portfolios or news text.",
+    "not_registered": ["intraday_rotation", "minute_study", "margin", "macro", "news_risk", "resonance", "factor_history"]
+  },
   "v2_release_candidates": {
     "state": "Offline only until website release, separate receiver scopes and real acceptance",
     "compare_closed_industries": "Two consecutive completed close leader lists, no skipping gaps",

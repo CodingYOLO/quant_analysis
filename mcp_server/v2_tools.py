@@ -7,10 +7,12 @@ from typing import Literal
 from mcp.server.mcpserver.exceptions import ToolError
 
 from mcp_server import v2_contract as output, v2_request as rules
+from mcp_server import context_contract
 from mcp_server.batch_output import symbols_for
 
 TOOLS = {"compare_closed_industries":"rotation", "screen_v45": "scan", "get_closed_turnover": "volume",
-         "study_stock_structure": "study", "get_tail_distribution": "tail"}
+         "study_stock_structure": "study", "get_tail_distribution": "tail",
+         "get_close_context": "context"}
 
 
 @lru_cache(maxsize=1)
@@ -24,6 +26,8 @@ def parts(active):
 
 
 def visible(name, active):
+    if name=="get_close_context":
+        return bool(context_contract.visible(active))
     if name=="study_stock_structure":
         return bool(parts(active))
     if name=="screen_v45":
@@ -33,6 +37,10 @@ def visible(name, active):
 
 def describe(tool, active):
     props=tool.input_schema["properties"]
+    if tool.name=="get_close_context":
+        allowed=context_contract.visible(active)
+        props["parts"]["items"]["enum"]=allowed
+        props["parts"].update(minItems=1,maxItems=len(allowed),uniqueItems=True)
     if tool.name=="study_stock_structure":
         props["parts"]["items"]["enum"]=parts(active)
         props["parts"].update(minItems=1, maxItems=len(parts(active)), uniqueItems=True)
@@ -53,7 +61,7 @@ def validate(name, raw, active):
         if type(raw) is not dict:
             raise ValueError
         args=dict({"keys":[],"filters":[],"industry":"","preset":""} if kind=="scan" else {},**raw)
-        required,path=rules.request(kind,args)
+        required,path=context_contract.request(kind,args)
         if not required <= active:
             raise ValueError
         if kind=="study":
@@ -89,6 +97,12 @@ def register(server, readonly, run):
             server.exposed.add(name)
             return True
         return False
+
+    if enabled("get_close_context"):
+        @server.tool(annotations=readonly,structured_output=True)
+        def get_close_context(parts:list[Literal["indices","themes","valuation","seats","quality"]]) -> dict:
+            """按需一次取最近完整收盘的指数强弱 indices、五日概念资金与涨幅 themes、市场估值 valuation、龙虎榜机构席位方向 seats、股东户数与扣非增长交集 quality。仅可选已启用项。"""
+            return fetch("get_close_context",dict(parts=parts))
 
     if enabled("compare_closed_industries"):
         @server.tool(annotations=readonly,structured_output=True)

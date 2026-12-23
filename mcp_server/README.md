@@ -1,5 +1,11 @@
 # astock-agent 本地 MCP
 
+### 可选的收盘联合分析
+
+[两种发布清单与回退](../docs/MCP_V2_RELEASE.md)互斥。八件候选以 get_close_context 在一次查询中按需读取三指数、近五日概念资金、估值、龙虎榜、v45 户数及成长交集。受限组件不出现在可选参数中。核对生成时间、交易日与有效样本，缺档分项报告。示例问题为「指数涨的时候多数股票也在涨吗？哪些概念今天资金强但五日仍流出？哪些证据会让这个判断失效？」实际工具以本次授权及发现为准。
+
+本地验证使用 tests/test_mcp_context.py 和 mcp_server/tests/test_close_context.py。tests/test_mcp_research_inputs.py 仅验证独立输入的计算与拒绝条件。minute_study.py、research_evidence.py 不进入网站发布或常驻副本。不要运行付费采集、临时补数、读取个人关注记录或触发回测。
+
 ### V2 集中候选
 
 见[发布清单](../docs/MCP_V2_RELEASE.md)。五项新查询共用原身份会话、独立清单与只读映射，不随代码检出开启。网站环境运行 tests/test_mcp_v2.py，MCP 环境运行 mcp_server/tests/test_v2_tools.py。v2_fields.json 仅由网站预设和字段定义导出，无行情记录。变更须用 v2_screen.dictionary() 比对，禁止直接从网页执行脚本。保留老版筛选和技术工具。

@@ -7,7 +7,8 @@ from mcp_server.batch_output import _checked_day, _name, _number, _require, symb
 from mcp_server.freshness import observation
 from mcp_server.p0_preview import SHANGHAI, market_state
 
-from mcp_server.v2_request import NAME, SOURCE, criteria, request
+from mcp_server.v2_request import NAME, SOURCE, criteria
+from mcp_server import context_contract
 
 
 def _count(n, limit=10000):
@@ -29,8 +30,14 @@ def _scan(row, args):
              and len(funnel)==len(keys)+len(original["custom"]) and all(_count(i) for i in funnel)
              and sorted([c,*funnel],reverse=True)==[c,*funnel] and funnel[-1]==h)
     codes=row["candidates"]
-    _require(type(codes) is list and len(codes)==min(5,h) and
-             (not codes or symbols_for(codes,set())==codes))
+    _require(type(codes) is list and len(codes)==min(5,h) and all(type(c) is str for c in codes)
+             and len(set(codes))==len(codes))
+    # This exception only applies to the screened list, never arbitrary price or study requests.
+    for code in codes:
+        if re.fullmatch(r"302[0-9]{3}\.SZ",code):
+            _require(row.get("listed_gem_verified") is True)
+        else:
+            _require(symbols_for([code],set())==[code])
     return dict(version="v45",**dict(original,keys=keys),order=row["order"],factor_rows=n,
                 scope_rows=s,complete_rows=c,matched=h,candidates=codes,funnel=funnel,
                 matched_pct=round(h*100/c,3) if c else None,
@@ -217,7 +224,7 @@ def _tail(data, day, stamp):
 
 
 def project(body, kind, args, now):
-    required,_=request(kind,args)
+    required,_=context_contract.request(kind,args)
     _require(body["data_kind"]=="REAL" and body["source"]==SOURCE and body["live"] is False
              and body["kind"]==kind and body["required"]==sorted(required))
     day=_checked_day(body,now).strftime("%Y%m%d")
@@ -231,6 +238,10 @@ def project(body, kind, args, now):
                 generated_at=at.isoformat(),checked_at=checked.isoformat(timespec="seconds"),
                 time_basis="已完成交易日缓存，generated_at 为基准分区修改时间")
     data=body["result"]
+    if kind=="context":
+        _require(body["actual_day"] == day and at <= datetime.fromisoformat(body["query_time"]))
+        parts=context_contract.project(data,args,day,checked,at)
+        return dict(result,parts=parts,time_basis="最新完整收盘。各项 partition_at 为所用文件的最晚修改时间，非行情或公告时间。")
     if kind=="rotation":
         result.update(source="Web closed session · industry leaders",time_basis="两个收盘采样时刻")
         return dict(result,**_leaders(data,day,at))
