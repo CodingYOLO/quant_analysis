@@ -1,5 +1,11 @@
 # AStock Real 的 Mac 常驻与恢复
 
+## 12 月 23 日复盘输出升级
+
+11:46 原通道恢复。11:52 仅更新私有运行副本 release-_edzwvxs 内的 mcp_server/batch_output.py 和 mcp_server/tunnel/financial_tools.py。11:52:50 子进程重连，原会话有效。网站、密钥、权限、启动项未改。新建 Codex 对话通过已连接的插件完成收盘复盘，普通 ChatGPT 实答与之相符。另用独立 STDIO 交叉核对筛选分母、日 K 与两条均线。详见[MCP V2 矩阵](MCP_V2_COVERAGE.md)。
+
+回退时先停止本机常驻服务，核对 ~/.local/share/astock-real/before-v2-20261223-115234 下两件旧文件与备份提交 d1ad14e 一致，按相对路径恢复原有私有权限后按本手册启动。服务重启需重新验证。只恢复这两个文件，保留权限清单、会话设置及钥匙串。
+
 ## 2026-12-23 起使用个人只读会话
 
 在 Finder 打开 [tunnel](../mcp_server/tunnel)。以下操作只管理这台 Mac，均不向网站取数。

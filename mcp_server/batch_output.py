@@ -61,7 +61,18 @@ def quotes(body, codes, now):
                            age_seconds=round(now.timestamp()-quote["ts"], 2))
         rows.append(row)
     n = sum(row["available"] for row in rows)
+    valid = [row for row in rows if row["available"]]
+    ages = [row["age_seconds"] for row in valid]
+    skew = round(max(ages) - min(ages), 2) if ages else None
+    comparison = dict(available=n >= 2 and skew <= 10, time_spread_seconds=skew,
+                      excluded=[r["symbol"] for r in rows if not r["available"]],
+                      note="同段有效行情时间差不超过十秒才比较。只代表本次证券样本，ETF 为基金价格。")
+    if comparison["available"]:
+        ranked = sorted(valid, key=lambda r: -r["pct_chg"])
+        comparison.update(by_change=[r["symbol"] for r in ranked],
+                          spread_pp=round(ranked[0]["pct_chg"]-ranked[-1]["pct_chg"], 4))
     return dict(result, rows=rows, included=n, requested=len(rows), available=bool(n),
+                comparison=comparison,
                 live=False, units="CNY/share or fund unit, unadjusted, percent",
                 note="Read individual snapshot times. Missing or stale symbols stay unavailable.")
 
@@ -171,15 +182,24 @@ def count(body, now):
     return dict(base, available=True, factor_date=actual, generated_at=generated.isoformat(),
                 time_basis="File modification time, closed daily factors only",
                 checked_at=local.isoformat(timespec="seconds"),
-                factor_rows=total, complete_rows=complete, count=matched)
+                factor_rows=total, complete_rows=complete, count=matched,
+                incomplete_rows=total-complete,
+                match_percent_of_complete=round(100*matched/complete, 3) if complete else None,
+                coverage_percent=round(100*complete/total, 3),
+                interpretation="命中率分母为条件完整样本。前五按筛选排序截取，不代表全部命中或行业归属。")
 
 
 def breadth_metrics(result):
     if not result.get("available"):
         return result
     n = result["included"]
+    _require(type(n) is int and n > 0 and all(type(result[k]) is int and result[k] >= 0
+             for k in ("up","down","flat")) and result["up"]+result["down"]+result["flat"] == n)
     return dict(result, net_advances=result["up"] - result["down"],
                 up_percent=round(result["up"] * 100 / n, 2),
+                down_percent=round(result["down"] * 100 / n, 2),
+                net_participation_pp=round((result["up"]-result["down"])*100/n, 2),
+                down_per_up=round(result["down"]/result["up"], 2) if result["up"] else None,
                 denominator="上涨、下跌与平盘合计，仅限网站有效样本")
 
 
@@ -217,9 +237,21 @@ def industry_context(market, sectors):
             item["tail_change_yi"] = hit["delta_yi"]
             item["tail_end_yi"] = hit["end_yi"]
             item["tail_n"] = hit["n"]
+            item["tail_sample_percent"] = round(100*hit["n"]/n, 2)
+            item["tail_direction"] = ("净额增加" if hit["delta_yi"]>0 else "净额减少")
+            item["tail_balance"] = ("期末净流入" if hit["end_yi"]>0 else
+                                    "期末净流出" if hit["end_yi"]<0 else "期末持平")
         out.append(item)
     _require(out or change)
+    participation = dict(
+        positive_without_majority=[r["industry"] for r in out if r["avg_pct"] > 0 and not r["majority_up"]],
+        positive_but_tail_negative=[r["industry"] for r in out if r["avg_pct"] > 0 and
+                                    "tail_end_yi" in r and r["tail_end_yi"]<0],
+        positive_with_majority=[r["industry"] for r in out if r["avg_pct"]>0 and r["majority_up"]],
+        tail_matched=sum("tail_n" in r for r in out),
+        sample="只在等权涨幅前列比较，缺失资金不能确认为中性。未过半含恰好一半。")
     return dict(available=True, source=sectors["source"], sampled_at=sample,
+                participation=participation,
                 snapshot_difference_seconds=round(skew,3), leaders=out,
                 majority_advancing_groups=sum(r["majority_up"] for r in out),
                 ranked_groups_shown=len(out), tail_estimates=change,
@@ -421,7 +453,48 @@ def daily(body, code, scopes, now):
         _require(bands["lower"] <= bands["mid"] <= bands["upper"]
                  and bands["mid"] == result["indicators"]["ma"]["ma20"])
         result["method"] = "网站日线指标用连续 65 个交易日初始化，递推指标与更长窗口可有差异。布林带为总体标准差。"
+    result["structure"] = daily_structure(result)
     return result
+
+
+def daily_structure(result):
+    """Only compare fields in this approved projection. No fetches or implicit scopes."""
+    summary = {"as_of": result["trade_date"], "adjustment": "none"}
+    bars = result.get("bars")
+    if bars:
+        last = bars[-1]["close"]
+        low = min(row["low"] for row in bars[:-1])
+        high = max(row["high"] for row in bars[:-1])
+        summary.update(prior9_high=high, prior9_low=low,
+                       prior9_from=bars[0]["period_end"], prior9_through=bars[-2]["period_end"],
+                       close_position="above" if last > high else "below" if last < low else "inside",
+                       low_to_close_pct=round(100*(last/low-1), 3),
+                       high_to_close_pct=round(100*(last/high-1), 3),
+                       change_5_sessions_pct=round(100*(last/bars[-6]["close"]-1), 3),
+                       reference="前九个完整日高低点剔除当日。用作短期观察边界，不能当作周月支撑压力。")
+    indicators = result.get("indicators")
+    if indicators:
+        ma = indicators["ma"]
+        macd = indicators["macd_12_26_9"]
+        kdj = indicators["kdj_9_3_3"]
+        _require(all(v > 0 for v in ma.values()))
+        _require(abs(macd["hist"]-2*(macd["dif"]-macd["dea"])) <= .00026)
+        _require(abs(kdj["j"]-(3*kdj["k"]-2*kdj["d"])) <= .00031)
+        def side(a,b):
+            return "above" if a>b else "below" if a<b else "equal"
+        summary.update(ma5_vs_20=side(ma["ma5"],ma["ma20"]),
+                       ma20_vs_60=side(ma["ma20"],ma["ma60"]),
+                       dif_vs_dea=side(macd["dif"],macd["dea"]), k_vs_d=side(kdj["k"],kdj["d"]),
+                       note="均线与动量可能相反。单期无法断言刚发生交叉或背离。")
+        if bars:
+            for n in (5,10):
+                _require(abs(math.fsum(b["close"] for b in bars[-n:])/n - ma[f"ma{n}"]) <= .00011)
+            band = indicators["boll_20_2"]
+            summary.update(ma5_ma10_verified=True,
+                           close_vs_ma_pct={k:round(100*(last/v-1),3) for k,v in ma.items()},
+                           boll_position="above" if last>band["upper"] else
+                                         "below" if last<band["lower"] else "inside")
+    return summary
 
 
 def snapshot(body, symbol, now):

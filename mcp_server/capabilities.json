@@ -1,5 +1,6 @@
 {
-  "catalog_version": "2026-12-23-owner-session",
+  "catalog_version": "2026-12-23-v2-evidence",
+  "research_evidence": "Existing grants only. Compare participation against market breadth, distinguish flow sign from change, report screening denominators, cross-check MA5/10 with unadjusted daily bars when both are permitted.",
   "owner_session": "First protected request uses Mac owner authentication. Default 480 minutes, configurable 30/60/240/480. Separate channel grants. Lock, logout, service restart, expiry or revocation invalidates access.",
   "scope": "astock_real local STDIO service; this catalog is metadata only",
   "enabled_tools": [
