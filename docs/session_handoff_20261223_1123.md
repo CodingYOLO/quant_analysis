@@ -18,3 +18,7 @@
 ## 版本管理
 
 独立 codex/backup 工作树以 e7ffdf3 为本次父版本。main 未移动且 135 个历史提交不在本次备份内。仅提交代码、测试、脱敏使用说明及交接，含敏感运维信息的本地总手册不上传。提交后以远端实查为准。
+
+11:24 已将本次 17 件提交到独立 codex/backup 并核验远端 SHA 为 fe644d763e27b87faea0269a94ab5d04b8ad0da5。父提交为 e7ffdf3，差异清单与审批范围一致。GitHub main 保持 4174f3b，本地 main 保持 7fe9d39，领先数仍为 135。本段单独以文档提交备份。
+
+本人再次就绪时可在 Mac 上双击 [real_start.command](../mcp_server/tunnel/real_start.command)，或由 Codex 调用原启动入口一次。在系统提示中仅允许本次访问，查看 [real_status.command](../mcp_server/tunnel/real_status.command) 确认在线。若本人已主动拒绝，不要重试。首次普通对话查询请留意约 22 秒的本人确认窗口。在个人两端交替问不同问题，核对一次验证、后续复用、时间与数据，无须提供密码、令牌或行情整表。
