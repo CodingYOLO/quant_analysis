@@ -216,7 +216,8 @@ ANALYSIS = (
     "行业比较使用同一时段和样本口径。两时点的估算变化不证明资金持续流入。"
     "筛选只报告实际命中。只返回计数时不得猜证券。盘中相对昨日 MA20 的位置不能当作新日线。"
     "技术指标按已完成周期与复权说明解读，提示样本和递推初始化的影响。"
-    "不需要用户指定工具。按用户问题只取必要证据，不重复读取已有结果。多个问题可独立回答，"
+    "每次新分析必须通过 MCP 重新读取最新有效数据，历史问题重读对应归档。不能用记忆、旧对话或上次行情代替查询。"
+    "不需要用户指定工具。同一次分析内复用经核实时效和口径仍一致的结果，跨时段重查。多个问题可独立回答，"
     "首个受保护查询由 Mac 请求 Touch ID 或系统密码。只读授权会话默认 8 小时，"
     "有效时 Codex 和个人 ChatGPT 各按自身权限直接组合工具，无需向用户逐项索要确认。"
     "锁屏、注销、重启服务、撤销或到期后须重新验证。不得在对话中索要密码或操作会话设置。"
@@ -249,16 +250,21 @@ def research_instructions(scopes, local):
                      "若有资金结果，对照同名组的方向与样本数，未上资金榜不代表零流入。"
                      "区分净额仍负但改善与净流入。缺少历史时不能断言轮动。")
         if "close_flow" in scopes and "flow" not in scopes:
-            steps.append("资金目前仅有最近收盘的行业尾盘变化，盘中实时资金不可用。"
+            steps.append("行业资金目前仅有最近收盘的尾盘变化，盘中实时资金不可用。"
                          "问盘后强势行业有无资金支持时，联合读取收盘广度与行业榜，"
                          "比对同日、样本家数和行业上涨比例，区分资金净额与增减额。")
     if context_contract.visible(scopes):
         steps.append("收盘背景用 get_close_context 一次按需选择已开放部分。对照同日有效市场广度与指数表现，"
-                     "比较概念当日净额和五日方向、涨幅与排名，说明背离及后续验证条件。"
+                     "比较概念当日净额和此前四日、涨幅与排名，五日合计含当日。四组计数按全部配对概念，非正含零。"
                      "不把概念净额和行业估算相加。龙虎榜仅限上榜样本，估值及股东户数筛选各用自己的分母。")
     if "v2_screen" in scopes and {"screen_count","screen_candidates"} <= scopes:
         steps.append("精确行业、自定义条件或预设用 screen_v45，核对行业、排序、完整样本和逐步计数。"
-                     "不要将筛选结果当成盘中信号。")
+                     "结合 selection 区分缺失与淘汰。诊断收窄原因按原顺序，不能倒推取消条件后的命中数。"
+                     "不补写未返回的名称和因子值。不要将筛选结果当成盘中信号。")
+        if "quotes" in scopes:
+            steps.append("连续交易时问高级筛选候选今天表现，设 with_quotes=true。使用同次 candidate_quotes，"
+                         "按代码核对原排名和逐股时间，不补查范围外证券。仅 comparison.available 时比较，"
+                         "用样本中位数区分相对强势与实际上涨，分开写因子日和报价日。")
     if {"v2_rotation","close_industry"} <= scopes:
         steps.append("行业轮动先取 compare_closed_industries 的相邻收盘榜，再看同日资金。"
                      "区分排名变化、涨幅和参涨率，不把榜单更替称为资金迁移。")
@@ -266,8 +272,10 @@ def research_instructions(scopes, local):
         steps.append("问改善是否均已流入或寻找反例，取 get_tail_distribution 的全体配对统计。"
                      "核对同日、两端时刻、样本数。改善数为零时不做方向推断。")
     if v2_tools.parts(scopes):
-        steps.append("多周期、成本或日资金用 study_stock_structure，限已开放的 parts。"
-                     "分周期核对样本、截至日期、复权、价量冲突与失效条件。日资金不可与尾盘估算相加。")
+        steps.append("单股综合诊断用 study_stock_structure，一次选齐相关且已开放的 parts。"
+                     "分周期核对样本、截至日期、复权、区间边界、量能及动量反证。"
+                     "区分首次交叉与仍在上方，列出能推翻判断的具体条件。MA20 与布林中轨不算两份证据。"
+                     "成本分位不证明筹码峰。比较最近与此前五日，日资金不可与尾盘估算相加。")
     if "screen_count" in scopes:
         steps.append("问符合条件的股票，调用 screen_cached_stocks。仅支持全市场交集，"
                      "不得把全市场候选当作指定板块的筛选。仅选用户要求的条件，不得省略不支持的条件。"
@@ -338,7 +346,40 @@ def build(guard, *, codex_access=None, codex_instructions=""):
             with website() as api:
                 yield api
 
-    def run(tool, purpose, required, read, project, session=None, context_scopes=None):
+    def observe_candidates(api, result, today_open, allowed):
+        current = now()
+        codes = result["candidates"]
+        eligible = [code for code in codes if not code.startswith("302")]
+        observation = dict(available=False, factor_day=result["trade_date"],
+                           outside_quote_scope=[c for c in codes if c not in eligible])
+        if not eligible:
+            observation["reason"] = "无可批查候选，未读取行情。"
+        elif today_open is not True or result["trade_date"] >= current.date().isoformat():
+            observation["reason"] = "未核实当日交易与前收盘分区，未读取行情。"
+        else:
+            symbols = batch_output.symbols_for(eligible, set())
+            guard.recheck()
+            if not allowed():
+                raise PermissionError
+            try:
+                response = api.quotes(symbols)
+                stamp = now()
+                snapshot = batch_output.quotes(response, symbols, stamp)
+            except PermissionError:
+                raise
+            except (RuntimeError, OSError, ValueError, KeyError, TypeError, ArithmeticError, AttributeError):
+                observation["reason"] = "批量行情读取或时效核验失败，仅保留收盘筛选。"
+            else:
+                ranks = {code:i for i,code in enumerate(codes, 1)}
+                for row in snapshot["rows"]:
+                    row["screen_rank"] = ranks[row["symbol"]]
+                observation.update(snapshot)
+                observation["note"] = ("按代码关联，排名来自前一完整交易日。逐股时点与昨收见各行。"
+                                       "当日涨跌不验证所有原条件，也不等于实时重算策略。")
+        return observation
+
+    def run(tool, purpose, required, read, project, session=None, context_scopes=None, *,
+            candidate_quotes=False):
         if context_scopes:
             required = required | context_scopes | {"overview_context"}
             purpose = "overview_close" if "close_flow" in context_scopes else "overview_industry"
@@ -353,6 +394,16 @@ def build(guard, *, codex_access=None, codex_instructions=""):
                 guard.recheck()
                 body = read(api)
                 result = project(body, now=now())
+                if candidate_quotes:
+                    # Only the checked, limited result can supply symbols. No second query on holidays.
+                    if tool != "screen_v45" or "quotes" not in required or not allowed():
+                        raise PermissionError
+                    observation = observe_candidates(api, result, body["today_open"], allowed)
+                    guard.recheck()
+                    if not allowed():
+                        raise PermissionError
+                    result = project(body, now=now())
+                    result["candidate_quotes"] = observation
                 if context_scopes and result.get("available"):
                     if not allowed():
                         raise PermissionError

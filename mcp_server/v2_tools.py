@@ -45,6 +45,11 @@ def describe(tool, active):
         props["parts"]["items"]["enum"]=parts(active)
         props["parts"].update(minItems=1, maxItems=len(parts(active)), uniqueItems=True)
     if tool.name=="screen_v45":
+        if "quotes" not in active:
+            props.pop("with_quotes", None)
+        else:
+            props["with_quotes"]["description"]="仅连续交易时按需取前五候选的一次批量行情，不复算盘中因子。"
+            tool.description += " 连续交易时要比较候选当日表现，指定 with_quotes=true，核对原排名、报价时间及缺失。"
         schema=dictionary()
         props["keys"].update(maxItems=16,uniqueItems=True,description="可选条件，取交集。"+
             "、".join(f"{key}={label}" for key,label in schema["keys"].items()))
@@ -60,6 +65,11 @@ def validate(name, raw, active):
         kind=TOOLS[name]
         if type(raw) is not dict:
             raise ValueError
+        if kind=="scan":
+            raw = dict(raw)
+            with_quotes = raw.pop("with_quotes", False)
+            if type(with_quotes) is not bool or (with_quotes and "quotes" not in active):
+                raise ValueError
         args=dict({"keys":[],"filters":[],"industry":"","preset":""} if kind=="scan" else {},**raw)
         required,path=context_contract.request(kind,args)
         if not required <= active:
@@ -90,6 +100,9 @@ def register(server, readonly, run):
                     raise ValueError("Screener definition changed")
             return result
 
+        if kind == "scan" and raw.get("with_quotes"):
+            return run(name,kind,scopes | {"quotes"},lambda api:api._read_web(path),checked,
+                       session="market", candidate_quotes=True)
         return run(name,kind,scopes,lambda api:api._read_web(path),checked)
 
     def enabled(name):
@@ -130,6 +143,8 @@ def register(server, readonly, run):
 
     if enabled("screen_v45"):
         @server.tool(annotations=readonly,structured_output=True)
-        def screen_v45(keys:list[str]=[],filters:list[str]=[],industry:str="",preset:str="") -> dict:
-            """最近闭合 v45，自定义条件如 pe_ttm:gt:0。精确行业名或全市场，按交集给逐步计数和前五。preset 与 keys 互斥，均可叠加 filters。不执行或保存私人策略。"""
-            return fetch("screen_v45",dict(keys=keys,filters=filters,industry=industry,preset=preset))
+        def screen_v45(keys:list[str]=[],filters:list[str]=[],industry:str="",preset:str="",
+                       with_quotes:bool=False) -> dict:
+            """最近闭合 v45，自定义条件如 pe_ttm:gt:0。精确行业名或全市场，按交集给前五、缺失和顺序淘汰人数。preset 与 keys 互斥，均可叠加 filters。不执行或保存私人策略。"""
+            return fetch("screen_v45",dict(keys=keys,filters=filters,industry=industry,preset=preset,
+                                           with_quotes=with_quotes))

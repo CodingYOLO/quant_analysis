@@ -1,19 +1,19 @@
 {
-  "catalog_version": "2026-12-23-v2-context-candidate",
+  "catalog_version": "2026-12-23-v2-analysis-candidate",
   "optional_context_candidate": {
     "tool": "get_close_context",
-    "state": "Separate eight-file release required. Discovery also requires matching channel grants and an owner session for each read.",
+    "state": "Eight-file release approved. Activation depends on site checks, actual channel grants and owner session for each read.",
     "closed_only": ["indices", "themes", "valuation", "seats", "quality"],
     "limits": "Three index benchmarks, five matched-session concept leaders, separate valuation samples, institutional seat direction counts and v45 disclosure/growth intersections. No constituents, portfolios or news text.",
     "not_registered": ["intraday_rotation", "minute_study", "margin", "macro", "news_risk", "resonance", "factor_history"]
   },
   "v2_release_candidates": {
     "state": "Offline only until website release, separate receiver scopes and real acceptance",
-    "compare_closed_industries": "Two consecutive completed close leader lists, no skipping gaps",
+    "compare_closed_industries": "Two adjacent close leader lists, rank gains versus declining participation, positive averages without majority gains. No intraday path.",
     "get_tail_distribution": "All paired industry counts and at most one negative counterexample",
     "get_closed_turnover": "Six Shanghai and Shenzhen stock close samples. No Beijing component.",
-    "screen_v45": "187 website conditions, 78 custom fields and 31 presets, exact industry, at most five codes",
-    "study_stock_structure": "Closed daily, weekly and monthly periods. Chip cost and flow require separate scopes."
+    "screen_v45": "187 website conditions, 78 custom fields and 31 presets. Ordered exclusions and at most five codes. Optional same-session quote comparison requires independent batch permission and continuous trading.",
+    "study_stock_structure": "Closed day, week and month. Boundary, relative volume and momentum conflicts. Cost percentiles and disjoint flow comparisons require their own scopes."
   },
   "research_evidence": "Existing grants only. Compare participation against market breadth, distinguish flow sign from change, report screening denominators, cross-check MA5/10 with unadjusted daily bars when both are permitted.",
   "owner_session": "First protected request uses Mac owner authentication. Default 480 minutes, configurable 30/60/240/480. Separate channel grants. Lock, logout, service restart, expiry or revocation invalidates access.",

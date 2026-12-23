@@ -15,6 +15,23 @@ def _count(n, limit=10000):
     return type(n) is int and 0 <= n <= limit
 
 
+def _selection(scope, complete, keys, custom, funnel):
+    """Match the website's ordered masks. Missing rows never enter the first step."""
+    steps = []
+    before = complete
+    for label, after in zip([*keys, *custom], funnel, strict=True):
+        steps.append(dict(condition=label, before=before, removed=before-after, remaining=after,
+                          retained_pct=round(after * 100 / before, 2) if before else None))
+        before = after
+    largest = max(step["removed"] for step in steps)
+    return dict(missing=scope-complete, coverage_pct=round(complete * 100 / scope, 2),
+                rejected=complete-before, steps=steps,
+                largest_drop_steps=[i for i, step in enumerate(steps, 1)
+                                    if largest and step["removed"] == largest],
+                note="从所有条件与排序列均完整的样本开始。最大淘汰按人数，步骤从 1 起，可并列。"
+                     "结果依赖条件次序，不能由此推算去掉某一条件后的命中数。")
+
+
 def _scan(row, args):
     original=criteria(**args)
     keys=row["keys"]
@@ -40,6 +57,7 @@ def _scan(row, args):
             _require(symbols_for([code],set())==[code])
     return dict(version="v45",**dict(original,keys=keys),order=row["order"],factor_rows=n,
                 scope_rows=s,complete_rows=c,matched=h,candidates=codes,funnel=funnel,
+                selection=_selection(s,c,keys,original["custom"],funnel),
                 matched_pct=round(h*100/c,3) if c else None,
                 note="按筛选列完整且可排序的样本取交集，funnel 依次为各条件后的剩余数。按排序列降序，"
                      "同分代码升序，最多五只。缺值排除，历史筛选不等于当前入场条件。")
@@ -95,6 +113,29 @@ def _transition(previous, latest):
     return changes
 
 
+def _period_evidence(row):
+    """Use only the period's own closed bars. Never reconstruct a price from a rounded ratio."""
+    direction = row["direction"]
+    side = {"up":1, "down":-1}.get(direction)
+    position = row["position"]
+    volume = row["volume_vs_prior20"]
+    _require(volume is None or volume >= 0)
+    _require((row["closed_bars"] >= 21) == (position != "unknown"))
+    boundary = {"above_prior_high":"prior20_high", "below_prior_low":"prior20_low"}.get(position)
+    evidence = dict(range_test=position,
+                    retest_level=row[boundary] if boundary else None,
+                    volume_vs_mean=("unknown" if volume is None else "above" if volume>1
+                                    else "below" if volume<1 else "at_rounded_mean"))
+    # Near-zero rounded spreads do not establish an opposing/supporting signal.
+    for family, label in (("macd_12_26_9","macd"), ("kdj_9_3_3","kdj")):
+        item = row.get("change_from_previous", {}).get(family)
+        spread = item["current_spread"] if item else None
+        evidence[label+"_vs_trend"] = (
+            "undetermined" if not side or spread is None or abs(spread) <= .0001
+            else "supports" if side * spread > 0 else "opposes")
+    return evidence
+
+
 def _trends(item, day):
     _require(item["adjustment"]=="none" and item["closed_through"]==day
              and _count(item["sessions"],530) and item["sessions"]>=22)
@@ -129,14 +170,17 @@ def _trends(item, day):
                 shown["previous_at"]=row["previous_at"]
                 shown["change_from_previous"]=_transition(
                     _indicators(row["previous"],n-1),shown["indicators"])
+            shown["evidence"] = _period_evidence(shown)
         result[freq]=shown
     signs={v["direction"] for v in result.values()}
     verdict=("conflict" if {"up","down"}<=signs else "insufficient" if "unknown" in signs
              else "aligned" if signs in ({"up"},{"down"}) else "mixed")
     _require(item["comparison"]==verdict)
     return dict(comparison=verdict,periods=result,sessions=item["sessions"],adjustment="none",
+                unresolved=[f for f,r in result.items() if r["direction"]=="unknown"],
                 note="日周月均为已闭合周期，未复权，按最后实际交易日标记。前后两期只可确认一次变化。方向比较收盘与 MA20 斜率。"
-                     "高低边界为此前 20 根，不含当期。价格单位元，量比为最新成交量对前20根均量。样本不足不能认定共振。递推指标初始化与短窗可不同。")
+                     "高低边界为此前 20 根，不含当期。突破或跌破的边界仅供复核。价格单位元，量比为最新成交量对前20根均量。"
+                     "动量对照使用 DIF−DEA、K−D 的方向，不等于新交叉。样本不足不能认定共振。递推指标初始化与短窗可不同。")
 
 
 def _component(key, item, day, code):
@@ -152,7 +196,8 @@ def _component(key, item, day, code):
                  and 0<vals["p15"]<=vals["median"]<=vals["p85"] and vals["avg"]>0
                  and 0<=vals["winner"]<=100 and item["position"] in ("above","below","inside"))
         return dict(available=True,source="Tushare cyq_perf",**vals,position=item["position"],
-                    note="成本分位与均价为元，获利比例为百分比，不代表机构成本。")
+                    central70_width_pct_median=round(100*(vals["p85"]-vals["p15"])/vals["median"], 3),
+                    note="成本分位与均价为元，获利比例为百分比。中央70%分位跨度按中位成本归一，不能识别单一密集峰或机构成本。")
     _require(key=="flows" and _number(item["prior_five_net_yi"]))
     windows={}
     for count in (1,5,20):
@@ -160,11 +205,18 @@ def _component(key, item, day, code):
         _require(w["end"]==day and (_day(w["start"])==_day(day) if count==1 else _day(w["start"])<_day(day))
                  and _number(w["net_yi"]) and _count(w["positive_days"],count))
         windows[str(count)]={k:w[k] for k in ("start","end","net_yi","positive_days")}
-    _require(windows["20"]["start"] < windows["5"]["start"])
+    one, five, twenty = (windows[str(n)] for n in (1, 5, 20))
+    _require(twenty["start"] < five["start"] and
+             0 <= five["positive_days"] - one["positive_days"] <= 4 and
+             0 <= twenty["positive_days"] - five["positive_days"] <= 15)
+    previous_four = round(five["net_yi"] - one["net_yi"], 6)
     return dict(available=True,source="Tushare moneyflow",windows=windows,
                 prior_five_net_yi=item["prior_five_net_yi"],
+                previous_four_net_yi=previous_four,
+                last_vs_previous_four=("unclear" if abs(previous_four)<=.000001 or not one["net_yi"]
+                                       else "opposite" if (previous_four>0)!=(one["net_yi"]>0) else "same"),
                 recent_minus_prior_five_yi=round(windows["5"]["net_yi"]-item["prior_five_net_yi"],6),
-                note="大单加超大单日净额，亿元。比较相邻两个不重叠五日窗口。不能与尾盘内外盘估算相加。")
+                note="大单加超大单日净额，亿元。近五日含当日，前四日用两项相减。比较相邻两个不重叠五日窗口。不能与尾盘内外盘估算相加。")
 
 
 def _leaders(data, day, stamp):
@@ -189,9 +241,14 @@ def _leaders(data, day, stamp):
         return output
     old,new=clean(first),clean(last)
     retained=[dict(industry=name,rank_gain=old[name]["rank"]-row["rank"],
+                   average_change_pp=round(row["avg_pct"]-old[name]["avg_pct"],4),
                    participation_change_pp=round((row["up_ratio"]-old[name]["up_ratio"])*100,2),
                    same_sample_size=old[name]["n"]==row["n"]) for name,row in new.items() if name in old]
     return dict(previous_at=first["sample"],as_of=last["sample"],previous=old,latest=new,
+                positive_without_majority=[name for name,row in new.items()
+                                           if row["avg_pct"]>0 and 2*row["up"]<=row["n"]],
+                rank_up_breadth_down=[r["industry"] for r in retained
+                                      if r["rank_gain"]>0 and r["participation_change_pp"]<0],
                 entered=[name for name in new if name not in old],left=[name for name in old if name not in new],
                 retained=retained,note="连续两次完整收盘，等权涨幅前五。仅比较同名行业名次和参涨率。"
                 "进出榜不表示资金转移，同样本量不证明成分相同，映射生效日未知。第五名同涨幅按名称排序。")
@@ -223,6 +280,29 @@ def _tail(data, day, stamp):
                      "改善后的净流入、仍为负和恰为零分列。没有改善样本时无法判断。不能据此认定连续流入。")
 
 
+def _close_comparison(parts):
+    """Derive contrasts strictly from the filtered, date-checked parts."""
+    indices = parts.get("indices", {})
+    if indices.get("available"):
+        for row in indices["series"].values():
+            row["distance_ma20_pct"] = round(100*(row["close"]/row["ma20"]-1), 3)
+            row["day_vs_20d"] = ("unclear" if not row["pct1"] or not row["pct20"]
+                                 else "opposite" if row["pct1"]*row["pct20"]<0 else "same")
+    themes = parts.get("themes", {})
+    if themes.get("available"):
+        up, inflow, both = (themes[k] for k in ("up", "inflow", "up_and_inflow"))
+        themes["today_counts"] = dict(up_inflow=both, up_nonpositive=up-both,
+                                     nonup_inflow=inflow-both,
+                                     nonup_nonpositive=themes["matched"]-up-inflow+both)
+        for rank, row in enumerate(themes["leaders"], 1):
+            prev = round(row["net5_yi"]-row["net_yi"], 4)
+            row.update(rank=rank, rank_gain=row["prior_rank"]-rank, previous_four_net_yi=prev,
+                       day_vs_prior_four=("unclear" if abs(prev)<=.0001 or not row["net_yi"]
+                                          else "opposite" if prev*row["net_yi"]<0 else "same"))
+        themes["note"] += (" 当日四组只含五日配对概念，非正含零。名次对比前一日，前四日净额为舍入后差值。"
+                          "概念上涨数量不代表成分股上涨数量。")
+
+
 def project(body, kind, args, now):
     required,_=context_contract.request(kind,args)
     _require(body["data_kind"]=="REAL" and body["source"]==SOURCE and body["live"] is False
@@ -230,7 +310,8 @@ def project(body, kind, args, now):
     day=_checked_day(body,now).strftime("%Y%m%d")
     checked=now.astimezone(SHANGHAI)
     at=datetime.fromisoformat(body["generated_at"])
-    _require(at.utcoffset()==checked.utcoffset() and at<=checked and at.strftime("%Y%m%d%H%M%S")>=day+"150000")
+    _require(at.utcoffset()==checked.utcoffset() and at<=datetime.fromisoformat(body["query_time"])
+             and at.strftime("%Y%m%d%H%M%S")>=day+"150000")
     _require(observation("screen" if kind=="scan" else "daily",now=checked,required_day=day,
                          actual_day=body["actual_day"])["usable"])
     result=dict(source=SOURCE,data_kind="REAL",live=False,available=True,
@@ -239,8 +320,9 @@ def project(body, kind, args, now):
                 time_basis="已完成交易日缓存，generated_at 为基准分区修改时间")
     data=body["result"]
     if kind=="context":
-        _require(body["actual_day"] == day and at <= datetime.fromisoformat(body["query_time"]))
+        _require(body["actual_day"] == day)
         parts=context_contract.project(data,args,day,checked,at)
+        _close_comparison(parts)
         return dict(result,parts=parts,time_basis="最新完整收盘。各项 partition_at 为所用文件的最晚修改时间，非行情或公告时间。")
     if kind=="rotation":
         result.update(source="Web closed session · industry leaders",time_basis="两个收盘采样时刻")
@@ -256,19 +338,17 @@ def project(body, kind, args, now):
         for k in args["parts"]:
             try:
                 parts[k]=_component(k,data["parts"][k],day,args["code"])
-            except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError,IndexError):
-                parts[k]=dict(available=False,reason="该模块的数据或口径未能通过核验")
-        for k,part in parts.items():
-            if part["available"]:
+                if not parts[k]["available"]:
+                    continue
                 category={"chips":"chips","periods":"indicators","flows":"daily_flow"}[k]
                 stamp=datetime.fromisoformat(data["modified_at"][k])
-                if not (stamp.utcoffset()==checked.utcoffset() and stamp<=checked
-                        and stamp.strftime("%Y%m%d%H%M%S")>=day+"150000"
-                        and observation(category,now=checked,required_day=day,
-                                        actual_day=body["actual_day"],stamp=stamp.timestamp())["usable"]):
-                    parts[k]=dict(available=False,reason="模块分区时间或交易日不符")
-                    continue
-                part["partition_at"]=stamp.isoformat()
+                _require(stamp.utcoffset()==checked.utcoffset() and stamp<=datetime.fromisoformat(body["query_time"])
+                         and stamp.strftime("%Y%m%d%H%M%S")>=day+"150000"
+                         and observation(category,now=checked,required_day=day,
+                                         actual_day=body["actual_day"],stamp=stamp.timestamp())["usable"])
+                parts[k]["partition_at"]=stamp.isoformat()
+            except (ValueError,KeyError,TypeError,ArithmeticError,AttributeError,IndexError):
+                parts[k]=dict(available=False,reason="该模块的数据、分区时间或口径未通过核验")
         return dict(result,code=args["code"],parts=parts,available=any(v["available"] for v in parts.values()))
     days=data["days"]
     ids=[_day(r["day"]) for r in days]

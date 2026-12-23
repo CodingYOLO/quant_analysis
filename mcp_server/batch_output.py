@@ -2,6 +2,7 @@
 from datetime import datetime
 import math
 import re
+from statistics import median
 
 from mcp_server.freshness import tick_evidence
 from mcp_server.p0_preview import SHANGHAI, market_state
@@ -62,14 +63,18 @@ def quotes(body, codes, now):
         rows.append(row)
     n = sum(row["available"] for row in rows)
     valid = [row for row in rows if row["available"]]
-    ages = [row["age_seconds"] for row in valid]
-    skew = round(max(ages) - min(ages), 2) if ages else None
+    times = [datetime.fromisoformat(row["as_of"]) for row in valid]
+    skew = (max(times)-min(times)).total_seconds() if times else None
     comparison = dict(available=n >= 2 and skew <= 10, time_spread_seconds=skew,
                       excluded=[r["symbol"] for r in rows if not r["available"]],
                       note="同段有效行情时间差不超过十秒才比较。只代表本次证券样本，ETF 为基金价格。")
     if comparison["available"]:
         ranked = sorted(valid, key=lambda r: -r["pct_chg"])
+        midpoint = median(r["pct_chg"] for r in valid)
         comparison.update(by_change=[r["symbol"] for r in ranked],
+                          median_pct=round(midpoint, 4),
+                          vs_median_pp={r["symbol"]:round(r["pct_chg"]-midpoint, 4) for r in valid},
+                          positive=sum(r["pct_chg"]>0 for r in valid),
                           spread_pp=round(ranked[0]["pct_chg"]-ranked[-1]["pct_chg"], 4))
     return dict(result, rows=rows, included=n, requested=len(rows), available=bool(n),
                 comparison=comparison,

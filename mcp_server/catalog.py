@@ -64,7 +64,11 @@ def codex_capabilities(scopes) -> dict:
     for name, kind in v2_tools.TOOLS.items():
         if v2_tools.visible(name,scopes):
             limits = {"study": v2_tools.parts(scopes), "context": context_contract.visible(scopes)}
-            catalog["enabled_tools"].append(dict(name=name,data=kind,source="Web closed cache",
+            source = "Web closed cache"
+            if kind == "scan" and "quotes" in scopes:
+                limits["scan"] = "Closed factors. Optional with_quotes during continuous trading, up to five eligible matches."
+                source += " and optional Web L1 batch"
+            catalog["enabled_tools"].append(dict(name=name,data=kind,source=source,
                 limits=limits.get(kind, "closed sessions only")))
     catalog["not_enabled"] = pending
     catalog["v1_scopes"] = sorted(scopes)
