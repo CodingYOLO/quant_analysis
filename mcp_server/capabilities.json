@@ -1,14 +1,14 @@
 {
-  "catalog_version": "2026-12-23-v2-analysis-candidate",
+  "catalog_version": "2026-12-23-v2-resident",
   "optional_context_candidate": {
     "tool": "get_close_context",
-    "state": "Eight-file release approved. Activation depends on site checks, actual channel grants and owner session for each read.",
+    "state": "Deployed. Check enabled_tools and the currently permitted parts at query time. Use only a verified completed session.",
     "closed_only": ["indices", "themes", "valuation", "seats", "quality"],
     "limits": "Three index benchmarks, five matched-session concept leaders, separate valuation samples, institutional seat direction counts and v45 disclosure/growth intersections. No constituents, portfolios or news text.",
     "not_registered": ["intraday_rotation", "minute_study", "margin", "macro", "news_risk", "resonance", "factor_history"]
   },
   "v2_release_candidates": {
-    "state": "Offline only until website release, separate receiver scopes and real acceptance",
+    "state": "Deployed. These descriptions are release metadata. Use only the tools and fields exposed in the current recipient's session.",
     "compare_closed_industries": "Two adjacent close leader lists, rank gains versus declining participation, positive averages without majority gains. No intraday path.",
     "get_tail_distribution": "All paired industry counts and at most one negative counterexample",
     "get_closed_turnover": "Six Shanghai and Shenzhen stock close samples. No Beijing component.",
@@ -92,8 +92,8 @@
     },
     {
       "priority": "P0",
-      "capability": "Index quote",
-      "reason": "candidate Web paths may access Sina or Tushare; no side-effect-free source and timestamp validation"
+      "capability": "Live index quotes",
+      "reason": "Only completed index sessions are supported through get_close_context when indices is available."
     },
     {
       "priority": "P0",
@@ -102,13 +102,13 @@
     },
     {
       "priority": "P1",
-      "capability": "stock/ETF D-W-M K-line and batch MA/MACD/BOLL/KDJ",
-      "reason": "Single-stock D/W/M, chip cost and historical flow checked on the site in isolation. Only daily stock bars and indicators are available via the deployed endpoint."
+      "capability": "ETF multi-period studies, full bar series and batch indicators",
+      "reason": "study_stock_structure covers a single stock and closed periods only. get_stock_technical has a separate short daily window."
     },
     {
       "priority": "P2",
-      "capability": "fundamentals, chip, margin and research datasets",
-      "reason": "permissions, data caliber, cold-fetch and personal-data checks pending"
+      "capability": "Detailed financial statements, chip histograms, margin and research datasets",
+      "reason": "Approved summaries are separately gated. No full datasets, private data or on-demand paid fetches."
     },
     {
       "priority": "P3",
@@ -130,8 +130,8 @@
     "Only use astock_mock for explicit simulation tests; do not silently replace missing real data with MOCK or web figures."
   ],
   "separate_channels": {
-    "snapshot_date_shanghai": "2026-12-22",
-    "website": "Six authenticated routes. Market, industry, closing flow estimates, selected quotes, screens and daily studies. Concepts and live money flow disabled.",
+    "snapshot_date_shanghai": "2026-12-23",
+    "website": "Six original authenticated routes plus one scoped V2 route with six closed-session queries. Live money flow and concept constituent breadth remain disabled.",
     "mac_registered": {
       "get_market_overview": "Sample breadth and optional same-session industry comparison including estimated net changes after close.",
       "get_sector_rankings": "Top or bottom five industries. No concepts or intraday flow.",
@@ -139,7 +139,13 @@
       "get_batch_quotes": "1 to 8 including three allowlisted ETF codes in continuous trading.",
       "screen_cached_stocks": "Six conditions. Counts, first five and provisional changes by scope.",
       "get_stock_technical": "Unadjusted daily indicators or ten OHLC bars for one stock.",
-      "describe_screen_rules": "Six built-in rule definitions."
+      "describe_screen_rules": "Six built-in rule definitions.",
+      "get_close_context": "Three closed indices, matched concept summaries, valuation, institutional seats and v45 quality counts by part.",
+      "get_closed_turnover": "Six consecutive Shanghai and Shenzhen stock sessions.",
+      "compare_closed_industries": "Compare rank and participation across two adjacent closes.",
+      "get_tail_distribution": "Paired industry changes with sign and a possible counterexample.",
+      "study_stock_structure": "Single-stock closed day, week, month, chip cost and large-order flow by part.",
+      "screen_v45": "Completed factors, optional exact industry, ordered exclusions and five candidates at most. Quote comparison requires continuous trading and independent permissions."
     },
     "note": "Release registry only. Runtime permissions, cached client discovery, owner confirmation, availability and successful conversation are separate. Consult latest handoff."
   }
