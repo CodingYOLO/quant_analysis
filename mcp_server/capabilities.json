@@ -1,5 +1,6 @@
 {
-  "catalog_version": "2026-12-22-research-close",
+  "catalog_version": "2026-12-23-owner-session",
+  "owner_session": "First protected request uses Mac owner authentication. Default 480 minutes, configurable 30/60/240/480. Separate channel grants. Lock, logout, service restart, expiry or revocation invalidates access.",
   "scope": "astock_real local STDIO service; this catalog is metadata only",
   "enabled_tools": [
     {

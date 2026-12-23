@@ -59,7 +59,7 @@ def codex_capabilities(scopes) -> dict:
             continue
         _, name, limits = condition
         catalog["enabled_tools"].append(dict(name=name, data=item["capability"], source=item["source"],
-                                             limits=limits, approval="Mac owner on every call"))
+                                             limits=limits, approval="Mac read-only owner session"))
     catalog["not_enabled"] = pending
     catalog["v1_scopes"] = sorted(scopes)
     return catalog

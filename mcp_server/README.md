@@ -1,5 +1,11 @@
 # astock-agent 本地 MCP
 
+## 个人 Mac 只读授权
+
+首次受保护查询用 Touch ID 或 Mac 系统密码验证。个人 ChatGPT 与 Codex 共享 8 小时身份会话，工具许可仍然各自独立。连续提问无需逐项确认，到期时间不会随着提问顺延。锁屏、注销、服务重启和手动撤销都会失效。仅查看工具清单不弹窗。旧进程需要重新加载，已开启的对话可能仍有旧说明。
+
+在 Finder 中打开 [tunnel](tunnel)，双击 [real_status.command](tunnel/real_status.command) 查看状态和预计到期时间，[real_duration.command](tunnel/real_duration.command) 选择 30、60、240 或 480 分钟，[real_revoke.command](tunnel/real_revoke.command) 立即撤销。设置时长也会撤销当前授权。钥匙串只用于通道启动，详见[运维与恢复](../docs/MCP_REAL_MAC_SERVICE.md)。
+
 ## 直接问投研问题
 
 网站负责取数和已有计算，MCP 负责校验并提供必要字段，当前 Codex 或 ChatGPT 对话模型综合回答。没有新增后台模型请求。数据验收核对股票身份、日期、单位、覆盖率、缺失及同源复算。回答验收要求能解释结论依赖的比较、相反证据及失效条件。只贴数字无法通过。MCP 可以给模型提供数据和分析指引，无法替用户端证明每个新回答都合格。
@@ -32,7 +38,7 @@
 
 普通 ChatGPT 已连接 AStock Real，所有真实工具共用 `astock-real`。Codex 本机 `astock_real` 不变。禁止按工具增建隧道。
 
-**日常使用**　采用[用户级常驻服务](../docs/MCP_REAL_MAC_SERVICE.md)。只在系统提示时核对钥匙串并允许本次访问。在普通对话直接问“今天市场是不是普跌？结合强势行业的内部上涨比例和尾盘资金，判断强势是否有支撑”。在 Mac 确认本人发起的复盘，不发送密钥。
+**日常使用**　采用[用户级常驻服务](../docs/MCP_REAL_MAC_SERVICE.md)。只在系统提示时核对钥匙串并允许本次访问。在普通对话直接问“今天市场是不是普跌？结合强势行业的内部上涨比例和尾盘资金，判断强势是否有支撑”。仅在 Mac 系统弹窗中完成首次验证，不发送密钥。
 
 [查看状态](tunnel/real_status.command) · [启动](tunnel/real_start.command) · [停止](tunnel/real_stop.command) · [重启](tunnel/real_restart.command) · [禁用自启](tunnel/real_disable.command) · [启用自启](tunnel/real_enable.command)
 
@@ -56,7 +62,7 @@
 
 [部署与验收清单](../docs/MCP_BATCH2_PLAN_20261221.md)含最新六件和原四件历史。v45 每次核对目标交易日的因子和日线文件，命中缓存时也检查原地覆盖。
 
-普通 ChatGPT 的常驻入口为 [financial_tools.py](tunnel/financial_tools.py)。在私有目录按 real-permitted 与 real-enabled 交集注册。Codex 经 launch_real.py 使用独立的 codex 两份清单。共用滚动限流及配套本人确认程序。工具发现不读取网站。
+普通 ChatGPT 的常驻入口为 [financial_tools.py](tunnel/financial_tools.py)。在私有目录按 real-permitted 与 real-enabled 交集注册。Codex 经 launch_real.py 使用独立的 codex 两份清单。共用滚动限流及本机只读会话。工具发现不读取网站。
 
 站内 status、market、research、quotes、screen、technical 均在鉴权后按范围可读。概念和盘中资金暂停，history 未注册。v1.ENABLED 为旧入口的兼容逻辑，不用全局开关替代个人清单。
 
@@ -118,6 +124,8 @@ Mac 和 Git 备份中的默认 `ENABLED` 仍为空。重建本地进程后，原
 网站环境和 MCP 环境同时存在时执行发布表末尾的回归命令。test_market_pipeline 通过子进程复用网站解释器，test_private_http 只在内存验证 HTTP 协议，均不访问生产。
 
 ## ChatGPT 市场广度数字候选（尚未获准）
+
+以下仅为早期手动回退程序的历史说明，常驻版按文首操作。
 
 [个人广度配置及验证](../docs/CHATGPT_DESKTOP_MCP_20261221.md)采用统一真实通道、独立 STDIO 子进程和逐次 Mac 系统确认。旧 `launch_breadth.py` 已禁用。真实工具尚未开通，启动前需要按批准范围准备独立副本，默认 `ENABLED` 为空。
 

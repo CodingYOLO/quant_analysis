@@ -21,7 +21,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from mcp_server.tunnel import archive_check as archive, breadth_control as owner
-from mcp_server.tunnel import control as c, real_channel as channel
+from mcp_server.tunnel import control as c, real_channel as channel, owner_session
 
 HERE = Path(__file__).resolve()
 STOP = c.STATE / "real.stop"
@@ -64,15 +64,41 @@ def stopped():
 
 class ArchiveRequest:
     """Fresh receipt in RAM only. The request cannot choose SSH host, command or arguments."""
-    def __init__(self, cfg):
+    def __init__(self, cfg, *, recipient=None):
         self.cfg = cfg
         self.receipt = None
+        self.recipient = recipient
+        self._ticket = None
 
     def valid(self):
         return not stopped() and policy() == self.cfg
 
     def confirm(self, options):
         return owner.confirm(APPROVE, **options)
+
+    def recheck(self):
+        if self.recipient and (not self._ticket or
+                owner_session.exchange("check " + self._ticket) != "ok"):
+            raise PermissionError
+
+    @contextmanager
+    def approval(self, options):
+        if self.recipient is None:
+            # Legacy standalone readers. Both resident entry points require a session.
+            if self.confirm(options) is not True:
+                raise PermissionError
+            yield
+            return
+        ticket = owner_session.exchange(self.recipient)
+        if not re.fullmatch("[0-9a-f]{32}", ticket):
+            raise PermissionError
+        self._ticket = ticket
+        try:
+            self.recheck()
+            yield
+            self.recheck()
+        finally:
+            self._ticket = None
 
     @contextmanager
     def authorized(self, tool, purpose=None, allowed=lambda: True):
@@ -99,29 +125,42 @@ class ArchiveRequest:
                             not all(type(t) in (int, float) and 0 < t < float("inf") for t in history)
                             or history != sorted(history)):
                         raise ValueError
-                if not archive.admit(history, time.time()):
+                stamp = time.time()
+                # Serial tools often arrive back-to-back. Queue only an already
+                # authenticated request, never retry a failed read or denial.
+                if self.recipient and history and len(history) < 6 and 0 <= stamp-history[-1] < 5:
+                    current = owner_session.exchange("current")
+                    if not re.fullmatch("[0-9a-f]{32}", current):
+                        raise PermissionError
+                    time.sleep(5 - (stamp-history[-1]))
+                    reason = "access_denied"
+                    if not self.valid() or not allowed() or owner_session.exchange("check " + current) != "ok":
+                        raise PermissionError
+                    reason = "rate_limited"
+                    stamp = time.time()
+                if not archive.admit(history, stamp):
                     raise PermissionError
                 save(path, history)
                 reason = "owner_denied"
                 options = {"archive_check": True} if purpose is None else {"purpose": purpose}
-                if self.confirm(options) is not True:
-                    raise PermissionError
-                reason = "access_denied"
-                after = datetime.now(archive.SHANGHAI)
-                if after.date() != now.date() or not self.valid() or not allowed():
-                    raise PermissionError
-                reason = "archive_unavailable" if purpose is None else "data_unavailable"
-                yield after
-                reason = "access_denied"
-                if (not self.valid() or not allowed()
-                        or datetime.now(archive.SHANGHAI).date() != now.date()):
-                    raise PermissionError
+                with self.approval(options):
+                    reason = "access_denied"
+                    after = datetime.now(archive.SHANGHAI)
+                    if after.date() != now.date() or not self.valid() or not allowed():
+                        raise PermissionError
+                    reason = "archive_unavailable" if purpose is None else "data_unavailable"
+                    yield after
+                    reason = "access_denied"
+                    if (not self.valid() or not allowed()
+                            or datetime.now(archive.SHANGHAI).date() != now.date()):
+                        raise PermissionError
                 log.info("%s verified", tool)
         except Exception:
             log.info("%s %s", tool, reason)
             message = {"outside_close": "当前不在当日收盘核验时段",
                        "rate_limited": "已有请求或达到滚动限流",
-                       "owner_denied": "本人未确认或确认超时",
+                       "owner_denied": "Mac 本人未确认、已锁屏或授权服务不可用",
+                       "access_denied": "只读会话已失效或访问条件未满足",
                        "data_unavailable": "数据源、交易时段、时效或覆盖未通过验证",
                        "archive_unavailable": "当日归档暂时无法核验"}.get(reason, "访问条件未满足")
             raise ToolError(message + "，无可用数字，勿自动重试。") from None
@@ -136,9 +175,9 @@ class ArchiveRequest:
             return archive.report(self.receipt, datetime.now(archive.SHANGHAI))
 
 
-def build_service():
+def build_service(*, resident=False):
     from mcp_server.tunnel import financial_tools
-    guard = ArchiveRequest(policy())
+    guard = ArchiveRequest(policy(), recipient="real" if resident else None)
     if not financial_tools.permissions():
         return archive.server_for(guard)
     return financial_tools.build(guard)
@@ -150,7 +189,7 @@ def child():
     c.private(c.STATE, True)
     c.private(APPROVE)
     configure_log("access")
-    build_service().run(transport="stdio")
+    build_service(resident=True).run(transport="stdio")
 
 
 def profile(directory, cfg):
@@ -289,7 +328,8 @@ def run():
                     return
                 STOP.unlink(missing_ok=True)
                 log.info("starting")
-                reason = supervise(cfg)
+                with owner_session.resident(APPROVE):
+                    reason = supervise(cfg)
         except KeyboardInterrupt:
             reason = "stopped"
         except (c.Failure, OSError, ValueError, subprocess.SubprocessError):

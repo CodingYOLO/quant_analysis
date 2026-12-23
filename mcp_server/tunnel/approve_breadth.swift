@@ -3,6 +3,68 @@ import Foundation
 import LocalAuthentication
 import AppKit
 
+// The resident holds the only pipe. A lock/unlock *between* requests must also
+// invalidate approvals. Notifications can invalidate, never establish approval.
+final class ConsoleWatch {
+    private var generation: UInt64 = 0
+    private var barred = false
+    private var lastOpen = false
+
+    func open() -> Bool {
+        guard !barred, let info = CGSessionCopyCurrentDictionary() as? [String: Any],
+              (info[kCGSessionUserIDKey as String] as? NSNumber)?.uint32Value == getuid(),
+              (info[kCGSessionOnConsoleKey as String] as? Bool) == true,
+              (info[kCGSessionLoginDoneKey as String] as? Bool) == true else { return false }
+        // The lock flag is normally absent on an unlocked desktop.
+        return info["CGSSessionScreenIsLocked"] == nil ||
+               (info["CGSSessionScreenIsLocked"] as? Bool) == false
+    }
+
+    func sample() -> Bool {
+        let active = open()
+        if active != lastOpen { generation &+= 1 }
+        lastOpen = active
+        return active
+    }
+
+    func run() -> Never {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.sessionDidResignActiveNotification,
+                     NSWorkspace.sessionDidBecomeActiveNotification,
+                     NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
+                     NSWorkspace.willPowerOffNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                self.generation &+= 1
+            }
+        }
+        for event in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
+            DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name(event), object: nil, queue: .main) { _ in
+                    self.barred = event == "com.apple.screenIsLocked"
+                    self.generation &+= 1
+                }
+        }
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in _ = self.sample() }
+        DispatchQueue.global().async {
+            while let line = readLine(), line == "probe" {
+                DispatchQueue.main.sync {
+                    let value = self.sample() ? String(self.generation) : "locked"
+                    FileHandle.standardOutput.write(Data((value + "\n").utf8))
+                }
+            }
+            exit(0)
+        }
+        app.run()
+        exit(1)
+    }
+}
+
+if CommandLine.arguments.dropFirst().elementsEqual(["--watch-session"]) {
+    ConsoleWatch().run()
+}
+
 let context = LAContext()
 context.touchIDAuthenticationAllowableReuseDuration = 0
 context.localizedCancelTitle = "拒绝"
@@ -13,6 +75,10 @@ let codex = CommandLine.arguments[1].hasPrefix("--codex-")
 let action = codex ? "--" + String(CommandLine.arguments[1].dropFirst(8)) : CommandLine.arguments[1]
 let reason: String
 switch action {
+case "--session-30", "--session-60", "--session-240", "--session-480":
+    let minutes = Int(action.dropFirst("--session-".count))!
+    let duration = minutes == 30 ? "30 分钟" : "\(minutes / 60) 小时"
+    reason = "发起 AStock Real 查询。允许本机 Codex 和个人 ChatGPT 在 \(duration) 内免重复验证，各自仅使用已获准的只读工具。锁屏即失效。非本人发起请拒绝。"
 case "--archive-check":
     reason = "仅当你刚在个人 ChatGPT 查询收盘归档时允许。只返回日期、时间及核验状态，不传涨跌数字。无法核实远端个人身份。"
 case "--latest-check":

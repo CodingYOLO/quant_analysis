@@ -36,8 +36,8 @@ INSTRUCTIONS = (
 )
 
 
-def _codex_guard():
-    """Same prompt and rolling limiter as ChatGPT, with a distinct recipient."""
+def _codex_guard(*, resident=True):
+    """Shared local owner session and limiter. The recipient stays fixed."""
     from pathlib import Path
     import plistlib
     from mcp_server.tunnel import real_service as svc, real_agent as agent
@@ -45,6 +45,8 @@ def _codex_guard():
     class CodexRequest(svc.ArchiveRequest):
         def valid(self):
             svc.c.private(svc.c.STATE, True)
+            if self.recipient:
+                agent.check(agent.PLIST if agent.PLIST.exists() else agent.SAVED)
             return not svc.stopped()
 
         def confirm(self, options):
@@ -59,14 +61,15 @@ def _codex_guard():
             svc.c.private(root, True)
             return svc.owner.confirm(root/"approve", codex=True, **options)
 
-    return CodexRequest(None)
+    return CodexRequest(None, recipient="codex" if resident else None)
 
 
 def build_real_server(access: P0RealAccess | None = None, *, features=ENABLED) -> MCPServer:
     provider = access or P0RealAccess()
     if not features:
         from mcp_server.tunnel.financial_tools import build
-        return build(_codex_guard(), codex_access=provider, codex_instructions=INSTRUCTIONS)
+        guard = _codex_guard(resident=isinstance(provider, P0RealAccess))
+        return build(guard, codex_access=provider, codex_instructions=INSTRUCTIONS)
 
     # Compatibility harness for pre-release tests with explicitly injected adapters.
     # launch_real never accepts features from user arguments or the environment.

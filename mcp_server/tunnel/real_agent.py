@@ -18,7 +18,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from mcp_server.tunnel import real_service as svc
-from mcp_server.tunnel import control as c
+from mcp_server.tunnel import control as c, owner_session
 
 LABEL = "com.astockagent.real"
 DOMAIN = f"gui/{os.getuid()}"
@@ -29,7 +29,7 @@ SAVED = BASE / (LABEL + ".plist")
 MODULES = ("__init__.py", "p0_preview.py", "v1.py", "breadth_only.py", "close_breadth.py",
            "batch_output.py", "batch_policy.py",
            "verify_breadth.py", "real_access.py", "ssh_tunnel.py", "freshness.py")
-TUNNEL = ("control.py", "real_channel.py", "real_service.py", "archive_check.py",
+TUNNEL = ("control.py", "real_channel.py", "real_service.py", "owner_session.py", "archive_check.py",
           "breadth_control.py", "breadth.example.json", "observed_mock.py", "financial_tools.py")
 
 
@@ -77,7 +77,7 @@ def prepare():
                     "import sys; sys.path.insert(0,'.'); import mcp_server.ssh_tunnel; "
                     "from mcp_server.tunnel import real_service as s; "
                     "s.c.preflight(); s.archive.check_script(); s.c.private(s.APPROVE); "
-                    "s.build_service()"],
+                    "s.build_service(resident=True)"],
                    cwd=root, env=dict(c.CLEAN, HOME=str(c.HOME)), timeout=20, check=True)
     with tempfile.NamedTemporaryFile(dir=BASE, delete=False) as f:
         plistlib.dump(config, f)
@@ -195,13 +195,38 @@ def status():
               "changed":"配置改变，已暂停", "busy":"已有实例", "configuration":"启动检查失败"}
     print("AStock Real", labels.get(label, "未知"))
     print("状态记录", time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(data["checked"])))
-    print("查询逐次确认。通道状态不代表工具已刷新或数据已生成。")
+    try:
+        reply = owner_session.exchange("status")
+        if reply == "locked":
+            print("Mac 已锁定或当前桌面不可用，未授权。")
+            return
+        match = re.fullmatch(r"status (30|60|240|480) ([0-9]{1,5})", reply)
+        if not match:
+            raise ValueError
+        left = int(match[2])
+        print("只读会话时长", match[1], "分钟")
+        if left:
+            print("已授权，预计到期", time.strftime("%H:%M:%S", time.localtime(time.time()+left)))
+        else:
+            print("未授权，下次查询时请在 Mac 验证。")
+    except (OSError, ValueError, c.Failure):
+        print("无法确认只读会话，检查常驻服务是否启动。")
 
 
 def main(action):
     c.private(c.STATE, True)
     if action == "status":
         return status()
+    if action == "revoke" or action in {f"duration {m}" for m in owner_session.DURATIONS}:
+        try:
+            if owner_session.exchange(action) != "ok":
+                raise OSError
+        except OSError:
+            raise c.Failure("未确认撤销，请检查状态，必要时停止常驻服务。") from None
+        if action != "revoke":
+            print("已设置授权时长", action.split()[1], "分钟。")
+        print("已撤销两个入口的只读授权，下一次查询需要重新验证。")
+        return
     with (c.STATE/"resident.manage.lock").open("a") as lock:
         if c.locked(lock):
             raise c.Failure("另一项管理操作正在进行。")
@@ -228,7 +253,15 @@ def main(action):
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        main(sys.argv[1] if len(sys.argv) == 2 else "status")
+        args = sys.argv[1:]
+        if len(args) == 2 and args[0] == "duration":
+            if args[1] not in {str(m) for m in owner_session.DURATIONS}:
+                raise c.Failure("时长可选 30、60、240 或 480 分钟。")
+            main("duration " + args[1])
+        elif len(args) <= 1:
+            main(args[0] if args else "status")
+        else:
+            raise c.Failure("请检查参数。")
     except c.Failure as exc:
         sys.exit(str(exc))
     except (OSError, KeyError, ValueError, subprocess.SubprocessError, plistlib.InvalidFileException):
