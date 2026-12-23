@@ -8,6 +8,8 @@ import json
 import os
 import re
 import urllib.parse
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -19,6 +21,17 @@ from mcp_server.freshness import session_evidence, tick_evidence
 _CODE = re.compile(r"\d{6}\.(?:SH|SZ|BJ)\Z")
 _FIELDS = ("name", "price", "pct_chg", "open", "high", "low", "prev_close", "vol", "amount", "ts")
 _ROOT = Path(__file__).resolve().parents[1]
+_BEFORE_GET = ContextVar("astock_before_get", default=None)
+
+
+@contextmanager
+def scheduled_reads(before_get):
+    """Scope the authenticated Mac scheduler to one synchronous request."""
+    token = _BEFORE_GET.set(before_get)
+    try:
+        yield
+    finally:
+        _BEFORE_GET.reset(token)
 
 
 class RealSnapshotAccess:
@@ -70,6 +83,9 @@ class RealSnapshotAccess:
 
     def _read_web(self, path: str) -> dict:
         """Read one internally constructed GET path through the existing loopback tunnel."""
+        before_get = _BEFORE_GET.get()
+        if before_get is not None:
+            before_get(path)
         secrets = dotenv_values(self._env_file)
         username, password = secrets.get("WEB_USERNAME"), secrets.get("WEB_PASSWORD")
         if not username or not password:

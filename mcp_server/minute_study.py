@@ -3,7 +3,7 @@ import math
 
 import pandas as pd
 
-from app.strategy.mcp_p1_local import indicator_snapshot
+from mcp_server.v3_series import series, movement
 from mcp_server.batch_output import symbols_for
 from mcp_server.closed_research import _require
 from mcp_server.p0_preview import SHANGHAI
@@ -22,7 +22,7 @@ def _grid(days, through):
     return pd.DatetimeIndex([t for t in times if t <= through])
 
 
-def study_minutes(frame, code, confirmed_sessions, *, through, now):
+def study_minutes(frame, code, confirmed_sessions, *, through, now, limit=60):
     """Caller supplies consecutive calendar sessions and the exact last closed minute.
     Input uses Shanghai end labels, shares, CNY and incremental size. Reject the
     watchlist snapshot store, daily H/L, interpolation and unverified adjustments.
@@ -30,7 +30,8 @@ def study_minutes(frame, code, confirmed_sessions, *, through, now):
     _require(frame.attrs.get("data_kind") in {"MOCK","REAL_LOCAL_CACHE"}
              and frame.attrs.get("layout") == "exchange_minute_end_unadjusted_shares_cny"
              and symbols_for([code], {"etf"}) == [code])
-    _require(through.tzinfo is not None and now.tzinfo is not None and through <= now)
+    _require(through.tzinfo is not None and now.tzinfo is not None and through <= now
+             and confirmed_sessions and type(limit) is int and 1 <= limit <= 120)
     end = through.astimezone(SHANGHAI)
     _require(end.strftime("%Y%m%d") == confirmed_sessions[-1])
     times = _grid(confirmed_sessions, end)
@@ -49,25 +50,27 @@ def study_minutes(frame, code, confirmed_sessions, *, through, now):
              and (bars.low<=bars[["open","close"]].min(axis=1)).all()
              and (bars.amount >= bars.low * bars.vol - .01).all()
              and (bars.amount <= bars.high * bars.vol + .01).all())
+    _require((bars.vol <= 1e13).all() and (bars.high <= 1e7).all())
+    bars = bars.astype(float)
     result = {}
     # Each 120-minute session is divisible by every period. No bar crosses lunch.
     for width in PERIODS:
         size = len(bars)//width
         if not size:
-            result[width] = dict(available=False)
+            result[width] = dict(available=False, history=[], reason="尚无完整周期")
             continue
         subset = bars.iloc[:size*width]
         aggregated = subset.groupby([i//width for i in range(len(subset))]).agg(
             dict(open="first", high="max", low="min", close="last", vol="sum", amount="sum"))
-        values = indicator_snapshot(aggregated)
-        for window in (5, 10, 20, 60):
-            if size < window:
-                values["ma"][f"ma{window}"] = None
-        for key, count in (("macd_12_26_9",34), ("boll_20_2",20), ("kdj_9_3_3",9)):
-            if size < count:
-                values[key] = None
+        history = series(aggregated, [t.isoformat() for t in times[width-1::width]], limit)
+        values = dict(history[-1]["indicators"],
+                      warmup_bars={"ma60":60,"macd":34,"boll":20,"kdj":9})
         result[width] = dict(available=True, count=size, end=times[size*width-1].isoformat(),
+                             history=history, movement=movement(aggregated),
                              skipped_partial_minutes=len(bars)-size*width,
                              latest=aggregated.iloc[-1].to_dict(), indicators=values)
     return dict(data_kind=frame.attrs["data_kind"], source="injected standardized 1-minute",
+                units=dict(price="CNY",vol="shares / fund units",amount="CNY"),
+                trade_date=confirmed_sessions[-1], checked_at=now.isoformat(),
+                coverage=dict(required=len(times), observed=len(frame), start=times[0].isoformat()),
                 symbol=code, through=end.isoformat(), live=False, adjustment="none", periods=result)

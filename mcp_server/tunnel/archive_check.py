@@ -165,9 +165,8 @@ def server_for(query):
 
 
 def admit(history, stamp):
-    """Reserve an attempt before prompting. Refusals also count."""
-    history[:] = [t for t in history if stamp - t < 300]
-    if len(history) >= 6 or (history and stamp - history[-1] < 5):
+    """Debounce standalone OS prompts only. No query-count quota."""
+    if history and 0 <= stamp - history[-1] < 5:
         return False
-    history.append(stamp)
+    history[:] = [stamp]
     return True

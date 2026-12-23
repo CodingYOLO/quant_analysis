@@ -80,7 +80,7 @@
 
 使用 [prepare_mcp_context.py](../scripts/prepare_mcp_context.py) 生成隔离临时包。以上表右列及该脚本 TARGET 的完整摘要为准。八件仅在本地组装，实际安装只能取 manifest 的 payload，禁止直接从工作目录或默认网站配置同步。旧六件生成器仅在脚本内部校验基础组件。manifest 中的审批要求由本次用户确认满足，不修改构建器或默认开关。
 
-共用鉴权 GET /api/mcp/v2/{kind}，仅允许 scan、study、volume、tail、rotation、context 六种。沿用 Web 两个读取槽，V2 同时一个重任务，至少间隔五秒，四秒预算。单股限 560 文件、192 MiB、3.6 秒检查。超时丢弃结果，不承诺中断已执行的线程。原 6 次 / 300 秒、授权复核、独立接收方交集、禁止缓存保持不变。不得在参数或记录中保存密钥与原始结果。
+共用鉴权 GET /api/mcp/v2/{kind}，仅允许 scan、study、volume、tail、rotation、context 六种。沿用 Web 两个读取槽，V2 同时一个重任务，至少间隔五秒，四秒预算。单股限 560 文件、192 MiB、3.6 秒检查。超时丢弃结果，不承诺中断已执行的线程。网站部署未改 Mac 规则。23:02 Mac 已单独取消旧频次上限，仍保留授权复核、接收方交集和禁止缓存。不得在参数或记录中保存密钥与原始结果。
 
 ## Mac 版验收顺序
 

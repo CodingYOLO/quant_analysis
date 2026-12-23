@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from datetime import datetime
 import json
 import logging
+import math
 from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
@@ -62,6 +63,62 @@ def stopped():
     return PAUSED.exists() or STOP.exists()
 
 
+def site_window(path):
+    """Mirror existing site resource groups. Never persist arguments or symbols."""
+    route, _, query = path.partition("?")
+    if route.startswith("/api/mcp/v2/"):
+        return "v2", 5
+    if route == "/api/mcp/research":
+        return "research", 2 if "scope=close_" in query else 1
+    return {"/api/mcp/market": ("market",1), "/api/mcp/quotes": ("quotes",1),
+            "/api/mcp/screen": ("screen",2), "/api/mcp/technical": ("technical",10)}.get(route)
+
+
+def before_read(path, check):
+    """Called under the shared request lock, once for each actual website GET."""
+    check()
+    rule = site_window(path)
+    if not rule:
+        return
+    key, interval = rule
+    state_path = c.STATE / "resident.routes"
+    seen = {}
+    if state_path.exists() or state_path.is_symlink():
+        c.private(state_path)
+        if state_path.stat().st_size > 1024:
+            raise ValueError
+        seen = json.loads(state_path.read_bytes())
+        if (type(seen) is not dict or not seen.keys() <=
+                {"v2","research","market","quotes","screen","technical"}
+                or not all(type(x) in (int,float) and math.isfinite(x) and x>=0 for x in seen.values())):
+            raise ValueError
+    stamp = time.monotonic()
+    seen = {k:v for k,v in seen.items() if 0 <= stamp-v < 11}
+    if key in seen:
+        # Count the time already spent on the preceding website request.
+        # Small transport slack avoids sending early over the SSH forward.
+        wait = interval + .1 - (stamp-seen[key])
+        if wait > 0:
+            time.sleep(wait)
+            check()
+    seen[key] = time.monotonic()
+    save(state_path, seen)
+
+
+def prompt_spacing():
+    """Standalone tools have no shared session. Debounce only their prompts."""
+    path = c.STATE / "standalone.prompt"
+    history = []
+    if path.exists() or path.is_symlink():
+        c.private(path)
+        history = json.loads(path.read_bytes())
+        if not isinstance(history,list) or len(history)!=1:
+            raise ValueError
+    if not archive.admit(history, time.time()):
+        raise PermissionError
+    save(path, history)
+
+
 class ArchiveRequest:
     """Fresh receipt in RAM only. The request cannot choose SSH host, command or arguments."""
     def __init__(self, cfg, *, recipient=None):
@@ -111,36 +168,14 @@ class ArchiveRequest:
             if purpose is None and (now.weekday() > 4 or (now.hour, now.minute) < (15, 2)):
                 reason = "outside_close"
                 raise ValueError
-            # Serialize prompts across STDIO child replacements and reserve before approval.
+            # Both recipients serialize on the same Mac. Never count successful reads.
             with (c.STATE / "resident.request.lock").open("a") as lock:
-                reason = "rate_limited"
+                reason = "busy"
                 if c.locked(lock):
                     raise PermissionError
-                path = c.STATE / "resident.attempts"
-                history = []
-                if path.exists():
-                    c.private(path)
-                    history = json.loads(path.read_bytes())
-                    if (type(history) is not list or len(history) > 6 or
-                            not all(type(t) in (int, float) and 0 < t < float("inf") for t in history)
-                            or history != sorted(history)):
-                        raise ValueError
-                stamp = time.time()
-                # Serial tools often arrive back-to-back. Queue only an already
-                # authenticated request, never retry a failed read or denial.
-                if self.recipient and history and len(history) < 6 and 0 <= stamp-history[-1] < 5:
-                    current = owner_session.exchange("current")
-                    if not re.fullmatch("[0-9a-f]{32}", current):
-                        raise PermissionError
-                    time.sleep(5 - (stamp-history[-1]))
-                    reason = "access_denied"
-                    if not self.valid() or not allowed() or owner_session.exchange("check " + current) != "ok":
-                        raise PermissionError
-                    reason = "rate_limited"
-                    stamp = time.time()
-                if not archive.admit(history, stamp):
-                    raise PermissionError
-                save(path, history)
+                if not self.recipient:
+                    reason = "prompt_spacing"
+                    prompt_spacing()
                 reason = "owner_denied"
                 options = {"archive_check": True} if purpose is None else {"purpose": purpose}
                 with self.approval(options):
@@ -149,7 +184,15 @@ class ArchiveRequest:
                     if after.date() != now.date() or not self.valid() or not allowed():
                         raise PermissionError
                     reason = "archive_unavailable" if purpose is None else "data_unavailable"
-                    yield after
+                    def still_authorized():
+                        if (not self.valid() or not allowed()
+                                or datetime.now(archive.SHANGHAI).date()!=now.date()):
+                            raise PermissionError
+                        self.recheck()
+
+                    from mcp_server.real_access import scheduled_reads
+                    with scheduled_reads(lambda path: before_read(path, still_authorized)):
+                        yield after
                     reason = "access_denied"
                     if (not self.valid() or not allowed()
                             or datetime.now(archive.SHANGHAI).date() != now.date()):
@@ -158,7 +201,8 @@ class ArchiveRequest:
         except Exception:
             log.info("%s %s", tool, reason)
             message = {"outside_close": "当前不在当日收盘核验时段",
-                       "rate_limited": "已有请求或达到滚动限流",
+                       "busy": "已有本机只读查询正在执行，请串行调用",
+                       "prompt_spacing": "旧版手动身份提示限流",
                        "owner_denied": "Mac 本人未确认、已锁屏或授权服务不可用",
                        "access_denied": "只读会话已失效或访问条件未满足",
                        "data_unavailable": "数据源、交易时段、时效或覆盖未通过验证",

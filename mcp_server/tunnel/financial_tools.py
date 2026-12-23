@@ -15,7 +15,7 @@ from mcp_server import batch_output, batch_policy, breadth_only, close_breadth
 from mcp_server.p0_preview import SHANGHAI, market_state
 from mcp_server.tunnel import archive_check, control as c
 from mcp_server.v1 import FACTORS, RULES
-from mcp_server import v2_tools, context_contract
+from mcp_server import v2_tools, context_contract, v3_scenes
 
 SECTORS = frozenset({"research", "concept", "flow"})
 CODEX_LIMIT = batch_policy.EXTENDED | {"market", "overview_context"}
@@ -221,7 +221,7 @@ ANALYSIS = (
     "首个受保护查询由 Mac 请求 Touch ID 或系统密码。只读授权会话默认 8 小时，"
     "有效时 Codex 和个人 ChatGPT 各按自身权限直接组合工具，无需向用户逐项索要确认。"
     "锁屏、注销、重启服务、撤销或到期后须重新验证。不得在对话中索要密码或操作会话设置。"
-    "查询串行进行，间隔至少五秒。拒绝或超时后不要自动重试。"
+    "查询串行进行，可直接连续提问。同类接口的必要间隔由客户端处理。拒绝或超时后不要自动重试。"
     "缺某一项时保留其余有依据的结论。姓名与证券代码必须匹配，重名或代码不确定先澄清。"
     "综合复盘先判断市场广度，再对照行业内部参与、同名尾盘资金的方向与期末余额。"
     "有明确排名变化的时间序列才能说轮动。只看前五、后五不可推断中间分布。"
@@ -277,7 +277,7 @@ def research_instructions(scopes, local):
                      "区分首次交叉与仍在上方，列出能推翻判断的具体条件。MA20 与布林中轨不算两份证据。"
                      "成本分位不证明筹码峰。比较最近与此前五日，日资金不可与尾盘估算相加。")
     if "screen_count" in scopes:
-        steps.append("问符合条件的股票，调用 screen_cached_stocks。仅支持全市场交集，"
+        steps.append("简单全市场条件交集可用 screen_cached_stocks，"
                      "不得把全市场候选当作指定板块的筛选。仅选用户要求的条件，不得省略不支持的条件。"
                      + "。".join(f"{k} 表示 {v}" for k,v in RULES.items()) + "。")
     if "screen_candidates" in scopes:
@@ -292,9 +292,17 @@ def research_instructions(scopes, local):
                      "比较前九日边界、相对均线距离、DIF 与 DEA、K 与 D，分清价格和动量证据。"
                      "未给出周月或筹码数据时明确缺口，禁止把长日均线当周月线。")
     if scopes & batch_policy.DAILY:
-        steps.append("问单股历史与趋势，用 get_stock_technical，按需选择指标或日线。"
+        steps.append("问单股短窗未复权日线，用 get_stock_technical，按需选择指标或日线。"
                      "区分均线排列、动量方向、波动带及短期摆动。只有最新一期指标不能断言刚刚交叉。"
                      "如还需今天的变化，核对昨收与最近完成日 K 的日期和收盘价后再比较，除权或不一致时分开解释。")
+    for name,kind in v2_tools.TOOLS.items():
+        if kind in v3_scenes.OPTIONS and v2_tools.visible(name,scopes):
+            key,required,note = v3_scenes.OPTIONS[kind]
+            if required <= scopes:
+                steps.append(f"联合问题可用 {name} 的 {key}=true。{note}")
+    steps.append("按问题选最少组合，优先复用本次已核对的结果。joint.available 为假时只解读主结果。"
+                 "画图用实际日期、单位、复权和来源。缺口断开。只有两帧用端点图，净额窗口不能伪造连续曲线。"
+                 "筹码分位只画区间。只在本次对话内制图，不向外部图表站点发送数据。")
     return "".join(steps)
 
 
@@ -379,7 +387,7 @@ def build(guard, *, codex_access=None, codex_instructions=""):
         return observation
 
     def run(tool, purpose, required, read, project, session=None, context_scopes=None, *,
-            candidate_quotes=False):
+            candidate_quotes=False, scene=None):
         if context_scopes:
             required = required | context_scopes | {"overview_context"}
             purpose = "overview_close" if "close_flow" in context_scopes else "overview_industry"
@@ -394,6 +402,32 @@ def build(guard, *, codex_access=None, codex_instructions=""):
                 guard.recheck()
                 body = read(api)
                 result = project(body, now=now())
+                if scene:
+                    kind,args = scene
+                    if (v2_tools.TOOLS.get(tool)!=kind or kind not in v3_scenes.OPTIONS
+                            or not v3_scenes.OPTIONS[kind][1] <= required or not allowed()):
+                        raise PermissionError
+                    guard.recheck()
+                    joint = dict(available=False, reason="联合分区、样本或时间核对未通过，仅解读主结果。")
+                    if result.get("available"):
+                        extra = None
+                        try:
+                            extra = v3_scenes.read(api,kind,args)
+                        except PermissionError:
+                            raise
+                        except (OSError,RuntimeError,ValueError):
+                            pass
+                        guard.recheck()
+                        if not allowed():
+                            raise PermissionError
+                        stamp = now()
+                        result = project(body,now=stamp)
+                        if extra is not None and result.get("available"):
+                            try:
+                                joint = v3_scenes.project(result,extra,kind,stamp)
+                            except (KeyError,TypeError,AttributeError,ArithmeticError,ValueError,IndexError):
+                                pass
+                    result["joint"] = joint
                 if candidate_quotes:
                     # Only the checked, limited result can supply symbols. No second query on holidays.
                     if tool != "screen_v45" or "quotes" not in required or not allowed():
@@ -537,7 +571,7 @@ def build(guard, *, codex_access=None, codex_instructions=""):
             if any(code in batch_output.ETF_CODES for code in symbols):
                 required.add("etf")
             return run("get_batch_quotes", "quotes", required, lambda api: api.quotes(symbols),
-                       lambda body, now: batch_output.quotes(body, symbols, now), "market")
+                       lambda body, now: v3_scenes.etfs(batch_output.quotes(body, symbols, now)), "market")
 
     if initial & batch_policy.DAILY:
         server.exposed.add("get_stock_technical")

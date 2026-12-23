@@ -7,7 +7,7 @@ from typing import Literal
 from mcp.server.mcpserver.exceptions import ToolError
 
 from mcp_server import v2_contract as output, v2_request as rules
-from mcp_server import context_contract
+from mcp_server import context_contract, v3_scenes
 from mcp_server.batch_output import symbols_for
 
 TOOLS = {"compare_closed_industries":"rotation", "screen_v45": "scan", "get_closed_turnover": "volume",
@@ -37,6 +37,14 @@ def visible(name, active):
 
 def describe(tool, active):
     props=tool.input_schema["properties"]
+    kind = TOOLS[tool.name]
+    if kind in v3_scenes.OPTIONS:
+        key, grants, note = v3_scenes.OPTIONS[kind]
+        if grants <= active:
+            props[key]["description"] = note
+            tool.description += f" {key}=true {note}"
+        else:
+            props.pop(key, None)
     if tool.name=="get_close_context":
         allowed=context_contract.visible(active)
         props["parts"]["items"]["enum"]=allowed
@@ -65,6 +73,12 @@ def validate(name, raw, active):
         kind=TOOLS[name]
         if type(raw) is not dict:
             raise ValueError
+        if kind in v3_scenes.OPTIONS:
+            key, grants, _ = v3_scenes.OPTIONS[kind]
+            raw = dict(raw)
+            include = raw.pop(key, False)
+            if type(include) is not bool or (include and not grants <= active):
+                raise ValueError
         if kind=="scan":
             raw = dict(raw)
             with_quotes = raw.pop("with_quotes", False)
@@ -103,6 +117,11 @@ def register(server, readonly, run):
         if kind == "scan" and raw.get("with_quotes"):
             return run(name,kind,scopes | {"quotes"},lambda api:api._read_web(path),checked,
                        session="market", candidate_quotes=True)
+        if kind in v3_scenes.OPTIONS:
+            key, grants, _ = v3_scenes.OPTIONS[kind]
+            if raw.get(key):
+                return run(name,kind,scopes | grants,lambda api:api._read_web(path),checked,
+                           scene=(kind,args))
         return run(name,kind,scopes,lambda api:api._read_web(path),checked)
 
     def enabled(name):
@@ -113,9 +132,10 @@ def register(server, readonly, run):
 
     if enabled("get_close_context"):
         @server.tool(annotations=readonly,structured_output=True)
-        def get_close_context(parts:list[Literal["indices","themes","valuation","seats","quality"]]) -> dict:
+        def get_close_context(parts:list[Literal["indices","themes","valuation","seats","quality"]],
+                              with_breadth:bool=False) -> dict:
             """按需一次取最近完整收盘的指数强弱 indices、五日概念资金与涨幅 themes、市场估值 valuation、龙虎榜机构席位方向 seats、股东户数与扣非增长交集 quality。仅可选已启用项。"""
-            return fetch("get_close_context",dict(parts=parts))
+            return fetch("get_close_context",dict(parts=parts,with_breadth=with_breadth))
 
     if enabled("compare_closed_industries"):
         @server.tool(annotations=readonly,structured_output=True)
@@ -125,9 +145,9 @@ def register(server, readonly, run):
 
     if enabled("get_tail_distribution"):
         @server.tool(annotations=readonly,structured_output=True)
-        def get_tail_distribution() -> dict:
+        def get_tail_distribution(with_leaders:bool=False) -> dict:
             """最近完整收盘所有有效配对行业。改善后仍负、归零、负转正等计数及最多一个真实反例。两帧不能证明连续轮动。"""
-            return fetch("get_tail_distribution",{})
+            return fetch("get_tail_distribution",dict(with_leaders=with_leaders))
 
     if enabled("get_closed_turnover"):
         @server.tool(annotations=readonly,structured_output=True)
@@ -137,9 +157,10 @@ def register(server, readonly, run):
 
     if enabled("study_stock_structure"):
         @server.tool(annotations=readonly,structured_output=True)
-        def study_stock_structure(code:str,parts:list[Literal["periods","chips","flows"]]) -> dict:
+        def study_stock_structure(code:str,parts:list[Literal["periods","chips","flows"]],
+                                  with_bars:bool=False) -> dict:
             """一只股票，按需指定已开放模块。periods 比较未复权闭合日周月、前20根区间与量比，chips 为筹码成本，flows 为近1/5/20日大单估算。不以样本不足推共振。"""
-            return fetch("study_stock_structure",dict(code=code,parts=parts))
+            return fetch("study_stock_structure",dict(code=code,parts=parts,with_bars=with_bars))
 
     if enabled("screen_v45"):
         @server.tool(annotations=readonly,structured_output=True)

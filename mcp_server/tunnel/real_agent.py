@@ -27,7 +27,7 @@ BASE = c.HOME / ".local" / "share" / "astock-real"
 PLIST = c.HOME / "Library" / "LaunchAgents" / (LABEL + ".plist")
 SAVED = BASE / (LABEL + ".plist")
 MODULES = ("__init__.py", "p0_preview.py", "v1.py", "breadth_only.py", "close_breadth.py",
-           "batch_output.py", "batch_policy.py",
+           "batch_output.py", "batch_policy.py", "v3_scenes.py",
            "v2_tools.py", "v2_request.py", "v2_contract.py", "v2_fields.json", "context_contract.py",
            "verify_breadth.py", "real_access.py", "ssh_tunnel.py", "freshness.py")
 TUNNEL = ("control.py", "real_channel.py", "real_service.py", "owner_session.py", "archive_check.py",

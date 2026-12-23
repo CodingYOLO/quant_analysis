@@ -121,7 +121,7 @@ def test_revoke_while_authentication_pending(local):
         assert replies == ["denied"] and auth.exchange("current") == "denied"
 
 
-def test_serial_tools_two_clients_one_prompt_limiter_and_no_scope_union(env, local, monkeypatch):
+def test_serial_tools_two_clients_one_prompt_no_global_quota_or_scope_union(env, local, monkeypatch):
     env.grant({"market"})
     grant(local.root, {"screen_count"})
     monkeypatch.setattr(real_agent, "check", lambda _: None)
@@ -143,13 +143,13 @@ def test_serial_tools_two_clients_one_prompt_limiter_and_no_scope_union(env, loc
         assert answer(desktop,"get_real_stock_snapshot",code=SYMBOL)["available"]
         assert answer(chat,"get_market_overview")["available"]
         assert answer(desktop,"screen_cached_stocks",keys=["ma20_up"])["count"] == 57
-        assert waits == [5, 5] and local.prompts == [("codex", 480)]
+        assert not waits and local.prompts == [("codex", 480)]
         with pytest.raises(ToolError):
             answer(chat,"screen_cached_stocks",keys=["ma20_up"])
-        for _ in range(3):
+        for _ in range(8):
             assert answer(svc.build_service(resident=True), "get_market_overview")["available"]
-        with pytest.raises(ToolError, match="限流"):
-            answer(chat, "get_market_overview")
+        assert answer(desktop,"screen_cached_stocks",keys=["ma20_up"])["count"] == 57
+        assert not waits
         assert len(local.prompts) == 1
         local.now += 301
         real_agent.main("duration 30")

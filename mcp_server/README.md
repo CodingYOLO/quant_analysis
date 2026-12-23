@@ -1,8 +1,12 @@
 # astock-agent 本地 MCP
 
+### 12 月 23 日 23:02 Mac 连续查询
+
+常驻服务端保留 13 项工具。只读会话有效时串行调用，无总次数及跨工具统一等待。三组可选联查见[参数和口径](../docs/MCP_V3_RESEARCH.md)。get_close_context 可选 with_breadth，get_tail_distribution 可选 with_leaders，study_stock_structure 可选 with_bars。以当前接收方发现的参数为准。joint.available 为假不使用缺失数据。内部长序列、连续盘中资金、单基金份额及成分权重仍未对外启用。
+
 ### 12 月 23 日 V2 网站与 Mac 已切换
 
-原生 Codex 和常驻插件分别提供 12 个共用金融查询，各另有一个辅助工具。使用当前入口实际发现的工具和参数。首次受保护查询在 Mac 完成身份验证，默认有效 8 小时。若原生会话仍只显示 7 项，请新建对话。普通 ChatGPT 刷新既有 AStock Real 工具。两端共享每 300 秒最多 6 次的滚动限制。授权、限流、缓存时效相互独立。详见[本机手册](../docs/MCP_REAL_MAC_SERVICE.md)与[验收记录](../docs/MCP_V2_COVERAGE.md)。
+原生 Codex 和常驻插件分别提供 12 个共用金融查询，各另有一个辅助工具。使用当前入口实际发现的工具和参数。首次受保护查询在 Mac 完成身份验证，默认有效 8 小时。若原生会话仍只显示 7 项，请新建对话。普通 ChatGPT 刷新既有 AStock Real 工具。[V3 连续调用](../docs/MCP_V3_RESEARCH.md)已取消本机累计上限及跨工具固定间隔。串行请求，按目标网站接口的实际间隔等待。身份有效期与数据时效独立。详见[本机手册](../docs/MCP_REAL_MAC_SERVICE.md)与[验收记录](../docs/MCP_V2_COVERAGE.md)。
 
 两端共用现有授权和金融工具。每次新分析重取有效数据，历史问题按目标日期重读归档。已有对话与文档中的数字不作为行情来源。对照以[联合验收问题](../docs/MCP_V2_RELEASE.md)为准。
 
@@ -86,7 +90,7 @@
 
 [部署与验收清单](../docs/MCP_BATCH2_PLAN_20261221.md)含最新六件和原四件历史。v45 每次核对目标交易日的因子和日线文件，命中缓存时也检查原地覆盖。
 
-普通 ChatGPT 的常驻入口为 [financial_tools.py](tunnel/financial_tools.py)。在私有目录按 real-permitted 与 real-enabled 交集注册。Codex 经 launch_real.py 使用独立的 codex 两份清单。共用滚动限流及本机只读会话。工具发现不读取网站。
+普通 ChatGPT 的常驻入口为 [financial_tools.py](tunnel/financial_tools.py)。在私有目录按 real-permitted 与 real-enabled 交集注册。Codex 经 launch_real.py 使用独立的 codex 两份清单。共用串行锁、网站接口组计时及本机只读会话。工具发现不读取网站。
 
 站内 status、market、research、quotes、screen、technical 均在鉴权后按范围可读。概念和盘中资金暂停，history 未注册。v1.ENABLED 为旧入口的兼容逻辑，不用全局开关替代个人清单。
 

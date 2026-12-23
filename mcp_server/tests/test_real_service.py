@@ -51,16 +51,16 @@ def clock(local, monkeypatch):
     return t
 
 
-def test_rolling_window_restarts_and_fourth_request(clock):
-    for i in range(6):
+def test_standalone_prompt_spacing_without_rolling_count(clock):
+    for i in range(10):
         clock.now = NOW + timedelta(seconds=5*i)
         assert s.ArchiveRequest({})()["archive_verified"]
-    for seconds in (26, 299):
+    for seconds in (46, 49):
         clock.now = NOW + timedelta(seconds=seconds)
         with pytest.raises(ToolError, match="限流"):
             s.ArchiveRequest({})()
-    assert clock.prompt == 6
-    clock.now = NOW + timedelta(seconds=300)
+    assert clock.prompt == 10
+    clock.now = NOW + timedelta(seconds=50)
     assert s.ArchiveRequest({})()["available"] is False
 
 

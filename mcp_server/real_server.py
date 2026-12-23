@@ -37,7 +37,7 @@ INSTRUCTIONS = (
 
 
 def _codex_guard(*, resident=True):
-    """Shared local owner session and limiter. The recipient stays fixed."""
+    """Shared owner session and serial website access. The recipient stays fixed."""
     from pathlib import Path
     import plistlib
     from mcp_server.tunnel import real_service as svc, real_agent as agent
