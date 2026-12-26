@@ -36,3 +36,15 @@ def test_pool_route_is_separate_from_the_deployed_business_inventory():
     assert routes == [("GET",PATH)]
     plan = (root / "docs/MCP_V3_RESEARCH.md").read_text(encoding="utf-8")
     assert f"GET `{PATH}`" in plan
+
+
+def test_reviewed_studies_delta_has_one_authenticated_get():
+    from mcp_server.v3_research_contract import PATH
+    root = Path(__file__).resolve().parents[1]
+    tree = ast.parse((root / "mcp_server/v3_research.py").read_text(encoding="utf-8"))
+    routes = [(dec.func.attr.upper(), "/api/mcp"+ast.literal_eval(dec.args[0]))
+              for fn in ast.walk(tree) if isinstance(fn,(ast.FunctionDef,ast.AsyncFunctionDef))
+              for dec in fn.decorator_list if isinstance(dec,ast.Call) and isinstance(dec.func,ast.Attribute)]
+    assert routes == [("GET",PATH)]
+    plan = (root / "docs/MCP_V3_RESEARCH.md").read_text(encoding="utf-8")
+    assert f"GET `{PATH}`" in plan

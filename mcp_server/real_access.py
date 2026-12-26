@@ -86,9 +86,11 @@ class RealSnapshotAccess:
         headers = {"Accept": "application/json"}
         if selection is not None:
             from mcp_server import v3_pool_contract as pool
-            if path != pool.PATH:
+            from mcp_server import v3_research_contract as research
+            contract = {pool.PATH: pool, research.PATH: research}.get(path)
+            if contract is None:
                 raise ValueError("Invalid selection route")
-            headers[pool.HEADER] = pool.encode(selection)
+            headers[contract.HEADER] = contract.encode(selection)
         before_get = _BEFORE_GET.get()
         if before_get is not None:
             before_get(path)

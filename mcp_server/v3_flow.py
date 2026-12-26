@@ -6,7 +6,8 @@ from mcp_server.closed_research import _require, _version
 from mcp_server.context_cache import _Files, _themes
 from mcp_server.research_evidence import intraday_rotation
 from mcp_server.stock_study import _Partitions
-from mcp_server.v3_series import calendar, checked_calendar, symbols_for, SHANGHAI
+from mcp_server.v3_series import calendar, checked_calendar, SHANGHAI, trajectory
+from mcp_server.batch_output import symbols_for
 
 
 def sample_l1(snapshot, industry, at, *, trade_day, data_kind):
@@ -68,20 +69,6 @@ def rotation_window(samples, now, *, trade_day):
         r.update(paired=len(codes),equal_return_pct=price,up_in_window=sum(x>0 for x in changes[-1]),
                  opposite_price_flow=price[-1]*r["change_net_yi"]<0)
     return result
-
-
-def trajectory(values):
-    """Path starts at zero immediately before the window. No earlier cost basis."""
-    _require(2<=len(values)<=64 and all(math.isfinite(x) for x in values))
-    peak = max(0.0, *values)
-    last = values[-1]
-    change = [b-a for a,b in zip(values,values[1:])]
-    return dict(peak_gain_yi=round(peak,6), end_change_yi=round(last,6),
-                surrendered_yi=round(peak-last,6) if peak>0 else None,
-                retained_pct=round(100*last/peak,3) if peak>0 else None,
-                negative_after_gain=peak>0 and last<0,
-                advances=sum(x>0 for x in change), declines=sum(x<0 for x in change),
-                note="窗口净增量相对峰值，跌回起点以下可为负。无正峰不算留存。不能证明持仓、兑现或资金去向。")
 
 
 def continuous(frames, now, *, trade_day):

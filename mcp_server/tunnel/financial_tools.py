@@ -15,6 +15,7 @@ from mcp_server import batch_output, batch_policy, breadth_only, close_breadth
 from mcp_server.p0_preview import SHANGHAI, market_state
 from mcp_server.tunnel import archive_check, control as c
 from mcp_server.v1 import FACTORS, RULES
+from mcp_server import v3_research_contract as studies, v3_research_tools as research_tools
 from mcp_server import v2_tools, context_contract, v3_scenes, v3_pool_contract
 
 SECTORS = frozenset({"research", "concept", "flow"})
@@ -23,11 +24,11 @@ LIMIT = CODEX_LIMIT | {"latest_check", "rules", "single_quote"}
 
 
 def permissions():
-    return _permissions("real", LIMIT | context_contract.SCOPES | {"v3_pool"})
+    return _permissions("real", LIMIT | context_contract.SCOPES | {"v3_pool"} | studies.SCOPES)
 
 
 def codex_permissions():
-    return _permissions("codex", CODEX_LIMIT | context_contract.SCOPES | {"v3_pool"})
+    return _permissions("codex", CODEX_LIMIT | context_contract.SCOPES | {"v3_pool"} | studies.SCOPES)
 
 
 def _permissions(channel, maximum):
@@ -157,10 +158,14 @@ class _Server(MCPServer):
                 tool.description += "问短期关键位与均线是否相互支持，同时设 bars=true 和 indicators=true，核对 structure。"
             if tool.name in v2_tools.TOOLS:
                 v2_tools.describe(tool, active)
+            if tool.name in studies.TOOLS:
+                research_tools.describe(tool,active)
             tools.append(tool)
         return tools
 
     def visible(self, name, active):
+        if name in studies.TOOLS:
+            return bool(studies.visible(name,active))
         if name in v2_tools.TOOLS:
             return v2_tools.visible(name,active)
         if name == "get_real_stock_snapshot":
@@ -174,6 +179,11 @@ class _Server(MCPServer):
         return name == "get_data_capabilities" or bool(active & required.get(name, set()))
 
     async def call_tool(self, name, arguments, context=None):
+        if name in studies.TOOLS:
+            if name not in self.exposed:
+                raise ToolError("研究工具未开放")
+            args = research_tools.checked(name,arguments,self.current_scopes())
+            return await super().call_tool(name,args,context)
         if name in v2_tools.TOOLS:
             if name not in self.exposed:
                 raise ToolError("工具尚未开放")
@@ -319,13 +329,17 @@ def build(guard, *, codex_access=None, codex_instructions=""):
     initial = permitted()
     # Optional studies require the resident session broker on the matching channel.
     if getattr(guard, "recipient", None) != ("codex" if local else "real"):
-        initial = initial - context_contract.SCOPES - {"v3_pool"}
+        initial = initial - context_contract.SCOPES - {"v3_pool"} - studies.SCOPES
     instructions = codex_instructions if local else (
         "本人询问 A 股时优先使用已开放工具。报告来源、北京时间、"
         "交易日和样本范围。已收盘与盘中分开，缺失不可当作零。不得补数、自动重试或循环扫描。"
         "historical=true 表示最近已完成的历史收盘，不能当作今日行情。archive_verified 只代表"
         "归档一致。available=false 时不得推断涨跌家数或强弱。解释内置筛选条件不代表执行过选股。"
         "仅分析获准返回的字段。主动资金为估算，不能认定机构流向。")
+    if any(studies.visible(n,initial) for n in studies.TOOLS):
+        instructions += ("按问题优先使用已开放的 research_ 组合查询。各表按 columns 对齐。只画有日期和单位的有效点，"
+                         "缺档断线。对照窗口分母、来源、复权和反例。指数不等同于基金，净额不等同持仓。"
+                         "翻页必须沿用参数和版本，缺数据不扩充查询范围。")
     server = _Server("astock-real-snapshot" if local else "astock-real",
                      instructions=instructions + ANALYSIS + research_instructions(initial, local))
     server.local = local
@@ -622,6 +636,8 @@ def build(guard, *, codex_access=None, codex_instructions=""):
                        lambda api: api.screen(mode="factor", keys=keys, view="count", limit=1, changes=False),
                        lambda body, now: dict(batch_output.count(body, now), rules=[RULES[k] for k in keys],
                                               combination="AND", universe="全市场 v45 有效样本"))
+    if initial & studies.SCOPES:
+        research_tools.register(server,readonly,run)
     if initial & context_contract.SCOPES:
         v2_tools.register(server,readonly,run)
     return server

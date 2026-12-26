@@ -8,21 +8,21 @@ import pandas as pd
 from app.factors import core as factors
 from app.strategy import mcp_p1_local as daily
 from app.strategy.key_levels import build_key_levels
-from mcp_server.batch_output import symbols_for
 from mcp_server.closed_research import _require, _version
 from mcp_server.factor_screen_preview import cached_session
 from mcp_server.p0_preview import SHANGHAI
 from mcp_server.stock_study import _calendar, _next_open, _Partitions
 
 
-def series(bars, ends, limit):
+def series(bars, ends, limit, *, long_averages=False):
     """Compute once on the entire causal prefix. Slice only after all recurrences."""
     _require(type(limit) is int and 1 <= limit <= 120 and len(bars) == len(ends)
              and 0 < len(bars) <= 7200 and ends == sorted(set(ends)))
     c = bars.close.astype(float).reset_index(drop=True)
     h = bars.high.astype(float).reset_index(drop=True)
     low = bars.low.astype(float).reset_index(drop=True)
-    ma = {f"ma{n}": factors.ma(c, n) for n in (5, 10, 20, 60)}
+    windows = (5, 10, 20, 60, 120, 250) if long_averages else (5, 10, 20, 60)
+    ma = {f"ma{n}": factors.ma(c, n) for n in windows}
     mid = ma["ma20"]
     span = 2 * c.rolling(20, min_periods=20).std(ddof=0)
     groups = {
@@ -136,6 +136,7 @@ def alignment(periods):
 
 def daily_series(cache, code, now, *, adjustment="none", limit=60, historical_end=None,
                  lookback=530):
+    from mcp_server.batch_output import symbols_for
     _require(adjustment in ("none","qfq") and symbols_for([code],set()) == [code]
              and type(limit) is int and 1<=limit<=120)
     dates, files = calendar(cache, now, historical_end)
@@ -172,3 +173,53 @@ def daily_series(cache, code, now, *, adjustment="none", limit=60, historical_en
                 requested=lookback, expected=len(dates), coverage=len(used)/len(dates), periods=result,
                 alignment=alignment(result),
                 note="仅连续后缀。周月去首残段，未闭合末段不计。指标预热不足为 null。前复权仅用于截至锚点的复盘。")
+
+
+def trajectory(values):
+    """Path starts at zero immediately before the window. No earlier cost basis."""
+    _require(2<=len(values)<=64 and all(math.isfinite(x) for x in values))
+    peak = max(0.0, *values)
+    last = values[-1]
+    change = [b-a for a,b in zip(values,values[1:])]
+    return dict(peak_gain_yi=round(peak,6), end_change_yi=round(last,6),
+                surrendered_yi=round(peak-last,6) if peak>0 else None,
+                retained_pct=round(100*last/peak,3) if peak>0 else None,
+                negative_after_gain=peak>0 and last<0,
+                advances=sum(x>0 for x in change), declines=sum(x<0 for x in change),
+                note="窗口净增量相对峰值，跌回起点以下可为负。无正峰不算留存。不能证明持仓、兑现或资金去向。")
+
+
+def index_frame(cache, index, now, dates):
+    """Same verified, single-vintage range for both offline and MCP studies."""
+    import pyarrow.parquet as pq
+    end = dates[-1]
+    folder = cache/"tushare_index_range"
+    _require(not folder.is_symlink() and len(dates)>=60)
+    candidates = []
+    for i,path in enumerate(folder.iterdir()):
+        _require(i<4096)
+        if not path.name.startswith(index+"_") or not path.name.endswith("_"+end+".parquet"):
+            continue
+        start = path.stem.split("_")[1]
+        if (path.name==f"{index}_{start}_{end}.parquet" and len(start)==8 and
+                start.isascii() and start.isdigit() and start<=dates[-60]):
+            candidates.append(path)
+    _require(candidates)
+    path = min(candidates)
+    stamp = _version(path,4<<20)
+    at = datetime.fromtimestamp(stamp[3]/1e9,SHANGHAI)
+    _require(at<=now and at.strftime("%Y%m%d%H%M%S")>=end+"150000")
+    with pq.ParquetFile(path) as pf:
+        _require(60<=pf.metadata.num_rows<=5000 and pf.num_row_groups<=64 and sum(
+            pf.metadata.row_group(i).total_byte_size for i in range(pf.num_row_groups))<=16<<20)
+        raw=pf.read(columns=["trade_date","ts_code","open","high","low","close","pre_close","vol"],
+                    use_threads=False).to_pandas()
+    _require(raw.ts_code.notna().all() and raw.ts_code.eq(index).all())
+    frame=daily._validated_daily(raw)
+    _require(frame.trade_date.iloc[-1]==end)
+    expected=[d for d in dates if d>=path.stem.split("_")[1]]
+    frame=frame.tail(len(expected)).reset_index(drop=True)
+    _require(frame.trade_date.tolist()==expected and len(frame)>=60
+             and (frame.close.shift()-frame.pre_close).iloc[1:].abs().le(.011).fillna(False).all())
+    _require(_version(path,4<<20)==stamp)
+    return frame,path,stamp,at,expected

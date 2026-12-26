@@ -7,51 +7,23 @@ import sqlite3
 from mcp_server.batch_output import ETF_CODES, _number
 from mcp_server.closed_research import _require, _version
 from mcp_server.context_cache import _Files
-from mcp_server.v3_series import calendar, checked_calendar, SHANGHAI
+from mcp_server.v3_research_contract import REFERENCES as BOARD_REFERENCE
+from mcp_server.v3_series import index_frame, calendar, checked_calendar, SHANGHAI
 
-BENCHMARK = {"510300.SH":"399300.SZ", "159915.SZ":"399006.SZ", "588000.SH":"000688.SH"}
 # The site's index board archives CSI 300 under the Shanghai identifier.
 # Do not stitch it to the Shenzhen series or infer fund NAV from it.
-BOARD_REFERENCE = {**BENCHMARK,"510300.SH":"000300.SH"}
+BENCHMARK = {**BOARD_REFERENCE, "510300.SH":"399300.SZ"}
 
 
 def index_series(cache, index, now, *, historical_end=None, limit=60):
     """Choose one complete website index range. Fail closed on gaps and replacements."""
-    import pyarrow.parquet as pq
     from app.strategy.index_board import INDICES
-    from mcp_server.v3_series import daily, period_series, alignment, _next_open, build_key_levels
+    from mcp_server.v3_series import period_series, alignment, _next_open, build_key_levels
     _require(index in dict(INDICES) and type(limit) is int and 1<=limit<=120)
     dates, versions = calendar(cache,now,historical_end)
     end = dates[-1]
     following = _next_open(cache, end, versions)
-    folder = cache/"tushare_index_range"
-    _require(not folder.is_symlink() and len(dates)>=60)
-    candidates = []
-    for i,path in enumerate(folder.iterdir()):
-        _require(i<4096)
-        if not path.name.startswith(index+"_") or not path.name.endswith("_"+end+".parquet"):
-            continue
-        start = path.stem.split("_")[1]
-        if (path.name==f"{index}_{start}_{end}.parquet" and len(start)==8 and
-                start.isascii() and start.isdigit() and start<=dates[-60]):
-            candidates.append(path)
-    _require(candidates)
-    path = min(candidates)
-    stamp = _version(path,4<<20)
-    at = datetime.fromtimestamp(stamp[3]/1e9,SHANGHAI)
-    _require(at<=now and at.strftime("%Y%m%d%H%M%S")>=end+"150000")
-    with pq.ParquetFile(path) as pf:
-        _require(60<=pf.metadata.num_rows<=5000 and pf.num_row_groups<=64 and sum(
-            pf.metadata.row_group(i).total_byte_size for i in range(pf.num_row_groups))<=16<<20)
-        raw=pf.read(columns=["trade_date","ts_code","open","high","low","close","pre_close","vol"],
-                    use_threads=False).to_pandas()
-    _require(raw.ts_code.notna().all() and raw.ts_code.eq(index).all())
-    frame=daily._validated_daily(raw)
-    _require(frame.trade_date.iloc[-1]==end)
-    expected=[d for d in dates if d>=path.stem.split("_")[1]]
-    frame=frame.tail(len(expected)).reset_index(drop=True)
-    _require(frame.trade_date.tolist()==expected and len(frame)>=60
-             and (frame.close.shift()-frame.pre_close).iloc[1:].abs().le(.011).fillna(False).all())
+    frame,path,stamp,at,expected = index_frame(cache,index,now,dates)
     periods=period_series(frame,following,limit)
     levels=build_key_levels(frame)
     _require(_version(path,4<<20)==stamp)

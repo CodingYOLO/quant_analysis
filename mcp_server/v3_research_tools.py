@@ -1,0 +1,64 @@
+"""Register identical, explicitly granted research tools on both resident channels."""
+from typing import Literal
+
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp_server import v3_research_contract as wire
+
+
+def checked(name, raw, active):
+    try:
+        args = wire.normalize(name,raw)
+        if not wire.required(args) <= active:
+            raise ValueError
+        return args
+    except (ValueError,TypeError,KeyError):
+        raise ToolError("未开放该研究范围或参数无效。不要更换范围或自动重试。") from None
+
+
+def describe(tool, scopes):
+    props = tool.input_schema["properties"]
+    props["kind"]["enum"] = wire.visible(tool.name,scopes)
+    if not wire.MAINLINE <= scopes:
+        props.pop("with_mainline",None)
+    if "names" in props:
+        props["names"].update(maxItems=8,uniqueItems=True,description="精确站内名称，不传时按完整窗口排名。")
+        props["window"].update(enum=list(wire.WINDOWS))
+        props["limit"].update(minimum=1,maximum=8)
+    if "with_mainline" in props:
+        props["with_mainline"]["description"] = "同时核对网站涨停梯队的主线与领涨股。"
+    if "count" in props:
+        props["count"].update(minimum=1,maximum=120,description="每周期根数。all 至多40，指定周期至多120。")
+
+
+def register(server, readonly, run):
+    def enabled(name):
+        if wire.visible(name, server.initial):
+            server.exposed.add(name)
+            return True
+        return False
+
+    def fetch(name, raw):
+        args = checked(name,raw,server.current_scopes())
+        return run(name,"research",wire.required(args),
+                   lambda api:api._read_web(wire.PATH,selection=args),
+                   lambda body,now:wire.project(body,args,now))
+
+    if enabled("research_sectors"):
+        @server.tool(annotations=readonly,structured_output=True)
+        def research_sectors(kind:Literal["industry","concept"], names:list[str]=[], window:int=5,
+                             direction:Literal["in","out"]="in", limit:int=5) -> dict:
+            """最近完整收盘，行业或概念的1/3/5/10/20/60日净额、持续性、峰值回吐、资金价格背离、周期及事件。可指定板块或按窗口看净额最高/最低。行业有均线广度及风格，概念成分广度须以 members 及分母为准。"""
+            return fetch("research_sectors",dict(kind=kind,names=names,window=window,direction=direction,limit=limit))
+
+    if enabled("research_market_history"):
+        @server.tool(annotations=readonly,structured_output=True)
+        def research_market_history(kind:Literal["market"]="market", bucket:str="", with_mainline:bool=False) -> dict:
+            """最近完整交易日的沪深同桶累计成交额与前五日对照、情绪和市值分层MA5广度、热点题材代表。bucket 留空取曲线，或指定三分钟桶如 1030。"""
+            return fetch("research_market_history",dict(kind=kind,bucket=bucket,with_mainline=with_mainline))
+
+    if enabled("research_price_history"):
+        @server.tool(annotations=readonly,structured_output=True)
+        def research_price_history(kind:Literal["stock","index","etf"], code:str,
+                                   period:Literal["all","D","W","M"]="all", count:int=12, cursor:str="") -> dict:
+            """收盘前复权个股或指数原值日周月K、MA、MACD、BOLL、KDJ、股票日RPS、支撑压力和阶段。指数限000300.SH/399006.SZ/000688.SH。etf只研究三只白名单基金对应指数。单周期用next_cursor取更早页。"""
+            return fetch("research_price_history",dict(kind=kind,code=code,period=period,count=count,cursor=cursor))

@@ -78,6 +78,12 @@ def codex_capabilities(scopes) -> dict:
                 if grants <= scopes:
                     entry["optional_join"] = {option:note}
             catalog["enabled_tools"].append(entry)
+    from mcp_server import v3_research_contract as study
+    for name in study.TOOLS:
+        kinds = study.visible(name,scopes)
+        if kinds:
+            catalog["enabled_tools"].append(dict(name=name,data=kinds,source="verified closed website caches",
+                                                 limits=[study.NOTES[k] for k in kinds]))
     catalog["not_enabled"] = pending
     catalog["v1_scopes"] = sorted(scopes)
     return catalog
