@@ -1,10 +1,10 @@
 # astock-agent 本地 MCP
 
-## V3.1 和 V3.2 本地候选
+## V3.1 和 V3.2 收盘研究已上线
 
-12 月 26 日修订版已在生产主机独立只读进程复验。个股前复权分八日配对，按连续可用区间计算。概念的 member_sources 提供同周映射来源与当日披露家数，members 列出映射、同价匹配、各均线有效分母和比例。缺少完整长窗不影响其余窗口。主线与龙头只在现有收盘样本内排序。五件待批，七个增量开关默认关闭，尚未完成新接口和双端新对话验收。
+12 月 26 日修订版已在生产主机独立只读进程复验。个股前复权分八日配对，按连续可用区间计算。概念的 member_sources 提供同周映射来源与当日披露家数，members 列出映射、同价匹配、各均线有效分母和比例。缺少完整长窗不影响其余窗口。主线与龙头只在现有收盘样本内排序。七项站内权限按序通过真实接口校验。常驻端、原生新进程和对话实测状态见[覆盖矩阵](../docs/MCP_V2_COVERAGE.md)。
 
-研究板块使用 research_sectors，市场同桶及情绪使用 research_market_history，个股、指数与 ETF 基准历史使用 research_price_history。按两端各自清单加载，仅实际可发现且获批的范围可调用。当前未部署。沿用 13 项稳定工具。图表按 columns 和 rows 读取，时间缺口断开，分清指数点与股票价格、交易量手与成交额、估算净额和已披露事实。见 [回放、开关与上线条件](../docs/MCP_V3_RESEARCH.md)。
+研究板块使用 research_sectors，市场同桶及情绪使用 research_market_history，个股、指数与 ETF 基准历史使用 research_price_history。按两端各自清单加载，仅实际可发现且获批的范围可调用。两个入口各保留 13 项并新增 3 项。原生旧进程须重载，插件刷新已有工具。图表按 columns 和 rows 读取，时间缺口断开，分清指数点与股票价格、交易量手与成交额、估算净额和已披露事实。见 [回放、开关与上线条件](../docs/MCP_V3_RESEARCH.md)。
 
 ### V3 指定股票池已部署
 
@@ -14,7 +14,7 @@
 
 ### 12 月 23 日 23:02 Mac 连续查询
 
-常驻服务端保留 13 项工具。只读会话有效时串行调用，无总次数及跨工具统一等待。三组可选联查见[参数和口径](../docs/MCP_V3_RESEARCH.md)。get_close_context 可选 with_breadth，get_tail_distribution 可选 with_leaders，study_stock_structure 可选 with_bars。以当前接收方发现的参数为准。joint.available 为假不使用缺失数据。内部长序列、连续盘中资金、单基金份额及成分权重仍未对外启用。
+常驻服务端保留 13 项工具。只读会话有效时串行调用，无总次数及跨工具统一等待。三组可选联查见[参数和口径](../docs/MCP_V3_RESEARCH.md)。get_close_context 可选 with_breadth，get_tail_distribution 可选 with_leaders，study_stock_structure 可选 with_bars。以当前接收方发现的参数为准。joint.available 为假不使用缺失数据。连续盘中资金、单基金份额及成分权重仍未对外启用。
 
 ### 12 月 23 日 V2 网站与 Mac 已切换
 

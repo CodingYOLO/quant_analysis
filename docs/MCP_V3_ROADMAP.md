@@ -1,6 +1,6 @@
 # AStock Real V3 联合开发路线图
 
-**12 月 26 日 19:09 更新**　修订五件已通过生产主机最新分区的隔离只读试算。首包 1338c70 保持停用。按 [实测与回退记录](MCP_V3_RESEARCH.md) 申请部署，线上仍为上一批指定池版本。网站验收后才切换 Mac。双端验收本批后继续 V3.3。
+**12 月 26 日上线更新**　修订五件和七项站内权限上线。Mac 两端各 16 项，见[生产与回滚](MCP_V3_RESEARCH.md)、[常驻切换](MCP_REAL_MAC_SERVICE.md)和[新对话验收](MCP_V2_COVERAGE.md)。停用首包 1338c70。完成本批后接续 V3.3。
 
 本文件维护既定顺序、复用位置和验收门槛。每次从本文件、最新 session_handoff 和 [V3 发布记录](MCP_V3_RESEARCH.md) 接续。已有 [57 组双端覆盖矩阵](MCP_V2_COVERAGE.md) 及 [数据目录](MCP_DATA_CAPABILITY_AUDIT_20261221.md) 沿用，避免重复审计。网站功能变动同时检查两个入口。未获部署批准仍可完成下一项本地验证。
 
@@ -12,27 +12,27 @@
 
 ### 12 月 26 日交付进度
 
-V3.1 与 V3.2 共用的一条鉴权路由和三个工具已完成本地开发。最新生产缓存核对已覆盖长窗、同桶、主线龙头、概念成分、个股复权与三指数。部分长窗、日 RPS、ETF 单基金输入仍缺。待批后复核线上负载和同源实答。第三批优先接已存在的高级策略。分钟数据源就绪后复用盘中研究算法，单项输入缺失不阻塞其他能力。
+V3.1 与 V3.2 共用的一条鉴权路由和三个工具已完成部署与 Mac 切换。最新生产缓存核对已覆盖长窗、同桶、主线龙头、概念成分、个股复权与三指数。部分长窗、日 RPS、ETF 单基金输入仍缺。站内七项同源对照通过，各入口实答独立记录。第三批优先接已存在的高级策略。分钟数据源就绪后复用盘中研究算法，单项输入缺失不阻塞其他能力。
 
-## V3.1 板块和市场研究 · P0 · 开发中
-
-|交付|当前子项状态|复用模块、来源和缓存|真实数据验收|
-|---|---|---|---|
-|行业资金及强度|短窗已完成，长窗待测试|sector_metrics、sector_diagnosis、fund_alignment、申万二级映射、tushare_moneyflow、sector_diagnosis、fund_alignment|以此前 120 个行业为参照，逐窗核对 1/3/5/10/20/60 个交易日净额、强度、正日和覆盖。抽查缺日、缩窄与转正。不得把筛过的共振名单视作行业全集|
-|概念资金与价格|短窗已完成，长窗待测试|sector_diagnosis、sector_attribution、ths_concept_flow、sector_idx_concept、同花顺概念|此前 379 个概念逐日核对涨跌和资金。概念重叠不加总，不能与行业大单混排。换名或断档单列|
-|板块趋势、广度和事件|事件已回放，成分广度待测试|sector_mtf、sector_metrics、sector_idx_industry、sector_mtf、sector_diagnosis|抽查周月趋势、成分上涨或均线广度及结构事件。分母、口径和未闭合周期明示，成员映射变更不可忽略|
-|背离、加速与留存|已开发，完整长窗待测试|sector_metrics、v3_flow、连续收盘档及分时配对样本|复算价格与净额反向、等长区间增减、峰值回吐、期末负值。仅为估算，不推断资金身份或真实持仓|
-|成交、情绪、广度|情绪已回放，同桶待测试|market_volume、market_sentiment、market_radar、market_vol_curve、sentiment、收盘归档|用同一沪深交易时点复算成交相对基准与样本覆盖，检查午间和缺桶。按内部日期验证情绪分层，和收盘涨跌家数分开|
-|风格、主线与龙头|已开发，主线样本已回放|style_radar、mainline、limitup_review、tushare_limit_U、ths_concept_members、行业汇总|比较短长排名与广度，核验题材梯队、龙头来源及反例。明确风格代理、活跃股子集与正式主线的区别|
-
-## V3.2 多周期和 ETF · P0 · 开发中
+## V3.1 板块和市场研究 · P0 · 首批已上线
 
 |交付|当前子项状态|复用模块、来源和缓存|真实数据验收|
 |---|---|---|---|
-|个股日周月及指标历史|已回放，连续 RPS 待测试|v3_series、mcp_p1_local、app.factors.core、tushare_daily、tushare_adj_factor、tushare_stock_daily、tushare_stock_adj、factor_table v45|以同一收盘锚点复算前复权、原始量价、闭合周期及 MA5/10/20/60/120/250、MACD、BOLL、KDJ。RPS 按历史当日因子读取，缺截面不估算。检查长短窗口与历史分页|
+|行业资金及强度|六窗已上线，标明重建日|sector_metrics、sector_diagnosis、fund_alignment、申万二级映射、tushare_moneyflow、sector_diagnosis、fund_alignment|以此前 120 个行业为参照，逐窗核对 1/3/5/10/20/60 个交易日净额、强度、正日和覆盖。抽查缺日、缩窄与转正。不得把筛过的共振名单视作行业全集|
+|概念资金与价格|六窗已上线，按窗口标缺档|sector_diagnosis、sector_attribution、ths_concept_flow、sector_idx_concept、同花顺概念|此前 379 个概念逐日核对涨跌和资金。概念重叠不加总，不能与行业大单混排。换名或断档单列|
+|板块趋势、广度和事件|事件与均线广度已上线|sector_mtf、sector_metrics、sector_idx_industry、sector_mtf、sector_diagnosis|抽查周月趋势、成分上涨或均线广度及结构事件。分母、口径和未闭合周期明示，成员映射变更不可忽略|
+|背离、加速与留存|已上线，限闭合日频证据|sector_metrics、v3_flow、连续收盘档及分时配对样本|复算价格与净额反向、等长区间增减、峰值回吐、期末负值。仅为估算，不推断资金身份或真实持仓|
+|成交、情绪、广度|收盘同桶和分层情绪已上线|market_volume、market_sentiment、market_radar、market_vol_curve、sentiment、收盘归档|用同一沪深交易时点复算成交相对基准与样本覆盖，检查午间和缺桶。按内部日期验证情绪分层，和收盘涨跌家数分开|
+|风格、主线与龙头|收盘主线与样本龙头已上线|style_radar、mainline、limitup_review、tushare_limit_U、ths_concept_members、行业汇总|比较短长排名与广度，核验题材梯队、龙头来源及反例。明确风格代理、活跃股子集与正式主线的区别|
+
+## V3.2 多周期和 ETF · P0 · 首批已上线
+
+|交付|当前子项状态|复用模块、来源和缓存|真实数据验收|
+|---|---|---|---|
+|个股日周月及指标历史|前复权日周月已上线，日 RPS 按实际缺口返回|v3_series、mcp_p1_local、app.factors.core、tushare_daily、tushare_adj_factor、tushare_stock_daily、tushare_stock_adj、factor_table v45|以同一收盘锚点复算前复权、原始量价、闭合周期及 MA5/10/20/60/120/250、MACD、BOLL、KDJ。RPS 按历史当日因子读取，缺截面不估算。检查长短窗口与历史分页|
 |关键位与阶段|均线和极值已完成，成本区等开发中|key_levels、trend_stage、同锚点日线、tushare_cyq_perf_all|前高前低、均线、箱体、缺口、黄金分割和成本区逐项注明有无证据。核实足量月线、阶段、反证及失效位。禁止拼接不同复权价格|
-|指数比较|三指数已回放，待部署|index_board、v3_etf、tushare_index_range|沪深300、创业板指、科创50各自核对区间首尾、断日、收益、指标及周期冲突。不能将指数点位当证券价格|
-|ETF 专项|原批量行情已上线，基准待部署，单基金历史缺源|现有三只 ETF 白名单、v3_etf、行情快照、ts_flow、macro.db 中已有篮子、经核实的基金日线、份额及权重|分开核对基金价格、指数、净值、份额、申赎和成分贡献，缺单基金输入时仍可比较基准。份额变化与净申购额不可互代|
+|指数比较|三指数已上线，区分回放与接口抽检|index_board、v3_etf、tushare_index_range|沪深300、创业板指、科创50各自核对区间首尾、断日、收益、指标及周期冲突。不能将指数点位当证券价格|
+|ETF 专项|原批量行情已上线，基准已上线，单基金历史缺源|现有三只 ETF 白名单、v3_etf、行情快照、ts_flow、macro.db 中已有篮子、经核实的基金日线、份额及权重|分开核对基金价格、指数、净值、份额、申赎和成分贡献，缺单基金输入时仍可比较基准。份额变化与净申购额不可互代|
 
 ## V3.3 策略与个股诊断 · P1 · 第三批待接入
 

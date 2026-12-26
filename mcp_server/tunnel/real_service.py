@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 import json
 import logging
@@ -32,6 +33,9 @@ APPROVE = c.ROOT / "approve"
 BACKOFF = (5, 15, 30, 60, 300)
 log = logging.getLogger("astock.resident")
 log.propagate = False
+_IN_REQUEST = ContextVar("astock_in_request", default=False)
+# Bound contention by the existing owner prompt wait, independent of call volume.
+QUEUE_SECONDS = 32
 
 
 def configure_log(name):
@@ -95,14 +99,55 @@ def before_read(path, check):
     stamp = time.monotonic()
     seen = {k:v for k,v in seen.items() if 0 <= stamp-v < 11}
     if key in seen:
-        # Count the time already spent on the preceding website request.
-        # Small transport slack avoids sending early over the SSH forward.
+        # Deduct elapsed time since this group's most recent reservation.
         wait = interval + .1 - (stamp-seen[key])
         if wait > 0:
             time.sleep(wait)
             check()
     seen[key] = time.monotonic()
     save(state_path, seen)
+    if key == "v2":
+        # The server starts its shared 5 s window on arrival. The first SSH
+        # round trip can take longer than the next. A response is an upper
+        # bound on arrival. Keep the initial mark for interrupted attempts.
+        def completed():
+            seen[key] = time.monotonic()
+            save(state_path, seen)
+        return completed
+
+
+@contextmanager
+def request_slot(recipient):
+    """Serialize both clients. A queued call may not prompt again or change sessions."""
+    if _IN_REQUEST.get():
+        raise PermissionError
+    with (c.STATE / "resident.request.lock").open("a") as lock:
+        ticket = None
+        if c.locked(lock):
+            if not recipient:
+                raise PermissionError
+            deadline = time.monotonic() + QUEUE_SECONDS
+            prior = owner_session.exchange("current")
+            if prior != "denied" and not re.fullmatch("[0-9a-f]{32}", prior):
+                raise PermissionError
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0 or stopped():
+                    raise PermissionError
+                time.sleep(min(.05, left))
+                if not c.locked(lock):
+                    break
+            # A caller arriving during the first prompt can use its successful
+            # grant. Denial, expiry and revocation never cause a second prompt.
+            ticket = owner_session.exchange("current")
+            if (time.monotonic() >= deadline or not re.fullmatch("[0-9a-f]{32}", ticket)
+                    or prior not in ("denied", ticket)):
+                raise PermissionError
+        token = _IN_REQUEST.set(True)
+        try:
+            yield ticket
+        finally:
+            _IN_REQUEST.reset(token)
 
 
 def prompt_spacing():
@@ -139,14 +184,14 @@ class ArchiveRequest:
             raise PermissionError
 
     @contextmanager
-    def approval(self, options):
+    def approval(self, options, queued_ticket=None):
         if self.recipient is None:
             # Legacy standalone readers. Both resident entry points require a session.
             if self.confirm(options) is not True:
                 raise PermissionError
             yield
             return
-        ticket = owner_session.exchange(self.recipient)
+        ticket = queued_ticket or owner_session.exchange(self.recipient)
         if not re.fullmatch("[0-9a-f]{32}", ticket):
             raise PermissionError
         self._ticket = ticket
@@ -169,16 +214,18 @@ class ArchiveRequest:
                 reason = "outside_close"
                 raise ValueError
             # Both recipients serialize on the same Mac. Never count successful reads.
-            with (c.STATE / "resident.request.lock").open("a") as lock:
-                reason = "busy"
-                if c.locked(lock):
+            reason = "busy"
+            with request_slot(self.recipient) as queued_ticket:
+                reason = "access_denied"
+                if (not self.valid() or not allowed()
+                        or datetime.now(archive.SHANGHAI).date() != now.date()):
                     raise PermissionError
                 if not self.recipient:
                     reason = "prompt_spacing"
                     prompt_spacing()
                 reason = "owner_denied"
                 options = {"archive_check": True} if purpose is None else {"purpose": purpose}
-                with self.approval(options):
+                with self.approval(options, queued_ticket):
                     reason = "access_denied"
                     after = datetime.now(archive.SHANGHAI)
                     if after.date() != now.date() or not self.valid() or not allowed():
@@ -201,7 +248,7 @@ class ArchiveRequest:
         except Exception:
             log.info("%s %s", tool, reason)
             message = {"outside_close": "当前不在当日收盘核验时段",
-                       "busy": "已有本机只读查询正在执行，请串行调用",
+                       "busy": "本机串行队列繁忙或等待时会话已失效",
                        "prompt_spacing": "旧版手动身份提示限流",
                        "owner_denied": "Mac 本人未确认、已锁屏或授权服务不可用",
                        "access_denied": "只读会话已失效或访问条件未满足",

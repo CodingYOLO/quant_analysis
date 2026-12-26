@@ -26,7 +26,7 @@ _BEFORE_GET = ContextVar("astock_before_get", default=None)
 
 @contextmanager
 def scheduled_reads(before_get):
-    """Scope the authenticated Mac scheduler to one synchronous request."""
+    """A scheduler can return a completion hook for this one HTTP attempt."""
     token = _BEFORE_GET.set(before_get)
     try:
         yield
@@ -92,8 +92,7 @@ class RealSnapshotAccess:
                 raise ValueError("Invalid selection route")
             headers[contract.HEADER] = contract.encode(selection)
         before_get = _BEFORE_GET.get()
-        if before_get is not None:
-            before_get(path)
+        completed = before_get(path) if before_get is not None else None
         secrets = dotenv_values(self._env_file)
         username, password = secrets.get("WEB_USERNAME"), secrets.get("WEB_PASSWORD")
         if not username or not password:
@@ -115,7 +114,11 @@ class RealSnapshotAccess:
         except OSError:
             raise RuntimeError("Local SSH tunnel to Web API is unavailable") from None
         finally:
-            connection.close()
+            try:
+                connection.close()
+            finally:
+                if completed is not None:
+                    completed()
         if len(payload) > 65536:
             raise RuntimeError("Web API response exceeded the 64 KiB limit")
         try:
