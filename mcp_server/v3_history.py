@@ -1,10 +1,16 @@
 """One-symbol, closed-bar history using website prices, adjustments and indicator functions."""
 from bisect import bisect_right
+from contextlib import ExitStack
 from datetime import datetime
 from hashlib import sha256
+import math
+import os
 import re
+import time
 
 import pandas as pd
+import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from app.strategy import trend_stage
@@ -85,56 +91,145 @@ def extend_stock(a, code, days, raw, adj):
     return raw,adj
 
 
-def stock_frame(a, code, calendar_days):
-    """Pair each day before adjustment. Broken pairs terminate the usable suffix."""
-    days = []
-    for d in reversed(a.days[-530:]):
-        if not all((a.root/folder/(d+".parquet")).is_file()
-                   for folder in ("tushare_daily","tushare_adj_factor")):
-            break
-        days.append(d)
-    _require(len(days)>=2)
-    # Reuse the bounded, single-symbol Arrow reader and the website's qfq implementation.
-    reader = base._Partitions(a.root, code, a.now)
-    reader.deadline = a.deadline
-    rows = list(reader.daily_suffix(days[::-1]))
-    extra = base._Partitions(a.root,code,a.now)
-    extra.deadline = a.deadline
-    factors = []
-    for item in rows:
+def _select_day(path, day, fields, symbols):
+    """Read the footer once and project only the columns needed for this date."""
+    with pq.ParquetFile(path) as pf:
+        meta = pf.metadata
+        _require(0 < meta.num_rows <= 10000 and 0 < meta.num_row_groups <= 64 and
+                 sum(meta.row_group(i).total_byte_size for i in range(meta.num_row_groups)) <= 16<<20)
+        table = pf.read(columns=["ts_code","trade_date",*fields],use_threads=False)
+    _require(len(table.column_names)==2+len(fields))
+    codes = table["ts_code"]
+    take = (pc.equal(codes,symbols[0].as_py()) if len(symbols)==1
+            else pc.is_in(codes,value_set=symbols))
+    rows = table.filter(take)
+    _require(len(rows)<=len(symbols))
+    out = {}
+    for row in rows.to_pylist():
+        code = row.pop("ts_code")
+        _require(code not in out and str(row.pop("trade_date"))==day)
+        _require(all(type(x) in (int,float) and math.isfinite(x) for x in row.values()))
+        out[code] = row
+    return out
+
+
+def _hint(stream, offset, size):
+    if hasattr(os,"posix_fadvise") and hasattr(os,"POSIX_FADV_WILLNEED"):
         try:
-            rec = extra.one("tushare_adj_factor",item["trade_date"],["adj_factor"])
-            _require(rec["adj_factor"]>0)
-            factors.append(rec)
-        except BAD:
+            os.posix_fadvise(stream.fileno(),offset,size,os.POSIX_FADV_WILLNEED)
+        except OSError:
+            pass  # Optional kernel hint. The checked read is still mandatory.
+
+
+def _date_pairs(a):
+    """Bound Linux readahead to a small window. Decode only one file at a time."""
+    totals = [0,0]
+    sources = (("tushare_daily",(*base.daily.OHLC,"vol")),("tushare_adj_factor",("adj_factor",)))
+    days = a.days[-530:][::-1]
+    for start in range(0,len(days),8):
+        window = []
+        for day in days[start:start+8]:
+            pair = []
+            for i,(folder,fields) in enumerate(sources):
+                path = a.root/folder/(day+".parquet")
+                try:
+                    size = a.watch(path,day,4<<20)[2]
+                except FileNotFoundError:
+                    yield from window
+                    return
+                totals[i] += size
+                _require(totals[i]<=192<<20)
+                if hasattr(os,"posix_fadvise"):
+                    with path.open("rb") as stream:
+                        _hint(stream,0,size)
+                pair.append((path,fields))
+            window.append((day,pair))
+        yield from window
+
+
+def _paired_suffix(a, codes):
+    """One scan per partition for the whole selection. Stop each symbol at its first gap."""
+    active = set(codes)
+    _require(0 < len(active)==len(codes)<=100)
+    result = {code:[] for code in codes}
+    symbols = pa.array(sorted(active),type=pa.large_string())
+    for day,pair in _date_pairs(a):
+        _require(time.monotonic()<a.deadline)
+        prices,adjustments = (_select_day(path,day,fields,symbols) for path,fields in pair)
+        present = active.intersection(prices,adjustments)
+        for code in present:
+            factor = adjustments[code]["adj_factor"]
+            _require(factor>0)
+            result[code].append(dict(trade_date=day,**prices[code],adj_factor=factor))
+        if not present:
             break
-    _require(len(factors)>=2)
-    raw = base.daily._validated_daily(pd.DataFrame(rows[:len(factors)][::-1]))
+        if present!=active:
+            active = present
+            symbols = pa.array(sorted(active),type=pa.large_string())
+    return result
+
+
+def stock_frame(a, code, calendar_days):
+    """Only a separately verified pair of ranges may extend an incomplete archive."""
+    rows = _paired_suffix(a,[code])[code]
+    _require(len(rows)>=2 and time.monotonic()<a.deadline)
+    paired = pd.DataFrame(rows[::-1])
+    raw = base.daily._validated_daily(paired.drop(columns="adj_factor"))
+    adjustments = paired[["trade_date","adj_factor"]]
     _require(raw.trade_date.tolist()==a.days[-len(raw):])
-    raw,adjustments = extend_stock(a,code,calendar_days,raw,pd.DataFrame(factors))
+    if len(calendar_days)>len(raw):
+        raw,adjustments = extend_stock(a,code,calendar_days,raw,adjustments)
     frame = base.daily._validated_daily(base.daily._qfq_or_error(raw,adjustments))
-    for files in (reader,extra):
-        files.check()
-        a.versions.update(files.paths)
-        a.bytes += files.bytes
     return frame,dict(zip(raw.trade_date,raw.close))
 
 
-def rps(a, code, day, close):
-    """Use the actual historic v45 cross-section. Never rank one stock against itself."""
-    path = a.root/"factor_table"/(day+"_v45.parquet")
-    try:
-        a.watch(path,day,32<<20)
-        with pq.ParquetFile(path) as pf:
-            _require(4000<=pf.metadata.num_rows<=10000 and pf.num_row_groups<=64 and
-                     sum(pf.metadata.row_group(i).total_byte_size for i in range(pf.num_row_groups))<=96<<20)
-            df = pf.read(columns=["ts_code","close","rps50","rps120"],use_threads=False).to_pandas()
-        _require(df.ts_code.is_unique and df.ts_code.notna().all())
-        row = df.loc[df.ts_code==code].iloc[0]
-        _require(abs(float(row.close)-close)<0.005)
-        return [round(float(x),4) if pd.notna(x) and 0<=x<=100 else None for x in (row.rps50,row.rps120)]
-    except BAD:
-        return [None,None]
+def _rps_page(a, code, dates, prices):
+    """Prefetch only the v45 footer and four selected column chunks, latest dates first."""
+    cols = ["ts_code","close","rps50","rps120"]
+    result = {}
+    for start in range(0,len(dates),8):
+        with ExitStack() as stack:
+            files,parts = {},{}
+            for day in dates[start:start+8]:
+                path = a.root/"factor_table"/(day+"_v45.parquet")
+                try:
+                    size = a.watch(path,day,32<<20)[2]
+                    stream = stack.enter_context(path.open("rb"))
+                    _hint(stream,max(0,size-65536),min(65536,size))
+                    files[day] = (stream,size)
+                except BAD:
+                    continue
+            for day,(stream,size) in files.items():
+                try:
+                    pf = stack.enter_context(pq.ParquetFile(stream))
+                    meta = pf.metadata
+                    _require(4000<=meta.num_rows<=10000 and 0<meta.num_row_groups<=64 and
+                             sum(meta.row_group(i).total_byte_size for i in range(meta.num_row_groups))<=96<<20)
+                    indices = [pf.schema.names.index(c) for c in cols]
+                    for i in range(meta.num_row_groups):
+                        for j in indices:
+                            chunk = meta.row_group(i).column(j)
+                            offset = chunk.dictionary_page_offset or chunk.data_page_offset
+                            length = chunk.total_compressed_size
+                            if 0<=offset<size and 0<length<=size-offset:
+                                _hint(stream,offset,length)
+                    parts[day] = pf
+                except BAD:
+                    continue
+            for day,pf in parts.items():
+                _require(time.monotonic()<a.deadline)
+                try:
+                    data = pf.read(columns=cols,use_threads=False)
+                    codes = data["ts_code"]
+                    _require(not codes.null_count and pc.count_distinct(codes).as_py()==len(codes))
+                    row = data.filter(pc.equal(codes,code)).to_pylist()[0]
+                    _require(abs(float(row["close"])-prices[day])<0.005)
+                    result[day] = [round(float(x),4) if pd.notna(x) and 0<=x<=100 else None
+                                   for x in (row["rps50"],row["rps120"])]
+                except BAD:
+                    continue
+        _require(time.monotonic()<a.deadline)
+    return result
 
 
 def bar_columns(code, freq, row, strength):
@@ -233,12 +328,14 @@ def history(a, opts, versions):
         _require(stop>0)
         # Restrict the causal prefix, not the warm-up history of the page.
         points = base.series(bars.iloc[:stop],labels[:stop],opts["count"],long_averages=True)
+        strengths = (_rps_page(a,code,[p["end"] for p in reversed(points)],prices)
+                     if stock and freq=="D" else {})
         if stop-len(points)<249:
             gaps.add("warmup")
         for row in points:
             strength = [None,None]
             if stock and freq=="D":
-                strength = rps(a,code,row["end"],prices[row["end"]])
+                strength = strengths.get(row["end"],[None,None])
                 if None in strength:
                     gaps.add("rps")
             tables["bars"].append(bar_columns(code,freq,row,strength))

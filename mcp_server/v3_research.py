@@ -32,8 +32,8 @@ class Archive:
         _require(stamp <= self.now and stamp.strftime("%Y%m%d%H%M%S") >= day+("093000" if curve else "150000"))
         _require(self.versions.get(path, v) == v)
         if path not in self.versions:
+            _require(self.bytes+v[2] < 480<<20)
             self.bytes += v[2]
-        _require(self.bytes < 480<<20)
         self.versions[path] = v
         return v
 
@@ -104,7 +104,11 @@ def weekly(a, folder):
     v = _version(path,2<<20)
     when = datetime.fromtimestamp(v[3]/1e9,SHANGHAI)
     _require(when<=close and when.isocalendar()[:2]==close.isocalendar()[:2])
-    a.versions[path] = v
+    _require(time.monotonic()<a.deadline and a.versions.get(path,v)==v)
+    if path not in a.versions:
+        _require(len(a.versions)<1300 and a.bytes+v[2] < 480<<20)
+        a.bytes += v[2]
+        a.versions[path] = v
     return path, close
 
 
@@ -140,29 +144,90 @@ def prior_industries(a, days, base, mapped):
     return used
 
 
-def members(a):
+def _read_map(a, folder, names, codes, remaining):
+    """Filter in Arrow before materializing pairs. Only retain the requested intersections."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
     import pyarrow.parquet as pq
     from collections import defaultdict
-    path,_ = weekly(a,"ths_concept_members")
+    wanted = set(names)
+    _require(0<len(wanted)<=5000 and all(label(s) for s in wanted))
+    _require(codes is None or 0<len(codes)<=10000)
+    targets = pa.array(sorted(wanted),type=pa.large_string())
+    pool = None if codes is None else pa.array(sorted(codes),type=pa.large_string())
+    path,_ = weekly(a,folder)
     groups = defaultdict(set)
-    skipped = 0
+    skipped = kept = scanned = 0
     with pq.ParquetFile(path) as pf:
-        _require(0 < pf.metadata.num_rows <= 450000 and pf.num_row_groups<=128)
+        meta = pf.metadata
+        _require(0<meta.num_rows<=128*16384 and 0<pf.num_row_groups<=128 and
+                 sum(meta.row_group(i).total_byte_size for i in range(pf.num_row_groups))<=16<<20)
         for batch in pf.iter_batches(16384,columns=["concept_name","member_code"],use_threads=False):
-            for nm,code in zip(*batch.to_pydict().values()):
-                if not label(nm) or not isinstance(code,str) or not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)",code):
-                    skipped += 1
-                    continue
-                groups[nm].add(code)
-        _require(0 < len(groups)<=5000)
-        a.member_sample = [[pf.metadata.num_rows,skipped]]
+            _require(time.monotonic()<a.deadline and 0<len(batch)<=16384 and batch.nbytes<=16<<20)
+            scanned += len(batch)
+            labels = batch.column("concept_name").dictionary_encode()
+            symbols = batch.column("member_code")
+            valid_name = pc.take(pa.array([bool(label(x)) for x in labels.dictionary.to_pylist()],
+                                           type=pa.bool_()),labels.indices)
+            valid_code = pc.match_substring_regex(symbols,r"^[0-9]{6}\.(SH|SZ|BJ)$")
+            valid = pc.fill_null(pc.and_(valid_name,valid_code),False)
+            skipped += len(batch)-pc.sum(valid).as_py()
+            select = pc.and_(valid,pc.is_in(batch.column("concept_name"),value_set=targets))
+            if pool is not None:
+                select = pc.and_(select,pc.is_in(symbols,value_set=pool))
+            subset = batch.filter(select)
+            if not len(subset):
+                continue
+            pairs = pa.Table.from_batches([subset]).group_by(
+                ["concept_name","member_code"],use_threads=False).aggregate([])
+            for name,code in zip(pairs["concept_name"].to_pylist(),pairs["member_code"].to_pylist()):
+                group = groups[name]
+                if code not in group:
+                    kept += 1
+                    _require(kept<=remaining)
+                    group.add(code)
+        _require(scanned==meta.num_rows and time.monotonic()<a.deadline)
+    return groups,scanned,skipped,kept
+
+
+def members(a, names, codes=None):
+    """One source per concept. Use the site's wide-first mapping for limit-up ladders."""
+    groups = {}
+    requested = set(names)
+    _require(0<len(requested)<=5000)
+    a.member_origins = {}
+    scanned = skipped = 0
+    remaining = 450000
+    order = wire.MAPS if codes is None else (wire.MAPS[1],wire.MAPS[0])
+    for folder in order:
+        needed = requested-groups.keys()
+        if not needed:
+            break
+        try:
+            found,rows,invalid,n = _read_map(a,folder,needed,codes,remaining)
+        except FileNotFoundError:
+            continue
+        except BAD:
+            # An invalid supplementary map cannot erase already verified themes.
+            _require(time.monotonic()<a.deadline and groups)
+            continue
+        remaining -= n
+        scanned += rows
+        skipped += invalid
+        groups.update(found)
+        a.member_origins.update(dict.fromkeys(found,folder))
+        if codes is not None:
+            # Absence of a limit-up in this universe must not trigger a second universe.
+            break
+    if scanned:
+        a.member_sample = [[scanned,skipped]]
     return groups
 
 
 def member_breadth(a, names):
     """A daily v45 comparison under the last known weekly map, not a historic constituents API."""
     from mcp_server.context_cache import _Files
-    member = members(a)
+    member = members(a,names)
     files = _Files(a.root,a.now)
     fields = ("above_ma5","above_ma20","above_ma60")
     factor = files.read("factor_table",a.day,"close "+" ".join(fields),lower=4000)
@@ -190,7 +255,6 @@ def leaders(a):
     """Use site scoring and deduplication on time-bounded cached samples. Never call build_mainline."""
     from app.strategy import mainline, concept_flow
     from app.factors.theme_wide import _is_junk_concept
-    member = members(a)
     flows = fixed_table(a,"ths_concept_flow",a.day,["name","net_amount","pct_change"],50)
     _require(flows.name.is_unique)
     industry = {r.name:dict(today_net=float(r.net_amount),today_pct=float(r.pct_change))
@@ -205,6 +269,8 @@ def leaders(a):
               and _finite(r.limit_times) and r.limit_times>=1 and _finite(r.open_times) and r.open_times>=0
               and _finite(r.amount) and r.amount>=0}
     _require(stocks and set(stocks)<=set(net))
+    # _build_line uses only the day's limit-up intersection for its ladder and lead.
+    member = members(a,industry,stocks)
     cards = []
     for name,codes in sorted(member.items()):
         card = mainline._build_line(name,sorted(codes),stocks,industry,net)
@@ -260,7 +326,10 @@ def concept_days(a, days, base):
             with pq.ParquetFile(path) as pf:
                 _require(50<=pf.metadata.num_rows<=5000 and pf.num_row_groups<=32 and
                          sum(pf.metadata.row_group(i).total_byte_size for i in range(pf.num_row_groups))<=8<<20)
-                rows = pf.read(columns=["ts_code","name","trade_date","net_amount","pct_change"],
+                cols = ["ts_code","name","trade_date","net_amount","pct_change"]
+                if d==a.day and "company_num" in pf.schema.names:
+                    cols.append("company_num")
+                rows = pf.read(columns=cols,
                                use_threads=False).to_pylist()
             _require(all(r["trade_date"]==d and type(r["ts_code"]) is str and r["ts_code"] for r in rows)
                      and len(set(r["ts_code"] for r in rows))==len(rows))
@@ -268,6 +337,8 @@ def concept_days(a, days, base):
         except BAD:
             continue
     today = data.get(a.day,{})
+    a.company_counts = {k:int(n) for k,item in today.items()
+                        if (n:=number(item.get("company_num"))) is not None and 0<n<=10000 and n==int(n)}
     out = {}
     for name in base:
         current = today.get(name)
@@ -352,8 +423,11 @@ def sectors(a, opts):
             tables["members"] = member_breadth(a,names)
         except BAD:
             tables["members"] = []
+        tables["member_sources"] = [[r[0],a.member_origins[r[0]],a.company_counts.get(r[0])]
+                                    for r in tables["members"]]
         if len(tables["members"])!=len(names) or any(
-                any(r[j]<r[1] for j in (2,3,5,7)) for r in tables["members"]):
+                a.company_counts.get(r[0])!=r[1] or any(r[j]<r[1] for j in (2,3,5,7))
+                for r in tables["members"]):
             gaps.add("breadth")
         if tables["members"]:
             gaps.discard("membership")

@@ -11,6 +11,7 @@ from mcp_server.v2_request import SOURCE, _require
 PATH = "/api/mcp/v3/research"
 HEADER = "X-AStock-Research"
 WINDOWS = (1, 3, 5, 10, 20, 60)
+MAPS = ("ths_concept_members","concept_members_wide","ths_concept_members_wide")
 REFERENCES = {"510300.SH": "000300.SH", "159915.SZ": "399006.SZ", "588000.SH": "000688.SH"}
 TOOLS = {"research_sectors": ("industry", "concept"), "research_market_history": ("market",),
          "research_price_history": ("stock", "index", "etf")}
@@ -45,6 +46,7 @@ COLUMNS = {
     "map_sample": "rows excluded",
     "strength": "name pen5_pct relative_z smoothed_z",
     "members": "name mapped matched valid5 ma5_pct valid20 ma20_pct valid60 ma60_pct",
+    "member_sources": "name mapping reported_count",
     "styles": "name sectors net1_yi net5_yi rank1 rank5 rotation",
     "curve": "bucket total_yi mean_yi days change_pct",
     "sentiment": "date above_ma5_pct micro_pct mid_pct large_pct limit_up limit_down amount_wanyi",
@@ -58,7 +60,7 @@ COLUMNS = {
     "returns": "symbol first sessions pct1 pct5 pct20",
 }
 TABLES = {k: set(v.split()) for k, v in {
-    "industry": "sectors events trend_clock path windows strength styles rebuilt", "concept": "sectors events trend_clock path windows strength members map_sample",
+    "industry": "sectors events trend_clock path windows strength styles rebuilt", "concept": "sectors events trend_clock path windows strength members member_sources map_sample",
     "market": "curve sentiment sentiment_sample themes leaders map_sample", "stock": "bars periods levels cycle returns",
     "index": "bars periods levels cycle returns", "etf": "bars periods levels cycle returns fund",
 }.items()}
@@ -68,7 +70,7 @@ MISSING = {"history", "trend", "breadth", "daily_returns", "selected", "ranking"
            "live", "mainline", "adjustment", "membership", "closed_prices", "styles"}
 NOTES = {
     "industry": "申万二级诊断归档，行业大单及超大单净额，亿元。近似日序列逐日舍入。强度变化为渗透率差。ret5 为成分中位涨幅复合，均线广度非参涨率。风格按同源完整五日组重排。rebuilt 为缺诊断档时按申万时点成分与大单缓存重算日期。",
-    "concept": "同花顺概念净额及日涨幅。成员可重叠，不相加，不与行业大单混排。强度变化为横截面标准分差。members 用周映射与同日同价 v45，列出各均线有效分母，非上涨率。",
+    "concept": "同花顺概念净额及日涨幅。成员可重叠，不相加，不与行业大单混排。强度变化为横截面标准分差。members 是同周去重映射与同日同价 v45 的均线广度，非上涨率。member_sources 给出周映射来源与当日披露家数，按各均线有效分母说明缺口。家数相等也不能证明成分完全相同。map_sample 为已扫描原行数与格式排除数。",
     "market": "沪深分时累计成交额为亿元，按相同三分钟桶比较前五日，至少三日。桶为采样区间起点，按实际桶标注，覆盖率仅对应已记录桶或指定桶。缺桶不插值，末桶不代表全天。情绪表成交额为万亿元，MA5上方占比为%，分层市值日可能滞后。涨跌停家数为涨幅阈值估算。themes 仅为题材频次。leaders 按匹配周成分在有效样本内用网站梯队45%、资金35%、涨幅20%评分去重，最高连板同档按大单净额，属启发式。",
     "stock": "锚定收盘日前复权，价为元，量为原始手。RPS50/120 只在对应日线有 v45 同价截面时返回，非周月 RPS。",
     "index": "指数原值，单位点。指数未计算股票横截面 RPS。",
@@ -149,6 +151,10 @@ def row_ok(key, row, day, symbol):
     for col, x in zip(keys, row):
         if col == "symbol":
             _require(x == symbol)
+        elif col == "mapping":
+            _require(x in MAPS)
+        elif col == "reported_count":
+            _require(x is None or type(x) is int and 0<x<=10000)
         elif col in ("date", "end", "first"):
             _require(type(x) is str and re.fullmatch("[0-9]{8}", x) and x <= day
                      and datetime.strptime(x, "%Y%m%d").weekday() < 5)
@@ -204,10 +210,14 @@ def project(body, args, now):
     _require(type(stamps) is dict and stamps.keys() <= {
         "tushare_daily","tushare_adj_factor","factor_table","tushare_index_range","tushare_stock_daily",
         "tushare_stock_adj","sector_diagnosis","sector_mtf","tushare_sw_member_hist","tushare_moneyflow",
-        "tushare_limit_U","ths_concept_members","ths_concept_flow","sentiment","market_vol_curve"})
-    for stamp in stamps.values():
+        "tushare_limit_U",*MAPS,"ths_concept_flow","sentiment","market_vol_curve"})
+    for folder,stamp in stamps.items():
         parsed = datetime.fromisoformat(stamp)
         _require(parsed.utcoffset()==t.utcoffset() and parsed<=t)
+        if folder in MAPS:
+            _require(k=="concept" or k=="market" and args["with_mainline"])
+            close = datetime.strptime(day,"%Y%m%d").replace(hour=15,tzinfo=t.tzinfo)
+            _require(parsed<=close and parsed.isocalendar()[:2]==close.isocalendar()[:2])
     if k=="market":
         buckets=[r[0] for r in data["tables"].get("curve",[])]
         _require(buckets==sorted(set(buckets)) and (not args["bucket"] or set(buckets)<={args["bucket"]}))
@@ -224,8 +234,18 @@ def project(body, args, now):
         _require(not ds or ds==sorted(set(ds)) and ds[-1]==day)
     selected = [r[0] for r in data["tables"].get("sectors", [])]
     _require(len(selected)==len(set(selected)) and (not args.get("names") or set(selected)<=set(args["names"])))
-    for key in ("path", "events", "members", "strength"):
+    for key in ("path", "events", "members", "member_sources", "strength"):
         _require(all(r[0] in selected for r in data["tables"].get(key, [])))
+    if k=="concept":
+        sources = data["tables"].get("member_sources",[])
+        members = data["tables"].get("members",[])
+        _require(len({r[0] for r in members})==len(members) and
+                 [r[0] for r in sources]==[r[0] for r in members] and all(r[1] in stamps for r in sources))
+        for row in members:
+            _require(type(row[1]) is int and type(row[2]) is int and 0<=row[2]<=row[1]<=450000)
+            for j in (3,5,7):
+                _require(type(row[j]) is int and 0<=row[j]<=row[2] and
+                         (row[j+1] is None if not row[j] else row[j+1] is not None and 0<=row[j+1]<=100))
     if k in ("industry","concept"):
         _require(args["names"] or len(selected)<=args["limit"])
         for row in data["tables"].get("sectors",[]):

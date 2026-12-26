@@ -17,10 +17,10 @@ NEW = tuple("mcp_server/"+key+".py" for key in (
     "v3_research_contract","v3_research","v3_series","v3_history"))
 TARGET = {
     "mcp_server/v2_readonly.py": "ee62dbfe320c1259a620cad7e8e18959ba762381ff0e00f45cd3dc41abf91d7d",
-    "mcp_server/v3_research_contract.py": "8100e022bfda320befc41d5a21e13c0875ab294dd7ce2ebc53a1a42e18c6dceb",
-    "mcp_server/v3_research.py": "f0b8254d2e596334ef382fd5b80dc798d5b0adb49107972da25eb1a2e924ef41",
+    "mcp_server/v3_research_contract.py": "e9d99925e70a1435ce597976513bd22b1820e7b86e9328161dd21486be3588ab",
+    "mcp_server/v3_research.py": "9ddc8c1d5034cf9fd38988e2124e50edaefb9ef29a675325c4fc0ceca8141298",
     "mcp_server/v3_series.py": "bea5fcdc26152bf5900651d2763ce817358d375c435e98b3792037924d60e036",
-    "mcp_server/v3_history.py": "2667cb7612ebc831da4a8e6ec88429e80d0b4fd9c8ec697baea353ec7ecb8f00",
+    "mcp_server/v3_history.py": "ea97a6b668571486f928a42062604afcb0c7626268c66cdab27b72f3de360e39",
 }
 
 

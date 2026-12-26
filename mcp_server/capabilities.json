@@ -2,7 +2,7 @@
   "catalog_version": "2026-12-26-v3-studies-candidate",
   "request_policy": "Authenticated reads have no Mac request-count quota or global minimum interval. Call serially. Shared website endpoints retain their own pacing. Do not replay a failed request or split requests to bypass disclosure limits.",
   "v3_research": {
-    "local_candidate": "research_sectors, research_market_history and research_price_history use one closed-cache read. Check enabled_tools and the visible kind on this recipient. No ETF shares or NAV from benchmarks. Never fill gaps.",
+    "local_candidate": "research_sectors, research_market_history and research_price_history passed isolated closed-cache checks. Pending deployment and recipient approval. Check enabled_tools and the visible kind. Distinguish weekly member_sources, daily reported counts and valid denominators. Use paired prices and factors only. Never infer fund shares or NAV from benchmarks.",
     "private_pool": "Deployed. Requires symbols on this recipient’s screen_v45 and the current owner session. Compare 1–100 named A shares using the latest complete closed factors. Default page size 20, maximum 100. No with_quotes. Report missing or ambiguous names. Never substitute a global scan or send article text.",
     "optional_join": "Use only options present in the live tool schema. One call can combine context and breadth, tail distribution and leaders, or stock study and ten daily bars. Check joint.available.",
     "internal_only": ["minute history", "intraday path", "daily fund-share series", "historical order flow", "index constituents"],

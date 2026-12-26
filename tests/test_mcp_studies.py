@@ -212,6 +212,124 @@ def test_stock_indicator_warmup_qfq_and_page_binding(setup):
         projection(setup,"stock",**opts)
 
 
+def test_streamed_weekly_map_retains_unique_requested_pairs_only(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    path = tmp_path/"ths_concept_members"/STAMP.strftime("%GW%V.parquet")
+    path.parent.mkdir()
+    # Repeated identifiers straddle 101 batch boundaries. Keep this fixture small on disk.
+    def block(n):
+        return pa.table(dict(member_code=pa.array(["600001.SH","000001.SZ",None,"junk","000002.SZ"]+
+                                                ["600001.SH"]*(n-5),type=pa.large_string()),
+                             concept_name=pa.array(["甲","甲","乙","甲","乙"]+["甲"]*(n-5),
+                                                   type=pa.large_string())))
+    data = block(16384)
+    with pq.ParquetWriter(path,data.schema) as writer:
+        for _ in range(101):
+            writer.write_table(data)
+        writer.write_table(block(1667627-101*16384))
+    os.utime(path,(STAMP.replace(hour=14).timestamp(),)*2)
+    a = site.Archive(tmp_path,STAMP,[STAMP.strftime("%Y%m%d")])
+    assert site.members(a,["甲"])=={"甲":{"600001.SH","000001.SZ"}}
+    assert a.member_sample==[[1667627,204]]
+    assert site.members(a,["甲","乙"],{"000001.SZ"})=={"甲":{"000001.SZ"}}
+    assert a.bytes==path.stat().st_size
+    a.check()
+    a.deadline = 0
+    with pytest.raises(ValueError):
+        site.members(a,["甲"])
+
+
+def test_same_week_fallback_never_combines_members_or_uses_late_map(tmp_path):
+    clock=STAMP.replace(hour=14)
+    paths=[]
+    for folder,name in zip(wire.MAPS,("甲","乙","丙")):
+        path=tmp_path/folder/STAMP.strftime("%GW%V.parquet")
+        write(path,pd.DataFrame(dict(concept_name=["甲",name],member_code=[
+            "600001.SH" if folder==wire.MAPS[0] else "000003.SZ","600001.SH"])))
+        os.utime(path,(clock.timestamp(),)*2)
+        paths.append(path)
+    def archive():
+        return site.Archive(tmp_path,STAMP,[STAMP.strftime("%Y%m%d")])
+    a=archive()
+    assert site.members(a,["甲","乙","丙"])=={k:{"600001.SH"} for k in "甲乙丙"}
+    assert a.member_origins==dict(zip("甲乙丙",wire.MAPS))
+    assert site.members(archive(),["甲","乙"],{"600001.SH"})=={"乙":{"600001.SH"}}
+    os.utime(paths[-1],(STAMP.timestamp(),)*2)
+    with pytest.raises(ValueError):
+        a.check()
+    assert set(site.members(archive(),["甲","乙","丙"]))=={"甲","乙"}
+
+
+def test_paired_batch_is_one_scan_and_gaps_are_symbol_specific(setup,monkeypatch):
+    from mcp_server import v3_history as hist
+    _,cache,days = setup
+    days = days[-10:]
+    codes = ["600001.SH","000001.SZ"]
+    for day in days:
+        write(cache/"tushare_daily"/(day+".parquet"),pd.DataFrame(dict(
+            ts_code=codes,trade_date=day,open=3,high=4,low=2,close=3,vol=9)))
+        write(cache/"tushare_adj_factor"/(day+".parquet"),pd.DataFrame(dict(
+            ts_code=codes[:1] if day==days[-4] else codes[::-1],trade_date=day,
+            adj_factor=[1] if day==days[-4] else [2,1])))
+    reads=[]
+    original=hist._select_day
+    def record(path,*args):
+        reads.append(path)
+        return original(path,*args)
+    monkeypatch.setattr(hist,"_select_day",record)
+    a=site.Archive(cache,STAMP,days)
+    rows=hist._paired_suffix(a,codes)
+    assert len(reads)==len(set(reads))==2*len(days)
+    assert [len(rows[c]) for c in codes]==[10,3]
+    assert all(x["adj_factor"]==i for i,c in enumerate(codes,1) for x in rows[c])
+    a.check()
+    path=cache/"tushare_adj_factor"/(days[-1]+".parquet")
+    write(path,pd.DataFrame(dict(ts_code=[codes[0]]*2,trade_date=days[-1],adj_factor=1)))
+    with pytest.raises(ValueError):
+        a.check()
+    with pytest.raises(ValueError):
+        hist._paired_suffix(site.Archive(cache,STAMP,days),codes)
+
+
+@pytest.mark.parametrize("bad",["expired","bytes","wrong_day","zero","too_many"])
+def test_pair_budget_or_invalid_adjustment_cannot_fall_back(setup,bad):
+    from mcp_server import v3_history as hist
+    _,cache,days=setup
+    for day in days[-3:]:
+        write(cache/"tushare_adj_factor"/(day+".parquet"),pd.DataFrame([dict(
+            ts_code="600001.SH",trade_date=days[-2] if bad=="wrong_day" else day,
+            adj_factor=0 if bad=="zero" else 1)]))
+    a=site.Archive(cache,STAMP,days)
+    if bad=="expired":
+        a.deadline=0
+    elif bad=="bytes":
+        a.bytes=(480<<20)-1
+    with pytest.raises(ValueError):
+        if bad=="too_many":
+            hist._paired_suffix(a,[f"{n:06}.SZ" for n in range(101)])
+        else:
+            hist.stock_frame(a,"600001.SH",days)
+
+
+def test_projected_rps_rejects_duplicate_symbols_wrong_prices_and_timeout(setup):
+    from mcp_server import v3_history as hist
+    _,cache,days=setup
+    codes=[f"{i:06}.SZ" for i in range(4000)]
+    for d in days[-3:]:
+        write(cache/"factor_table"/(d+"_v45.parquet"),pd.DataFrame(dict(
+            ts_code=codes if d!=days[-3] else codes[:-1]+[codes[1]],close=8,
+            rps50=60.,rps120=80.)))
+    a=site.Archive(cache,STAMP,days)
+    want=days[-4:][::-1]
+    prices=dict(zip(want,[8,9,8,8]))
+    assert hist._rps_page(a,codes[0],want,prices)=={days[-1]:[60.,80.]}
+    a.deadline=0
+    with pytest.raises(ValueError):
+        hist._rps_page(a,codes[0],want,prices)
+
+
 def test_index_is_not_the_fund(setup):
     web,cache,days=setup
     path=cache/"tushare_index_range"/f"000300.SH_{days[0]}_{days[-1]}.parquet"
