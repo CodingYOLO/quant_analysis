@@ -1,5 +1,10 @@
 {
-  "catalog_version": "2026-12-26-v3-studies",
+  "catalog_version": "2026-12-26-v3-signals",
+  "signal_candidates": {
+    "status": "Local, independently gated. Only enabled_tools identifies current access.",
+    "research_candidates": "1–100 named stocks, 20 per page. Review score components, exclusions, unavailable fields and reversal conditions. A closed factor is not a live signal.",
+    "research_intraday": "1–8 explicit symbols. Continuous L1 sample windows of 5, 15 or 30 minutes. Distinguish resting orders from transactions and estimates. Missing series stay missing. No standard minute bars."
+  },
   "request_policy": "Authenticated reads have no Mac request-count quota or global minimum interval. Call serially. Shared website endpoints retain their own pacing. Do not replay a failed request or split requests to bypass disclosure limits.",
   "v3_research": {
     "local_candidate": "Deployed for closed sessions. Check enabled_tools and the visible kind for research_sectors, research_market_history and research_price_history. Distinguish weekly member_sources, daily reported counts and valid denominators. Use paired prices and factors only. Never infer fund shares, performance or NAV from benchmarks.",

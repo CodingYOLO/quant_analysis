@@ -16,6 +16,7 @@ from mcp_server.p0_preview import SHANGHAI, market_state
 from mcp_server.tunnel import archive_check, control as c
 from mcp_server.v1 import FACTORS, RULES
 from mcp_server import v3_research_contract as studies, v3_research_tools as research_tools
+from mcp_server import v3_signal_contract as signals
 from mcp_server import v2_tools, context_contract, v3_scenes, v3_pool_contract
 
 SECTORS = frozenset({"research", "concept", "flow"})
@@ -24,11 +25,11 @@ LIMIT = CODEX_LIMIT | {"latest_check", "rules", "single_quote"}
 
 
 def permissions():
-    return _permissions("real", LIMIT | context_contract.SCOPES | {"v3_pool"} | studies.SCOPES)
+    return _permissions("real", LIMIT | context_contract.SCOPES | {"v3_pool"} | studies.SCOPES | signals.SCOPES)
 
 
 def codex_permissions():
-    return _permissions("codex", CODEX_LIMIT | context_contract.SCOPES | {"v3_pool"} | studies.SCOPES)
+    return _permissions("codex", CODEX_LIMIT | context_contract.SCOPES | {"v3_pool"} | studies.SCOPES | signals.SCOPES)
 
 
 def _permissions(channel, maximum):
@@ -158,12 +159,22 @@ class _Server(MCPServer):
                 tool.description += "问短期关键位与均线是否相互支持，同时设 bars=true 和 indicators=true，核对 structure。"
             if tool.name in v2_tools.TOOLS:
                 v2_tools.describe(tool, active)
+            if tool.name in signals.TOOLS:
+                args["symbols"].update(minItems=1, maxItems=100 if tool.name=="research_candidates" else 8)
+                if "limit" in args:
+                    args["limit"].update(minimum=1,maximum=20)
+                    args["strategy"]["enum"]=["all",*signals.CHECKS]
+                    args["sort_by"]["enum"]=list(signals.SORT)
+                else:
+                    args["minutes"]["enum"]=[5,15,30]
             if tool.name in studies.TOOLS:
                 research_tools.describe(tool,active)
             tools.append(tool)
         return tools
 
     def visible(self, name, active):
+        if name in signals.TOOLS:
+            return signals.required({"kind":signals.TOOLS[name]}) <= active
         if name in studies.TOOLS:
             return bool(studies.visible(name,active))
         if name in v2_tools.TOOLS:
@@ -179,6 +190,14 @@ class _Server(MCPServer):
         return name == "get_data_capabilities" or bool(active & required.get(name, set()))
 
     async def call_tool(self, name, arguments, context=None):
+        if name in signals.TOOLS:
+            if name not in self.exposed or not self.visible(name,self.current_scopes()):
+                raise ToolError("研究范围未启用")
+            try:
+                signals.encode(signals.normalize(name,arguments))
+            except (ValueError,KeyError,TypeError):
+                raise ToolError("请核对指定证券、研究范围和分页参数。") from None
+            return await super().call_tool(name,arguments,context)
         if name in studies.TOOLS:
             if name not in self.exposed:
                 raise ToolError("研究工具未开放")
@@ -329,7 +348,7 @@ def build(guard, *, codex_access=None, codex_instructions=""):
     initial = permitted()
     # Optional studies require the resident session broker on the matching channel.
     if getattr(guard, "recipient", None) != ("codex" if local else "real"):
-        initial = initial - context_contract.SCOPES - {"v3_pool"} - studies.SCOPES
+        initial = initial - context_contract.SCOPES - {"v3_pool"} - studies.SCOPES - signals.SCOPES
     instructions = codex_instructions if local else (
         "本人询问 A 股时优先使用已开放工具。报告来源、北京时间、"
         "交易日和样本范围。已收盘与盘中分开，缺失不可当作零。不得补数、自动重试或循环扫描。"
@@ -340,6 +359,10 @@ def build(guard, *, codex_access=None, codex_instructions=""):
         instructions += ("按问题优先使用已开放的 research_ 组合查询。各表按 columns 对齐。只画有日期和单位的有效点，"
                          "缺档断线。对照窗口分母、来源、复权和反例。指数不等同于基金，净额不等同持仓。"
                          "翻页必须沿用参数和版本，缺数据不扩充查询范围。")
+    if signals.CLOSED <= initial:
+        instructions += "指定池多因子研究优先 research_candidates，先看覆盖、缺项、分项分数与反向证据，单股可核对历史信号。"
+    if signals.LIVE <= initial:
+        instructions += "盘中观察池用 research_intraday，盘口挂单不等于成交。按实际窗口和交集分析，不把采样点当标准分钟K。"
     server = _Server("astock-real-snapshot" if local else "astock-real",
                      instructions=instructions + ANALYSIS + research_instructions(initial, local))
     server.local = local
@@ -636,6 +659,8 @@ def build(guard, *, codex_access=None, codex_instructions=""):
                        lambda api: api.screen(mode="factor", keys=keys, view="count", limit=1, changes=False),
                        lambda body, now: dict(batch_output.count(body, now), rules=[RULES[k] for k in keys],
                                               combination="AND", universe="全市场 v45 有效样本"))
+    if initial & signals.SCOPES:
+        research_tools.register_signals(server,readonly,run)
     if initial & studies.SCOPES:
         research_tools.register(server,readonly,run)
     if initial & context_contract.SCOPES:

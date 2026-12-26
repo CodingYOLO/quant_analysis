@@ -62,3 +62,30 @@ def register(server, readonly, run):
                                    period:Literal["all","D","W","M"]="all", count:int=12, cursor:str="") -> dict:
             """收盘前复权个股或指数原值日周月K、MA、MACD、BOLL、KDJ、股票日RPS、支撑压力和阶段。指数限000300.SH/399006.SZ/000688.SH。etf只研究三只白名单基金对应指数。单周期用next_cursor取更早页。"""
             return fetch("research_price_history",dict(kind=kind,code=code,period=period,count=count,cursor=cursor))
+
+def register_signals(server, readonly, run):
+    from mcp_server import v3_signal_contract as signals
+
+    def get(name,raw):
+        args = signals.normalize(name,raw)
+        return run(name,"research",signals.required(args),
+                   lambda api:api._read_web(signals.PATH,selection=args),
+                   lambda body,now:signals.project(body,args,now))
+
+    if signals.CLOSED <= server.initial:
+        server.exposed.add("research_candidates")
+
+        @server.tool(annotations=readonly,structured_output=True)
+        def research_candidates(symbols:list[str], strategy:str="all", sort_by:str="score",
+                                ascending:bool=False, limit:int=10, cursor:str="") -> dict:
+            """指定池1至100只股票最近完整收盘多策略会诊，按证据数或因子排序，每页最多20。主升、趋势回踩、突破、共振、暗流、资金背离、筹码与关键位。缺项不当否决。自定义 v45 条件先用 screen_v45。"""
+            return get("research_candidates",dict(symbols=symbols,strategy=strategy,sort_by=sort_by,
+                       ascending=ascending,limit=limit,cursor=cursor))
+
+    if signals.LIVE <= server.initial:
+        server.exposed.add("research_intraday")
+
+        @server.tool(annotations=readonly,structured_output=True)
+        def research_intraday(symbols:list[str], minutes:int=5) -> dict:
+            """连续交易时段1至8只完整代码，5/15/30分钟同窗价格、主动资金估算、五档挂单、广度、板块与观察条件。采样不等于标准分钟K，缺窗不推断。"""
+            return get("research_intraday",dict(symbols=symbols,minutes=minutes))

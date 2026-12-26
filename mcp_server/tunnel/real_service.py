@@ -70,7 +70,7 @@ def stopped():
 def site_window(path):
     """Mirror existing site resource groups. Never persist arguments or symbols."""
     route, _, query = path.partition("?")
-    if route.startswith("/api/mcp/v2/") or route in ("/api/mcp/v3/pool","/api/mcp/v3/research"):
+    if route.startswith("/api/mcp/v2/") or route in ("/api/mcp/v3/pool","/api/mcp/v3/research","/api/mcp/v3/signals"):
         return "v2", 5
     if route == "/api/mcp/research":
         return "research", 2 if "scope=close_" in query else 1

@@ -87,7 +87,8 @@ class RealSnapshotAccess:
         if selection is not None:
             from mcp_server import v3_pool_contract as pool
             from mcp_server import v3_research_contract as research
-            contract = {pool.PATH: pool, research.PATH: research}.get(path)
+            from mcp_server import v3_signal_contract as signals
+            contract = {pool.PATH: pool, research.PATH: research, signals.PATH: signals}.get(path)
             if contract is None:
                 raise ValueError("Invalid selection route")
             headers[contract.HEADER] = contract.encode(selection)

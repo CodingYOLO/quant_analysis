@@ -84,6 +84,12 @@ def codex_capabilities(scopes) -> dict:
         if kinds:
             catalog["enabled_tools"].append(dict(name=name,data=kinds,source="verified closed website caches",
                                                  limits=[study.NOTES[k] for k in kinds]))
+    from mcp_server import v3_signal_contract as signals
+    for name,kind in signals.TOOLS.items():
+        if signals.required({"kind":kind}) <= scopes:
+            catalog["enabled_tools"].append(dict(name=name,data=kind,
+                source="verified website cache" if kind=="diagnose" else "sampled website L1 + prior close",
+                limits="named A shares only, latest closed day" if kind=="diagnose" else "continuous trading only, provisional"))
     catalog["not_enabled"] = pending
     catalog["v1_scopes"] = sorted(scopes)
     return catalog
