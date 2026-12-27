@@ -1,5 +1,23 @@
 # AStock Real V2 网站能力覆盖与集中实施
 
+## 12 月 27 日 21:15 · [生产增量与 17 项核对](MCP_V34_QUALITY.md)
+
+以下均为 12 月 25 日收盘分区，另注明的休市项除外。原生服务在用会话仍为 2026-12-27-v33-close。新加载 2026-12-27-close-quality。插件没有原生目录工具，以实际字段为准。
+
+|工具或能力|当前桌面原生实调|新版本独立验证及插件证据|
+|---|---|---|
+|get_data_capabilities|17 项，仍为旧目录|新原生 17 项。插件为 16 个共同工具另加 describe_screen_rules，无盘中与篮子权限|
+|get_market_overview、get_sector_rankings、screen_cached_stocks、get_stock_technical|收盘广度、排名、缓存筛选及日线通过|旧参数及只读注解保留|
+|get_closed_turnover、get_tail_distribution、screen_v45、study_stock_structure、research_sectors|收盘成交额、尾盘分布、指定池、个股研究、行业研究通过|本轮未对所有子选项逐一实调|
+|compare_closed_industries|503，24 日看板和明细涨跌计数冲突，25 日一致|旧归档质量限制，不跨日补换|
+|get_close_context、research_market_history|指数单项与 10:30 桶分别未通过客户端校验|新版原生指数、估值、概念联查广度及 14:30 含主线通过。新版插件隔离副本指数和成长通过，全曲线在日期时间检查被拒。未认定全部场景通过|
+|research_candidates|三股六项有效，旧进程缺新字段|插件在线直调四股仍无增强。新原生与插件隔离副本分别按得分、资金排序，十股全部匹配、分段守恒、前收回踩一致|
+|research_price_history|跟踪基准 36 根，旧进程无质量标记|插件在线旧版 36 根。新版原生及插件隔离各验证一个基准，周期截至日和长均线缺口正确|
+|get_batch_quotes、get_real_stock_snapshot|周日批量被交易窗口拒绝，单股无可用行情|未验盘中报价与同刻基金比较，不用收盘价顶替|
+|research_intraday、with_basket|均关闭，不计开放工具|生产拒绝 403。明日只读抽检不授予使用权限|
+
+独立进程通过不等于常驻切换。两端正式新对话均待验。问题应要求用同一指定池拆分五日净额，对照前一日支撑带分辨未测试与缩量收回，再指出 ETF 周月长均线缺口。核对实际工具、授权、日期、来源、反证及无法确认项，不上传名单和实值。
+
 ## 12 月 27 日 20:39 · [收盘与盘中分开验收](MCP_V34_QUALITY.md)
 
 |能力|现网与本地|Codex|普通 ChatGPT|
