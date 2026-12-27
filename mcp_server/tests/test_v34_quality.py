@@ -13,7 +13,7 @@ from mcp_server.tunnel import real_agent, owner_session as auth, real_service as
 
 
 @pytest.mark.parametrize("native",[True,False])
-@pytest.mark.parametrize("mode",["off","on","tamper","revoke"])
+@pytest.mark.parametrize("mode",["off","on","tamper","revoke","reference_only"])
 def test_basket_recipient_isolation(native,mode,env,local,monkeypatch):
     monkeypatch.setattr(real_agent,"check",lambda _:None)
     permit = (lambda scopes:grant(local.root,scopes)) if native else env.grant
@@ -30,6 +30,8 @@ def test_basket_recipient_isolation(native,mode,env,local,monkeypatch):
         tables=dict(fund=[[fund,i,None,None,None]],returns=[[i,day,1,None,None,None]],
                     periods=[[i,"D",1,day,10,None,None,False]],bars=[[i,"D",day,10,10,10,10,100]+[None]*17])
         data=dict(id=wire.identifier(selection,day),total=1,covered=1,tables=tables,basket=[],missing=[])
+        if mode=="reference_only":
+            data.pop("basket")
         if mode=="revoke":
             permit(base)
         return body("research",scopes,data)
@@ -38,14 +40,43 @@ def test_basket_recipient_isolation(native,mode,env,local,monkeypatch):
         srv=real_server.build_real_server(api) if native else svc.build_service(resident=True)
         name="research_price_history"
         assert ("with_basket" in listed(srv,name).input_schema["properties"])==bool(scopes & wire.BASKET)
-        opts=dict(kind="etf",code="510300.SH",with_basket=mode!="tamper")
-        if mode=="on":
+        opts=dict(kind="etf",code="510300.SH",with_basket=mode not in ("tamper","reference_only"))
+        if mode in ("on","reference_only"):
             result=answer(srv,name,**opts)
-            assert result["available"] and not result["broad_etf_basket"]["available"]
+            assert result["available"]
+            if mode=="on":
+                assert not result["broad_etf_basket"]["available"]
+            else:
+                assert "broad_etf_basket" not in result
+            quality=result["etf_history_quality"]
+            assert quality["basis"]=="reference_index_only" and not quality["fund_history_available"]
+            assert quality["periods"]["M"]["status"]=="missing"
+            assert quality["periods"]["D"]["status"]=="short_page"
+            assert "ma20" in quality["periods"]["D"]["missing_at_page_end"]
         else:
             with pytest.raises(ToolError):
                 answer(srv,name,**opts)
         assert calls==([] if mode=="off" else [wire.PATH])
+
+
+def test_reference_latest_and_page_end_are_distinct():
+    from mcp_server.v3_research_tools import etf_history_quality
+    code="510300.SH"
+    ref=wire.REFERENCES[code]
+    values=dict(selection=dict(code=code,period="M",count=1,cursor="older"),
+                sample=800,expected=810,missing=["history"],tables={
+        "periods": dict(columns=wire.COLUMNS["periods"].split(),
+                        rows=[[ref,"M",25,"20261130",10,9,11,True]]),
+        "bars": dict(columns=wire.COLUMNS["bars"].split(),
+                     rows=[[ref,"M","20261030",10,10,10,10,100]+[None]*17])})
+    q=etf_history_quality(values)
+    m=q["periods"]["M"]
+    assert q["reference_history_gap"] and m["status"]=="page_complete"
+    assert m["last"] < m["latest_closed"] and m["partial_excluded"]
+    assert "ma250" in m["missing_at_page_end"]
+    values["selection"]["cursor"]=""
+    with pytest.raises(ValueError):
+        etf_history_quality(values)
 
 
 def test_etf_median_excludes_stocks_and_stale_or_skewed_quotes():

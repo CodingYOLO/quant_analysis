@@ -35,6 +35,44 @@ def describe(tool, scopes):
         props["count"].update(minimum=1,maximum=120,description="每周期根数。all 至多40，指定周期至多120。")
 
 
+def etf_history_quality(result):
+    """Classify only the already validated response. Never fetch a second series."""
+    selection = result["selection"]
+    ref = wire.REFERENCES[selection["code"]]
+    tables = result["tables"]
+
+    def rows(name):
+        table = tables.get(name, {})
+        return [dict(zip(table["columns"], values)) for values in table.get("rows", [])]
+
+    periods = rows("periods")
+    bars = rows("bars")
+    frames = {}
+    for frame in ("D", "W", "M") if selection["period"] == "all" else (selection["period"],):
+        page = [r for r in bars if r["frame"] == frame]
+        summary = [r for r in periods if r["frame"] == frame]
+        info = dict(requested=selection["count"], returned=len(page), status="missing")
+        frames[frame] = info
+        if len(summary) != 1 or not page:
+            continue
+        current = summary[0]
+        if (current["symbol"] != ref or any(r["symbol"] != ref for r in page)
+                or len(page) > current["bars"] or page[-1]["date"] > current["end"]
+                or (not selection["cursor"] and page[-1]["date"] != current["end"])):
+            raise ValueError("Inconsistent ETF reference page")
+        indicators = ("ma5","ma10","ma20","ma60","ma120","ma250","dif","dea",
+                      "macd","mid","upper","lower","k","d","j")
+        info.update(status="page_complete" if len(page)==selection["count"] else "short_page",
+                    first=page[0]["date"], last=page[-1]["date"],
+                    latest_closed=current["end"], partial_excluded=current["partial_excluded"],
+                    available_bars=current["bars"],
+                    missing_at_page_end=[key for key in indicators if page[-1][key] is None])
+    return dict(reference=ref, basis="reference_index_only", fund_history_available=False,
+                reference_sessions=result["sample"], expected_sessions=result["expected"],
+                reference_history_gap=("history" in result["missing"] or result["sample"] != result["expected"]),
+                periods=frames, note="覆盖率、闭合周期和指标仅对应跟踪指数。满页不代表指标齐备。基金历史、净值及申赎不可由指数或宽基篮子推断。")
+
+
 def register(server, readonly, run):
     def enabled(name):
         if wire.visible(name, server.initial):
@@ -44,9 +82,14 @@ def register(server, readonly, run):
 
     def fetch(name, raw):
         args = checked(name,raw,server.current_scopes())
+        def project(body, now):
+            result = wire.project(body,args,now)
+            if args["kind"] == "etf":
+                result["etf_history_quality"] = etf_history_quality(result)
+            return result
         return run(name,"research",wire.required(args),
                    lambda api:api._read_web(wire.PATH,selection=args),
-                   lambda body,now:wire.project(body,args,now))
+                   project)
 
     if enabled("research_sectors"):
         @server.tool(annotations=readonly,structured_output=True)
