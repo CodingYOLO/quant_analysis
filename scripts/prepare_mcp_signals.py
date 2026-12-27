@@ -16,8 +16,8 @@ NEW = ("mcp_server/v3_signal_contract.py","mcp_server/v33_diagnosis.py","mcp_ser
 TARGET = {
     "mcp_server/v2_readonly.py": "e28c4431eec92d686dda43d9b21e4f678ddebc175fb99fa4b5bb10568635f147",
     "app/strategy/realtime_hub.py": "a11eb4a896b159ac23d3d765b381455a024b6be5cec9f7d46c786be45cd61187",
-    "mcp_server/v3_signal_contract.py": "5e4cabddca93869b98f9663bb4278e9782037fa82e29c2e33ab63778b7675c2f",
-    "mcp_server/v33_diagnosis.py": "460a7ee771c4b12d2bb9c46341d6695b1669f368a5907ab567f3462c30835778",
+    "mcp_server/v3_signal_contract.py": "d22a806e04439b6637ba03b14e6f7ffdb4ae8d6ea196daa1144f6515f65db044",
+    "mcp_server/v33_diagnosis.py": "cef096ff492730a6c9e0c4f3a335bf51e429753115ac911a49f09c89ef13b815",
     "mcp_server/v34_window.py": "6675e6b6411c164df1c677d41a5ee5856f5c7c4ab8131f2ce7caf3baf593c1e5"
 }
 DEPENDENCIES = (

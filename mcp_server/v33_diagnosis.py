@@ -11,7 +11,6 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from mcp_server import v3_signal_contract as wire, v3_pool, v2_screen, v3_series
-from mcp_server.batch_output import symbols_for
 from mcp_server.v3_research import Archive, BAD, SHANGHAI, _require
 from mcp_server.factor_screen_preview import load_existing_factor_cache
 
@@ -59,7 +58,7 @@ def factors(a, symbols):
     for code in tuple(codes):
         try:
             # No expanded quote grant. 302 uses the listed-GEM check on the original screen.
-            symbols_for([code],set())
+            wire.stock_code(code)
         except BAD:
             codes.remove(code)
             base["resolved"]=["invalid" if x==code else x for x in base["resolved"]]

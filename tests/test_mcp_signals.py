@@ -278,3 +278,21 @@ def test_page_rejects_adjustment_replacement(selection):
     os.utime(p,(STAMP.timestamp()-10,)*2)
     with pytest.raises(ValueError):
         diagnose(cache,42,cursor=cur)
+
+
+def test_deployed_web_without_mac_transport(selection,monkeypatch):
+    import sys
+    from types import ModuleType
+    from scripts import prepare_mcp_signals as package
+    monkeypatch.setitem(sys.modules, "mcp_server.batch_output", None)
+    files=package.assemble()
+    web=ModuleType("web_only")
+    exec(compile(files[package.NEW[1]],package.NEW[1],"exec"),web.__dict__)
+    args=wire.normalize("research_candidates",{"symbols":["600001.SH"]})
+    data,_=web.read(selection[0],STAMP,DAY,args)
+    assert wire.projection(data,args,DAY)["matched"]==1
+    live=wire.normalize("research_intraday",{"symbols":["600001.SH","920001.BJ"]})
+    assert wire.decode(wire.encode(live))==live
+    for bad in ("000001.SH","302001.SZ","510300.SH","600000.SZ","600001.sh","600001.SH "):
+        with pytest.raises(ValueError):
+            wire.normalize("research_intraday",{"symbols":[bad]})

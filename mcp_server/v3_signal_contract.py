@@ -46,6 +46,11 @@ def required(args):
     return CLOSED if args["kind"] == "diagnose" else LIVE
 
 
+def stock_code(code):
+    """Use the already deployed stock grammar, without the Mac-only transport."""
+    return studies.normalize("research_price_history", {"kind":"stock","code":code})["code"]
+
+
 def normalize(name, raw):
     _require(name in TOOLS and type(raw) is dict and "kind" not in raw)
     kind = TOOLS[name]
@@ -53,10 +58,9 @@ def normalize(name, raw):
         a = {"minutes": 5, **raw}
         _require(set(a) == {"symbols","minutes"} and type(a["minutes"]) is int
                  and a["minutes"] in (5,15,30))
-        from mcp_server.batch_output import symbols_for
         codes = a["symbols"]
         _require(type(codes) is list and 1 <= len(codes) <= 8 and all(type(c) is str for c in codes)
-                 and codes == symbols_for(codes,set()) and len(set(codes)) == len(codes))
+                 and len(set(codes)) == len(codes) and all(stock_code(c)==c for c in codes))
     else:
         a = {**DEFAULTS, **raw}
         _require(set(a) == set(DEFAULTS) | {"symbols"} and type(a["symbols"]) is list
@@ -105,7 +109,6 @@ def states(keys, flags):
 
 
 def projection(data, args, day):
-    from mcp_server.batch_output import symbols_for
     resolved, rows = data["resolved"], data["rows"]
     _require(type(resolved) is list and len(resolved)==len(args["symbols"]) and type(rows) is list
              and re.fullmatch("[0-9a-f]{24}",data["revision"]))
@@ -116,8 +119,7 @@ def projection(data, args, day):
         if code in ("ambiguous","absent","invalid"):
             unresolved.append(dict(position=i,reason=code))
             continue
-        _require(type(code) is str and pool.CODE.fullmatch(code) and
-                 symbols_for([code],set())==[code])
+        _require(type(code) is str and pool.CODE.fullmatch(code) and stock_code(code)==code)
         if code in members:
             duplicates.append(i)
         members.setdefault(code,[]).append(token)

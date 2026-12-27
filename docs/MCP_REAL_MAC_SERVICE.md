@@ -1,5 +1,11 @@
 # AStock Real 的 Mac 常驻与恢复
 
+## 12 月 27 日 · 收盘候选诊断
+
+私有恢复点 `~/.local/share/astock-real/before-signals-20261227-gw1etxuz/` 在切换前备份原有模块、四份授权清单、运行文件和工具契约摘要。11:37 切换，常驻客户端恢复轮询。两端仅增加 v33_diagnose。480 分钟本人验证保留。普通插件刷新、原生进程目录、本机子进程实调、新对话实答分别核对。确认超时或拒绝后不得自动重试。
+
+恢复时停止现有用户启动项，先比对 receipt.json 中变更前后摘要。由 code/ 恢复 v3_research_tools.py、real_access.py、tunnel/real_service.py、tunnel/financial_tools.py，移出本次新增的 v3_signal_contract.py。由 policy/ 分别还原两个接收方原有许可和启用文件，保留原私有权限。核对其余文件、启动定义和身份助手摘要。原生入口若读取项目源码，同步核验旧权限下仅 16 项。使用既有启动项重新启动并完成本人验证。禁止复制密钥、覆盖后续版本或另建常驻进程。
+
 ## 12 月 26 日 · V3.1 / V3.2 及 Mac 调度修复
 
 网站七项站内通过后再切换，未重装启动项、通道或凭据。先核对 27 个旧模块及上次四份清单摘要。私有目录下保存原三件、四份许可及启用文件和启动定义，新增 v3_research_contract.py 和 v3_research_tools.py，替换 real_access.py、tunnel/real_service.py 和 tunnel/financial_tools.py。两端各追加本次七项，交集分别为原生 35 项、插件 38 项。29 个模块核对通过，原 13 个工具定义不变，两端各发现 16 个。19:28:56 恢复原服务轮询。原首次启动失败的原因没有细化证据。
