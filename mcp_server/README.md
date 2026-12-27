@@ -2,7 +2,7 @@
 
 ## 12 月 27 日 21:02 · 收盘增强已部署
 
-网站五件已发布，Mac 四件已安装，旧在线进程尚未切换。原生新版目录为 `2026-12-27-close-quality`，工具数仍为 17。实际使用前核对 research_candidates 的 orders、levels_with_cost 及 pullback，保留分段净额、前日价带和独立回踩证据。缺少字段时不得按零值或命中解释。见[双端验收](../docs/MCP_V2_COVERAGE.md)。
+网站五件已发布，Mac 常驻和桌面原生已切换。原生新版目录为 `2026-12-27-close-quality`，工具数仍为 17。指定股票池联合诊断用 research_candidates 的 orders、levels_with_cost 及 pullback，保留分段净额、前日价带和独立回踩证据。缺少字段时不得按零值或命中解释。ETF 跟踪指数的质量标记只描述基准。见[双端验收](../docs/MCP_V2_COVERAGE.md)。
 
 新版 research_price_history 在 kind=etf 时附 etf_history_quality，分别列出跟踪指数 D/W/M 的本页长度、覆盖末日、最新闭合日、排除进行中周期及页末缺失指标。只用当前响应，既不请求基金明细也不依赖 with_basket。生产包及验收状态以[本批记录](../docs/MCP_V34_QUALITY.md)为准。
 
