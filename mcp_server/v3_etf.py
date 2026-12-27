@@ -1,5 +1,4 @@
 """Website-only ETF evidence. Basket, specific fund and index are separate populations."""
-from contextlib import closing
 from datetime import datetime
 import math
 import sqlite3
@@ -8,7 +7,8 @@ from mcp_server.batch_output import ETF_CODES, _number
 from mcp_server.closed_research import _require, _version
 from mcp_server.context_cache import _Files
 from mcp_server.v3_research_contract import REFERENCES as BOARD_REFERENCE
-from mcp_server.v3_series import index_frame, calendar, checked_calendar, SHANGHAI
+from mcp_server.v3_series import index_frame, calendar, checked_calendar
+from mcp_server.v3_history import _basket
 
 # The site's index board archives CSI 300 under the Shanghai identifier.
 # Do not stitch it to the Shenzhen series or infer fund NAV from it.
@@ -58,49 +58,6 @@ def compare_references(cache, codes, now, *, historical_end=None, limit=30):
                 order_20d=[v["symbol"] for v in ordered] if len(ordered)>=2 else [],
                 missing_fund_fields=["price","shares","nav","weights"],
                 note="只比较同日跟踪指数价格表现，不能据此判定ETF价格、申赎、成分贡献或跟踪误差。")
-
-
-def _db_version(db):
-    # Never create a sidecar or ignore a live writer's journal.
-    for suffix in ("-wal","-shm","-journal"):
-        side = db.with_name(db.name + suffix)
-        _require(not side.exists() and not side.is_symlink())
-    return _version(db, 256<<20)
-
-
-def _basket(db, dates, now):
-    stamp = _db_version(db)
-    _require(2<=len(dates)<=21 and dates==sorted(set(dates)))
-    with closing(sqlite3.connect(db.resolve().as_uri()+"?mode=ro&immutable=1",
-                                 uri=True,timeout=.1)) as con:
-        con.execute("PRAGMA query_only=ON")
-        con.execute("PRAGMA trusted_schema=OFF")
-        _require(con.execute("SELECT freq,unit,lag_days,enabled FROM metric_meta "
-                             "WHERE code='etf_share_chg'").fetchall()==[("daily","亿份",1,1)])
-        rows = con.execute("SELECT trade_date,as_of,source,is_stale,value,ingested_at "
-                           "FROM macro_daily WHERE code='etf_share_chg' AND trade_date BETWEEN ? AND ? "
-                           "ORDER BY trade_date LIMIT 21",(dates[1],dates[-1])).fetchall()
-    _require(stamp==_db_version(db) and len(rows)==len(set(r[0] for r in rows))
-             and all(r[0] in dates[1:] for r in rows))
-    by_date = {r[0]:r for r in rows}
-    history = []
-    for prev, d in zip(dates, dates[1:]):
-        item = dict(label_day=d, expected_as_of=prev, delta_yi=None, gap="missing")
-        if d in by_date:
-            _,as_of,source,stale,value,at = by_date[d]
-            try:
-                written = datetime.strptime(at,"%Y-%m-%d %H:%M:%S").replace(tzinfo=SHANGHAI)
-                _require(written<=now and written.strftime("%Y%m%d")>=prev and as_of==prev
-                         and source=="tushare:fund_share" and stale==0 and _number(value))
-                item.update(delta_yi=value, ingested_at=written.isoformat(), gap=None)
-            except (TypeError,ValueError):
-                item["gap"]="stale" if stale else "unverified"
-        history.append(item)
-    values = [v["delta_yi"] for v in history if not v["gap"]]
-    return dict(scope="宽基ETF篮子", source="TuShare fund_share / macro_daily", unit="亿份",
-                history=history, coverage=len(values)/len(history), available=not history[-1]["gap"],
-                sum_yi=math.fsum(values) if len(values)==len(history) else None,
-                note="按上一交易日份额变化，缺日断开。不代表单只ETF、净申购金额或当日资金。")
 
 
 def _benchmark(files, code, dates):

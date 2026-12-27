@@ -69,17 +69,27 @@ def candidate():
     return {HANDLER:raw,HUB:hub,**{name:source(name) for name in NEW}}
 
 
+# Only for integration tests. Deployment uses prepare_mcp_quality.
+QUALITY = {
+    "mcp_server/v3_signal_contract.py": "f055c2b0c50512e05027cb7c26bbc96e44981da51bb469a5cb3d9f3ad0abdea3",
+    "mcp_server/v33_diagnosis.py": "7fa92dbcdbf997be11baf78ab15994ada9e58d7ad425110eafb92e3e31db0745",
+    "mcp_server/v34_window.py": "b401b9a04ebc1c39210e34be62f0eb5eb77faa36bb7b2492b153f2327a2727fd",
+}
+
+
 def assemble():
     files=candidate()
     for name,data in files.items():
         compile(data,name,"exec")
-    if {name:sha256(data).hexdigest() for name,data in files.items()}!=TARGET:
+    if {name:sha256(data).hexdigest() for name,data in files.items()}!={**TARGET,**QUALITY}:
         raise ValueError("Review signal files before staging")
     return files
 
 
 def stage():
     files=assemble()
+    if QUALITY:
+        raise ValueError("Retired package. Use prepare_mcp_quality.py")
     baseline={**prior.prior.previous.v2.BASELINE, **prior.prior.previous.TARGET,
               **prior.prior.TARGET, **prior.TARGET, HUB:HUB_BASE}
     for name in DEPENDENCIES:

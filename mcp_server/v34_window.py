@@ -12,9 +12,9 @@ from mcp_server import v3_signal_contract as wire, v33_diagnosis as closed
 from mcp_server.p0_preview import SHANGHAI
 from mcp_server.v3_research import Archive, _require, BAD
 
-# 64 frames x 10k symbols x 7 float64 < 35 MiB. One shared code index per run.
-_TS, _PRICE, _PREV, _AMT, _IN, _OUT, _VOL = range(7)
-_KEYS = "ts price prev_close amount inner outer vol".split()
+# 64 frames x 10k symbols x 9 float64 < 44 MiB. One shared code index per run.
+_TS, _PRICE, _PREV, _AMT, _IN, _OUT, _VOL, _LOW, _HIGH = range(9)
+_KEYS = "ts price prev_close amount inner outer vol low high".split()
 _TECH = ("close industry ma20 high20 above_ma20 rps120 ret20 rsi_g13 rsi_l13 "
          "first_surge_setup limit_ups_60d act_rank is_st pb debt_to_assets netprofit_yoy "
          "goodwill_ratio big_cash_debt recv_inv_bloat").split()
@@ -53,18 +53,81 @@ def vector(rows, external, now, codes):
     for code in codes:
         r = rows.get(code)
         if code in external or not isinstance(r,dict) or r.get("ts_code")!=code:
-            raw.append((np.nan,)*7)
+            raw.append((np.nan,)*len(_KEYS))
             continue
         raw.append(tuple(x if type(x) in (float,int) and abs(x)<1e16 else np.nan
                          for x in (r.get(k) for k in _KEYS)))
     v = np.array(raw,dtype=np.float64)
-    ts,p,prev,amt,i,o,vol = v.T
+    ts,p,prev,amt,i,o,vol,_,_ = v.T
     ok = (ts>=max(tick-75,start)) & (ts<=tick) & (p>0) & (prev>0) & (amt>0) & (vol>0)
     v[~ok,:] = np.nan
     # Parser coerces missing to zero. Avoid treating one-sided missing counters as flows.
     v[~((i>0)&(o>0)),_IN:_OUT+1] = np.nan
     v.setflags(write=False)
     return v
+
+
+def _scales(amt, vol, price, low, high, inner, outer):
+    """Independent unit evidence for amount (yuan), volume and classified counters.
+
+    A unique conversion must fit the traded range and both counters together.
+    A small unclassified remainder is allowed, never silently allocated to a side.
+    """
+    valid = ((low > 0) & (low <= price) & (price <= high) & (amt > 0) & (vol > 0)
+             & (inner > 0) & (outer > 0))
+    # Half a cent for price quantization. Ambiguous multipliers fail closed.
+    shares = (vol*(low-.005) <= amt) & (amt <= vol*(high+.005))
+    lots = (vol*100*(low-.005) <= amt) & (amt <= vol*100*(high+.005))
+    vscale = np.where(valid & (shares ^ lots),np.where(lots,100,1),0)
+    total = vol*vscale
+    classified = inner+outer
+    cscale = np.where((classified >= .98*total) & (classified <= 1.001*total),1,
+                      np.where((classified*100 >= .98*total) & (classified*100 <= 1.001*total),100,0))
+    return vscale, np.where(vscale>0,cscale,0)
+
+
+def unit_evidence(data):
+    """No symbol, order, quote or inferred money amount in a diagnostic summary."""
+    _,p,_,a,i,o,v,low,high = data.T
+    vs,cs = _scales(a,v,p,low,high,i,o)
+    counts = {f"volume_x{x}_counter_x{y}":int(((vs==x)&(cs==y)).sum())
+              for x in (1,100) for y in (1,100)}
+    return dict(observed=len(p),priced=int(np.isfinite(p).sum()),matched=sum(counts.values()),
+                units=counts,assumption="amount_yuan",enables_access=False)
+
+
+def interval_flow(mat, eligible):
+    """Window anchored at zero. Value the signed *increment* at that interval's VWAP.
+
+    Stream one slice at a time, without duplicating the frame cube. Reject a bad
+    step for that symbol only. Neither a sparse print nor a reset is a zero flow.
+    """
+    n, width = mat.shape[:2]
+    line = np.zeros((n,width),dtype=float)
+    good = eligible.copy()
+    if n<2:
+        return np.zeros(width,dtype=bool),line
+    for j,frame in enumerate(mat):
+        _,p,_,a,i,o,v,lo,hi = frame.T
+        vs,cs = _scales(a,v,p,lo,hi,i,o)
+        if j==0:
+            first_v,first_c = vs,cs
+            good &= cs>0
+            continue
+        good &= (cs==first_c) & (vs==first_v)
+        prev = mat[j-1]
+        good &= (lo<=prev[:,_LOW]) & (hi>=prev[:,_HIGH])
+        da = a-prev[:,_AMT]
+        dv = (v-prev[:,_VOL])*vs
+        di,do = (i-prev[:,_IN])*cs,(o-prev[:,_OUT])*cs
+        idle = (da==0)&(dv==0)&(di==0)&(do==0)
+        valid = ((da>0)&(dv>0)&(di>=0)&(do>=0)&(di+do>=.98*dv)&(di+do<=1.001*dv)
+                 & (da>=dv*(lo-.005)) & (da<=dv*(hi+.005)) & (np.abs(do-di)<=dv))
+        good &= idle | valid
+        fraction = np.divide(do-di,dv,out=np.zeros(width),where=valid)
+        line[j] = line[j-1]+np.where(valid,da*fraction/1e8,0.)
+    line[:,~good] = np.nan
+    return good,line
 
 
 def record(rows, external, now, eligible):
@@ -171,7 +234,7 @@ def recent(now,minutes):
 
 
 def research(rows,external,now,args,df,modified,eligible):
-    from app.strategy.realtime_fund import active_net_yi, trajectory_label
+    from app.strategy.realtime_fund import trajectory_label
     from mcp_server.v3_series import trajectory
     frames = recent(now,args["minutes"])
     codes = frames[0][1] if frames else tuple(sorted(c for c in rows if eligible(c)))
@@ -181,7 +244,7 @@ def research(rows,external,now,args,df,modified,eligible):
     stamps = [f[0] for f in frames]
     mat = np.stack([f[2] for f in frames])
     # Same names and cumulative counters at every point. No backfill across a gap.
-    ts,p,prev,amt,inn,out,vol = np.moveaxis(mat,2,0)
+    ts,p,prev,amt,inn,out,vol,lo,hi = np.moveaxis(mat,2,0)
     paired = (np.isfinite(p).all(0) & (prev==prev[0]).all(0) & (np.diff(ts,axis=0)>=0).all(0)
               & (np.diff(amt,axis=0)>=0).all(0) & (np.diff(vol,axis=0)>=0).all(0))
     # Repeated equal timestamps can only carry identical observations.
@@ -192,8 +255,9 @@ def research(rows,external,now,args,df,modified,eligible):
     cash = (paired & np.isfinite(inn).all(0) & np.isfinite(out).all(0) &
             (np.diff(inn,axis=0)>=0).all(0) & (np.diff(out,axis=0)>=0).all(0))
     if len(frames)>1:
-        for column in (inn,out):
+        for column in (inn,out,lo,hi):
             cash &= ~np.any(same & (np.diff(column,axis=0)!=0),axis=0)
+    cash, flows = interval_flow(mat,cash)
     valid = np.isfinite(current[:,_PRICE])
     market,distribution = [],[]
     benchmark = None
@@ -221,15 +285,13 @@ def research(rows,external,now,args,df,modified,eligible):
         # Retain the existing V3 rotation minimum. Never proxy a one-stock group.
         if len(cols)<3:
             continue
-        # Match realtime_fund.active_net_yi per name before summation.
-        line = [round(sum(float(active_net_yi(i,o,v)) for i,o,v in zip(inn[j,cols],out[j,cols],p[j,cols])),4)
-                for j in range(len(frames))]
+        line = np.round(flows[:,cols].sum(axis=1),8).tolist()
         price = np.round((p[:,cols]/prev[:,cols]-1).mean(1)*100,5).tolist()
         up_counts = (p[:,cols]>prev[:,cols]).sum(1).tolist()
         coverage = int(df.industry.eq(label).sum())
         track = trajectory([x-line[0] for x in line]) if len(line)>1 else {}
         sectors.append([label,len(cols),coverage,price,line,[track.get(k) for k in wire.FLOW_STATS],
-                        trajectory_label(line)["key"],up_counts])
+                        trajectory_label(line[1:])["key"],up_counts])
     selected = []
     md = df.loc[df.index.isin(args["symbols"])].to_dict("index")
     positions = {c:j for j,c in enumerate(codes)}
@@ -243,17 +305,17 @@ def research(rows,external,now,args,df,modified,eligible):
             t = {k:v for k,v in md.get(c,{}).items() if pd.notna(v)}
             path = []
             if paired[j] and len(frames)>1:
-                path = [[a,active_net_yi(i,o,a) if cash[j] else None,round(m/1e8,6)]
-                        for _,a,_,m,i,o,_ in mat[:,j,:].tolist()]
+                path = [[float(a),round(float(f),8) if cash[j] else None,round(float(m)/1e8,8)]
+                        for a,f,m in zip(p[:,j],flows[:,j],amt[:,j])]
             # No float32 truncation of quote times or cumulative counters.
-            live = current[j].tolist()
+            live = current[j,:len(wire.QUOTE)].tolist()
             live = [x if wire.finite(x) else None for x in live]
-            hints,flags = observations(q,t,path,benchmark)
+            hints,flags = observations(q,t,path,benchmark if paired[j] else None)
             industry = t.get("industry")
             selected.append([live,book(q),hints,flags,path,industry if industry in groups else ""])
         except BAD:
             selected.append(None)
-    result = dict(symbols=args['symbols'],ts=stamps,valid=int(valid.sum()),observed=len(codes),paired=int(paired.sum()),
+    result = dict(flow_method=wire.FLOW_METHOD,flow_paired=int(cash.sum()),symbols=args['symbols'],ts=stamps,valid=int(valid.sum()),observed=len(codes),paired=int(paired.sum()),
                   sectors=sectors,rows=selected,market=market,distribution=distribution,modified=modified)
     _require(len(json.dumps(result,allow_nan=False).encode())<61000)
     return result

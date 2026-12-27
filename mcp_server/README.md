@@ -1,5 +1,13 @@
 # astock-agent 本地 MCP
 
+## 12 月 27 日晚 · [未发布的质量改进](../docs/MCP_V34_QUALITY.md)
+
+- 原生和插件共用相同契约，生产继承既有 17 项。工作区目录版本仅标识候选代码。以当前连接、权限和实际返回字段为准。
+- research_candidates 旧响应可缺少扩展。新响应的 orders 分离连续日数与 2+2+1，levels_with_cost 含成本分位来源，pullback 用前日支撑带。缺项不要代填或视为失败。
+- get_batch_quotes 的 etf_comparison 只比较有效 ETF，至少两只且相差不超过十秒。research_price_history 的 with_basket 仅在 ETF 首页和独立许可同时具备时使用一次，按来源日检查亿份变化。缺口保留，不影响指数。
+- research_intraday 关闭。仅接受 signed_interval_volume_vwap_v1。窗口分段的单位时间增量与整窗净额分别解释。采样价量不能替代逐笔或标准分钟线。
+- 从项目根运行 `python3 -B scripts/prepare_mcp_quality.py` 仅生成本机五件候选和摘要。早期打包脚本只供隔离回归，禁止向生产同步整个源码目录。
+
 ## V3.3 收盘诊断与 V3.4 盘中权限
 
 12 月 27 日[发布回执和恢复](../docs/MCP_V33_V34_RELEASE.md)。收盘诊断已启用，原 16 项契约保留。两端进程各 17 项，以当前实际发现和本人授权为准。

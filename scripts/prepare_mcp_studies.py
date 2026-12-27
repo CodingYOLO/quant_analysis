@@ -47,17 +47,26 @@ def candidate():
     return files
 
 
+# Only for integration tests. Deployment uses prepare_mcp_quality.
+QUALITY = {
+    "mcp_server/v3_history.py": "3450b2eccc98a1a12d1200b5f6bb9f04a96eca06cebae04d536946a01b8f97c1",
+    "mcp_server/v3_research_contract.py": "eca4298605c4839f7fac343e5f4225076df936946aa6919eb923b69d402f7200",
+}
+
+
 def assemble():
     files = candidate()
     for name,data in files.items():
         compile(data,name,"exec")
-    if {name:sha256(data).hexdigest() for name,data in files.items()}!=TARGET:
+    if {name:sha256(data).hexdigest() for name,data in files.items()}!={**TARGET,**QUALITY}:
         raise ValueError("Review V3 studies files before staging")
     return files
 
 
 def stage():
     files = assemble()
+    if QUALITY:
+        raise ValueError("Retired package. Use prepare_mcp_quality.py")
     folder = Path(tempfile.mkdtemp(prefix="astock-studies-"))
     for name,raw in files.items():
         path = folder/"payload"/name

@@ -1,6 +1,7 @@
 """One-symbol, closed-bar history using website prices, adjustments and indicator functions."""
 from bisect import bisect_right
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
+import sqlite3
 from datetime import datetime
 from hashlib import sha256
 import math
@@ -263,6 +264,72 @@ def factor_revision(a, days):
     return sha256(repr(parts).encode()).hexdigest()
 
 
+def _db_version(db):
+    # Never create a sidecar or ignore a live writer's journal.
+    for suffix in ("-wal","-shm","-journal"):
+        side = db.with_name(db.name + suffix)
+        _require(not side.exists() and not side.is_symlink())
+    return _version(db, 32<<20)
+
+
+def _basket(db, dates, now, *, explain_gaps=False):
+    stamp = _db_version(db)
+    _require(2<=len(dates)<=21 and dates==sorted(set(dates)))
+    with closing(sqlite3.connect(db.resolve().as_uri()+"?mode=ro&immutable=1",
+                                 uri=True,timeout=.1)) as con:
+        con.execute("PRAGMA query_only=ON")
+        con.execute("PRAGMA trusted_schema=OFF")
+        _require(con.execute("SELECT freq,unit,lag_days,enabled FROM metric_meta "
+                             "WHERE code='etf_share_chg'").fetchall()==[("daily","亿份",1,1)])
+        rows = con.execute("SELECT trade_date,as_of,source,is_stale,value,ingested_at "
+                           "FROM macro_daily WHERE code='etf_share_chg' AND trade_date BETWEEN ? AND ? "
+                           "ORDER BY trade_date LIMIT 21",(dates[1],dates[-1])).fetchall()
+    _require(stamp==_db_version(db) and len(rows)==len(set(r[0] for r in rows))
+             and all(r[0] in dates[1:] for r in rows))
+    by_date = {r[0]:r for r in rows}
+    history = []
+    for prev, d in zip(dates, dates[1:]):
+        item = dict(label_day=d, expected_as_of=prev, delta_yi=None, gap="missing")
+        if d in by_date:
+            _,as_of,source,stale,value,at = by_date[d]
+            try:
+                written = datetime.strptime(at,"%Y-%m-%d %H:%M:%S").replace(tzinfo=base.SHANGHAI)
+                _require(written<=now and written.strftime("%Y%m%d")>=prev and as_of==prev
+                         and source=="tushare:fund_share" and type(value) in (int,float)
+                         and math.isfinite(value) and abs(value)<1e10)
+                # macro.sync counts calendar lag from Saturday even if the first
+                # exchange session to see Friday's number is Monday. Do not
+                # override the producer's stale bit or export a disputed value.
+                if (explain_gaps and stale==1 and
+                        (datetime.strptime(d,"%Y%m%d")-datetime.strptime(prev,"%Y%m%d")).days>1):
+                    item["gap"]="calendar_lag_conflict"
+                    history.append(item)
+                    continue
+                _require(stale==0)
+                item.update(delta_yi=value, ingested_at=written.isoformat(), gap=None)
+            except (TypeError,ValueError):
+                item["gap"]="stale" if stale else "unverified"
+        history.append(item)
+    values = [v["delta_yi"] for v in history if not v["gap"]]
+    return dict(scope="宽基ETF篮子", source="TuShare fund_share / macro_daily", unit="亿份",
+                history=history, coverage=len(values)/len(history), available=not history[-1]["gap"],
+                sum_yi=math.fsum(values) if len(values)==len(history) else None,
+                note="按上一交易日份额变化，缺日断开。不代表单只ETF、净申购金额或当日资金。")
+
+
+def basket_window(a):
+    """Optional single read, independent of the benchmark. Never open a live journal."""
+    try:
+        db = a.root/"macro.db"
+        stamp = _db_version(db)
+        _require(len(a.days)>=21 and stamp[3]<=a.now.timestamp()*1e9)
+        result = _basket(db,a.days[-21:],a.now,explain_gaps=True)["history"]
+        _require(stamp==_db_version(db))
+        return result
+    except BAD + (sqlite3.Error,):
+        return []
+
+
 def history(a, opts, versions):
     stock = opts["kind"]=="stock"
     etf = opts["kind"]=="etf"
@@ -345,4 +412,7 @@ def history(a, opts, versions):
         _require(factors==factor_revision(a,used))
     if not tables["cycle"] or tables["cycle"][0][-1] is None:
         gaps.add("cycle")
-    return dict(tables=tables,missing=sorted(gaps),covered=len(frame),total=expected,next=cursor)
+    result = dict(tables=tables,missing=sorted(gaps),covered=len(frame),total=expected,next=cursor)
+    if opts.get("with_basket"):
+        result["basket"] = basket_window(a)
+    return result

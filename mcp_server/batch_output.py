@@ -76,6 +76,21 @@ def quotes(body, codes, now):
                           vs_median_pp={r["symbol"]:round(r["pct_chg"]-midpoint, 4) for r in valid},
                           positive=sum(r["pct_chg"]>0 for r in valid),
                           spread_pp=round(ranked[0]["pct_chg"]-ranked[-1]["pct_chg"], 4))
+    funds = [row for row in valid if row["symbol"] in ETF_CODES]
+    if ETF_CODES.intersection(codes):
+        # Never mix stock and ETF medians or align stale fund prices to an index close.
+        ft = [datetime.fromisoformat(r["as_of"]) for r in funds]
+        delta = (max(ft)-min(ft)).total_seconds() if ft else None
+        etf = dict(valid=len(ft),requested=len(ETF_CODES.intersection(codes)),skew_seconds=delta,
+                   available=len(ft)>=2 and delta<=10,
+                   note="仅本次有效基金市场价格涨跌幅。不是跟踪指数、净值、份额或申赎。")
+        if etf["available"]:
+            ordered = sorted(funds,key=lambda x:(-x["pct_chg"],x["symbol"]))
+            middle = median(r["pct_chg"] for r in funds)
+            etf.update(by_change=[r["symbol"] for r in ordered],
+                       vs_fund_median_pp={r["symbol"]:round(r["pct_chg"]-middle,4) for r in funds},
+                       spread_pp=round(ordered[0]["pct_chg"]-ordered[-1]["pct_chg"],4))
+        result["etf_comparison"]=etf
     return dict(result, rows=rows, included=n, requested=len(rows), available=bool(n),
                 comparison=comparison,
                 live=False, units="CNY/share or fund unit, unadjusted, percent",

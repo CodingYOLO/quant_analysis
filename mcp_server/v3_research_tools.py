@@ -26,6 +26,11 @@ def describe(tool, scopes):
         props["limit"].update(minimum=1,maximum=8)
     if "with_mainline" in props:
         props["with_mainline"]["description"] = "同时核对网站涨停梯队的主线与领涨股。"
+    if "with_basket" in props:
+        if wire.BASKET | wire.GRANTS["etf"] <= scopes:
+            props["with_basket"]["description"]="仅 etf 首页可选。附加全站宽基篮子份额变化，同一时点只取一次，不得分摊给单只基金。"
+        else:
+            props.pop("with_basket")
     if "count" in props:
         props["count"].update(minimum=1,maximum=120,description="每周期根数。all 至多40，指定周期至多120。")
 
@@ -59,9 +64,9 @@ def register(server, readonly, run):
     if enabled("research_price_history"):
         @server.tool(annotations=readonly,structured_output=True)
         def research_price_history(kind:Literal["stock","index","etf"], code:str,
-                                   period:Literal["all","D","W","M"]="all", count:int=12, cursor:str="") -> dict:
-            """收盘前复权个股或指数原值日周月K、MA、MACD、BOLL、KDJ、股票日RPS、支撑压力和阶段。指数限000300.SH/399006.SZ/000688.SH。etf只研究三只白名单基金对应指数。单周期用next_cursor取更早页。"""
-            return fetch("research_price_history",dict(kind=kind,code=code,period=period,count=count,cursor=cursor))
+                                   period:Literal["all","D","W","M"]="all", count:int=12, cursor:str="", with_basket:bool=False) -> dict:
+            """收盘前复权个股或指数原值日周月K、MA、MACD、BOLL、KDJ、股票日RPS、支撑压力和阶段。指数限000300.SH/399006.SZ/000688.SH。etf价量只对应三只白名单基金的跟踪指数，基金本身盘中比较用 get_batch_quotes。单周期用next_cursor取更早页。"""
+            return fetch("research_price_history",dict(kind=kind,code=code,period=period,count=count,cursor=cursor,with_basket=with_basket))
 
 def register_signals(server, readonly, run):
     from mcp_server import v3_signal_contract as signals
@@ -78,7 +83,7 @@ def register_signals(server, readonly, run):
         @server.tool(annotations=readonly,structured_output=True)
         def research_candidates(symbols:list[str], strategy:str="all", sort_by:str="score",
                                 ascending:bool=False, limit:int=10, cursor:str="") -> dict:
-            """指定池1至100只股票最近完整收盘多策略会诊，按证据数或因子排序，每页最多20。主升、趋势回踩、突破、共振、暗流、资金背离、筹码与关键位。缺项不当否决。自定义 v45 条件先用 screen_v45。"""
+            """指定池1至100只股票最近完整收盘多策略会诊，按证据数或因子排序，每页最多20。主升、趋势回踩、突破、共振、暗流、资金背离、筹码与关键位。有补充证据时核对连续资金日数、零值日、前收支撑带和缩量收复。质量分不代替实际触带。缺项不当否决。自定义 v45 条件先用 screen_v45。"""
             return get("research_candidates",dict(symbols=symbols,strategy=strategy,sort_by=sort_by,
                        ascending=ascending,limit=limit,cursor=cursor))
 

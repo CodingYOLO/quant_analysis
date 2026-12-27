@@ -93,8 +93,9 @@ CODES = ["600001.SH","600002.SH","600003.SH","600004.SH","600005.SH","600006.SH"
 
 def quotes(stamp, i):
     return {c:dict(ts_code=c,ts=stamp.timestamp()-2,price=10+(i if i!=3 else -1)*0.01,
-                   amount=1e8+i*100000,prev_close=9.9,vol=30000+i*100,inner=10000+i*100,
-                   outer=11000+i*160,turnover_rate=1.1,vol_ratio=1.6,bid_px=[10,9,8,7,6],
+                   # Physically paired lots: cumulative volume = inner + outer.
+                   low=9.8,high=10.9,amount=1e8+i*100000+i*i*2,prev_close=9.9,
+                   vol=100000+i*100,inner=49000+i*40,outer=51000+i*60,turnover_rate=1.1,vol_ratio=1.6,bid_px=[10,9,8,7,6],
                    ask_px=[11,12,13,14,15],bid_vol=[9]*5,ask_vol=[3]*5) for c in CODES}
 
 

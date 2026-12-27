@@ -24,7 +24,8 @@ GRANTS = {
 }
 GRANTS["etf"] = GRANTS["index"] | {"v32_etf", "etf", "quotes"}
 MAINLINE = {"v31_mainline","ctx_themes","screen_count","screen_candidates"}
-SCOPES = frozenset({"v31_mainline"}) | frozenset(s for group in GRANTS.values() for s in group if s.startswith(("v31_", "v32_")))
+BASKET = {"v34_etf_basket"}
+SCOPES = frozenset({"v31_mainline",*BASKET}) | frozenset(s for group in GRANTS.values() for s in group if s.startswith(("v31_", "v32_")))
 DEFAULTS = {
     "research_sectors": dict(names=[], window=5, direction="in", limit=5),
     "research_market_history": dict(bucket="",with_mainline=False),
@@ -79,7 +80,8 @@ NOTES = {
 
 
 def required(args):
-    return GRANTS[args["kind"]] | (MAINLINE if args.get("with_mainline") else set())
+    return (GRANTS[args["kind"]] | (MAINLINE if args.get("with_mainline") else set())
+            | (BASKET if args.get("with_basket") else set()))
 
 
 def visible(name, scopes):
@@ -106,6 +108,14 @@ def normalize(name, raw):
         b = args["bucket"]
         _require(type(b) is str and (not b or bucket_ok(b)))
     else:
+        if "with_basket" in args:
+            # Keep the exact original request encoding for legacy clients.
+            _require(type(args["with_basket"]) is bool)
+            if args["with_basket"]:
+                _require(kind=="etf" and not args["cursor"])
+                keys.add("with_basket")
+            else:
+                args.pop("with_basket")
         keys.add("code")
         code = args.get("code")
         _require(type(code) is str and args["period"] in ("all", "D", "W", "M")
@@ -177,6 +187,43 @@ def row_ok(key, row, day, symbol):
         _require(all(x is None or 0<=x<=100 for x in row[19:22]))
     if key=="sentiment":
         _require(all(x is None or 0<=x<=100 for x in row[1:5]))
+
+
+def basket_projection(history,day,now):
+    """No imputation. Compute trailing aggregates only over complete, linked sessions."""
+    from mcp_server.p0_preview import SHANGHAI
+    _require(type(history) is list and len(history) in (0,20))
+    previous = None
+    valid = 0
+    for row in history:
+        _require(type(row) is dict and row.keys() in (
+            {"label_day","expected_as_of","delta_yi","gap"},
+            {"label_day","expected_as_of","delta_yi","gap","ingested_at"}))
+        label,actual,value = row["label_day"],row["expected_as_of"],row["delta_yi"]
+        for d in (label,actual):
+            _require(type(d) is str and re.fullmatch("[0-9]{8}",d)
+                     and datetime.strptime(d,"%Y%m%d").weekday()<5)
+        _require(actual<label<=day and (not previous or actual==previous))
+        previous=label
+        if row["gap"] is not None:
+            _require(row["gap"] in ("missing","stale","unverified","calendar_lag_conflict") and value is None
+                     and "ingested_at" not in row)
+            continue
+        at=datetime.fromisoformat(row["ingested_at"])
+        _require(at.utcoffset()==now.astimezone(SHANGHAI).utcoffset() and at<=now
+                 and at.strftime("%Y%m%d")>=actual and row["ingested_at"]==at.isoformat()
+                 and type(value) in (int,float) and math.isfinite(value) and abs(value)<1e10)
+        valid+=1
+    _require(not history or previous==day)
+    totals = {}
+    for length in (1,5,20):
+        values=[r["delta_yi"] for r in history[-length:] if not r["gap"]]
+        totals[str(length)]=dict(valid=len(values),expected=length,
+                delta_yi=round(math.fsum(values),6) if len(values)==length else None)
+    return dict(source="TuShare fund_share / macro_daily",unit="亿份",scope="宽基ETF篮子",
+                available=bool(history and history[-1]["gap"] is None),history=history,
+                coverage=valid/20,windows=totals,
+                note="按标签日前一交易日的份额变化，沿用值不参与汇总。calendar_lag_conflict 表示跨休市后来源日吻合但上游标记沿用，数值留空。篮子不能归因到单只基金，不能换算为净申购金额。")
 
 
 def project(body, args, now):
@@ -274,6 +321,11 @@ def project(body, args, now):
         _require(len(data["tables"].get("returns",[]))==1 and
                  any(r[1]=="D" and r[3]==day for r in data["tables"].get("periods",[])))
         _require(all(r[-2:]==[None,None] for r in bars if k!="stock" or r[1]!="D"))
+    _require(("basket" in data)==bool(args.get("with_basket")))
+    extra = {}
+    if args.get("with_basket"):
+        _require(k=="etf" and not args["cursor"])
+        extra["broad_etf_basket"]=basket_projection(data["basket"],day,now)
     if k=="etf":
         _require(data["tables"].get("fund")==[[args["code"],symbol,None,None,None]])
     cursor = data.get("next","")
@@ -296,7 +348,7 @@ def project(body, args, now):
                 coverage_basis=("完整排名窗口的板块数/当前诊断样本" if k in ("industry","concept") else
                                 "目标交易桶中有至少三天基准的桶数/目标日有效桶" if k=="market" else
                                 "连续有效日线/可核交易日"), missing=data["missing"], tables=tables,
-                next_cursor=cursor, note=notes+" 更新时间为本次核对缓存的文件修改时间，不代表交易发生或数据公布时刻。")
+                next_cursor=cursor, **extra, note=notes+" 更新时间为本次核对缓存的文件修改时间，不代表交易发生或数据公布时刻。")
 
 
 def data_source(k):

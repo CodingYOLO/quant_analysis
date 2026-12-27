@@ -42,6 +42,76 @@ NOTE = ("仅限指定池，复用站内 v45。trendpull/mainrise/reso/flow 为�
         "单股且完整150日另算最近60日三类策略，次日开盘至T+5收盘，n<4不评级，含重叠、未扣成本，不作预测。财务为 v45 因子快照，无确切报告期不得称最新财报。")
 
 
+# Compact, bounded evidence sent alongside the original rows. P50 is a median,
+# even though the site's display label calls it a large holder average.
+LEVEL_KEYS = ("MA10","MA20","MA60","20日低","20日高","60日低","60日高","筹码下沿","主力平均成本","筹码上沿")
+LEVEL_LABELS = (*LEVEL_KEYS[:7],"成本P05","成本P50","成本P95")
+TESTS = ("tested_prior_band","closed_below","closed_above_or_at_upper","shrink","lower_shadow",
+         "at_or_above_ma20","rising_ma20","pierced_lower","above_prior_high")
+DETAIL_NOTE = ("大单窗口只计连续完整日。前两日、中两日、末日互不重叠。正负与零日分别计。"
+               "多档价带含当日成本分位，方法数不等于独立证据数。原支撑字段沿用纯价格带。"
+               "回踩对照前一交易日价带，不用当日新低反证支撑。窄带按原站上下扩1%。"
+               "质量分沿用网站0至100分，参考MA20距离、量比、下影和斜率，独立于六项评分。"
+               "仅缩量、收复上沿、MA20不失且上行才标注承接观察，破下沿后收回单列。"
+               "未触带或证据不齐不可认定承接。筹码分位不是成交峰，日线不证明盘中买方身份。")
+
+
+def enrich(candidate, pack, day):
+    code, stats, setup = pack
+    _require(candidate["code"]==code)
+    m = candidate["metrics"]
+    count,neg,zero,early,middle = stats
+    _require(type(count) is int and 0<=count<=20)
+    for field,window in (("main_net_amount",1),("main_net_3d",3),("net5",5),
+                         ("positive5",5),("prior5",10),("net20",20)):
+        _require((m[field] is not None)==(count>=window))
+    if count>=5:
+        _require(all(type(x) is int and 0<=x<=5 for x in (neg,zero,m["positive5"]))
+                 and neg+zero+m["positive5"]==5 and finite(early) and finite(middle)
+                 and abs(m["net5"]-m["main_net_3d"]-early)<1e-6
+                 and abs(m["main_net_3d"]-m["main_net_amount"]-middle)<1e-6)
+    else:
+        _require(all(x is None for x in stats[1:]))
+    candidate["orders"] = dict(continuous_days=count,negative5=neg,zero5=zero,
+                               first_two_of_five_yi=early,middle_two_of_five_yi=middle,
+                               final_day_yi=m["main_net_amount"])
+    candidate["levels_with_cost"] = candidate["pullback"] = None
+    if setup is None:
+        return
+    sup,res,obs = setup
+    bands = {}
+    for side,items in (("support",sup),("resistance",res)):
+        _require(type(items) is list and len(items)<=3)
+        bands[side]=[]
+        for low,high,ids in items:
+            _require(finite(low) and finite(high) and 0<low<=high and type(ids) is list
+                     and 1<=len(ids)<=len(LEVEL_KEYS) and len(set(ids))==len(ids)
+                     and all(type(i) is int and 0<=i<len(LEVEL_KEYS) for i in ids))
+            bands[side].append(dict(low=low,high=high,methods=[LEVEL_LABELS[i] for i in ids],
+                                    distance_mid_pct=round(100*((low+high)/2/m["close"]-1),3)))
+    candidate["levels_with_cost"]=bands
+    if obs is None:
+        return
+    date,low,high,score,ratio,slope,location,bits = obs
+    _require(type(date) is str and re.fullmatch("[0-9]{8}",date) and date<day
+             and datetime.strptime(date,"%Y%m%d").weekday()<5
+             and all(finite(v) for v in (low,high,score,ratio,slope)) and 0<low<=high
+             and 0<=score<=100 and ratio>=0 and (location is None or finite(location) and 0<=location<=1))
+    checks = states(TESTS,bits)
+    passed = set(checks["passed"])
+    _require(not checks["missing"] and ("closed_below" in passed)==(m["close"]<low)
+             and ("closed_above_or_at_upper" in passed)==(m["close"]>=high))
+    state = ("support_lost" if "closed_below" in passed else
+             "not_tested" if "tested_prior_band" not in passed else
+             "undercut_recovered" if "pierced_lower" in passed else
+             "shrink_reclaim_watch" if {"closed_above_or_at_upper","shrink","at_or_above_ma20",
+                                         "rising_ma20"}<=passed else "test_unconfirmed")
+    candidate["pullback"]=dict(prior_session=date,prior_low=low,prior_high=high,quality_100=score,
+                               volume_vs_prior5=ratio,ma20_slope_3_pct=slope,close_in_range=location,
+                               state=state,checks=checks)
+    candidate["review_if"]["close_below_prior_band"]=low
+
+
 def required(args):
     return CLOSED if args["kind"] == "diagnose" else LIVE
 
@@ -163,6 +233,11 @@ def projection(data, args, day):
                            metrics=m,signals=signals,score=len(points["passed"]),evidence=points,
                            structure=extra,review_if=threats,overhead_cost_interval=band,
                            evidence_count=len(SCORE)-len(points["missing"]),missing=[k for k,v in {**m,**extra}.items() if v is None]))
+    supplement = data.get("supplement")
+    if supplement is not None:
+        _require(type(supplement) is list and len(supplement)==len(result))
+        for candidate,pack in zip(result,supplement):
+            enrich(candidate,pack,day)
     end = start+len(result)
     _require(type(data["unknown"]) is int and 0<=data["unknown"]<=len(members)-n
              and type(data["universe"]) is int and 4000<=data["universe"]<=10000)
@@ -170,7 +245,7 @@ def projection(data, args, day):
                 matched=n,unknown=data["unknown"],rejected=len(members)-n-data["unknown"],candidates=result,
                 next_cursor=f"{end}.{key}" if end<n else None,source="Web v45 + daily/adj + moneyflow + cyq_perf + bull signals",
                 factor_rows=data["universe"],units="价格/成本元，净额亿元，涨跌/财务/跨度/斜率%，量比倍，RPS百分位",
-                note=NOTE)
+                note=NOTE+(DETAIL_NOTE if supplement is not None else "旧响应未核对连续三日及零值天数，不做分段归因。"))
 
 
 def project(body,args,now):
@@ -206,10 +281,11 @@ TRIGGERS = ("reclaim20","volume_breakout","resilient","surge","oversold","ambush
 FLOW_STATS = ("peak_gain_yi","end_change_yi","surrendered_yi","retained_pct","advances","declines")
 QUOTE = ("tick","price","prev_close","amount_yuan","inner","outer","vol")
 HINTS = ("volume_ratio","turnover","last_ma20","last_high20","rsi14_live")
+FLOW_METHOD = "signed_interval_volume_vwap_v1"
 LIVE_NOTE = ("仅连续交易的指定池。时间轴为北京时间，金额亿元，价格元，量比倍，换手率%，内外盘和挂单量为源端原值。"
              "last_crossings 为最近六次越过前收均线或高点，首列是 times 从0开始的下标。"
-             "五档是瞬时挂单，不是成交。主动净额沿用网站(外盘−内盘)×现价/1e6估算，含价格重估，非机构流向。"
-             "site_shape 是原站形态，accel 仅代表后段均值明显高于前段，实际速率变化另看 pace_change_yi_min。"
+             "五档是瞬时挂单，不是成交。窗口从零累计。分段成交额乘内外盘净增量占成交量增量的比例，估算主动净额，非逐笔或机构资金。"
+             "site_shape 是原站规则对窗口内累计路径的描述，accel 仅代表后段均值明显高于前段，实际速率变化另看 pace_change_yi_min。"
              "留存率是净额增量/正峰，回吐不代表真实兑现。行情和行业使用各自全窗交集，行业按前收映射。"
              "K线仅为采样OHLC，不是标准分钟线。路径效率=净位移/绝对路径，成交速度比=后段/前段。"
              "收回昨MA20、量比≥1.5破昨20日高、负均值中不跌均为观测。急拉与超卖仅当帧，暗流仅日线前置。"
@@ -230,7 +306,7 @@ def velocity(ts,series):
             60*(series[-1]-series[mid])/(ts[-1]-ts[mid]))
 
 
-def flow_state(ts,prices,line):
+def flow_state(ts,prices,line,*,window=False):
     if len(ts)<3 or None in line:
         return None
     early,late = velocity(ts,line)
@@ -241,6 +317,16 @@ def flow_state(ts,prices,line):
                  "crossed_negative" if line[0]>=0>line[-1] else
                  "inflow_fading" if 0<line[-1]<line[0] else
                  "outflow_growing" if line[-1]<line[0]<0 else "flat_or_zero")
+    if window:
+        # A positive value after the zero origin is not a reversal. Compare
+        # successive *rates*, not the arbitrary starting inventory.
+        direction = ("crossed_positive" if early<0<late else
+                     "crossed_negative" if early>0>late else
+                     "outflow_narrowed" if early<late<0 else
+                     "outflow_growing" if late<early<0 else
+                     "inflow_growing" if late>early>0 else
+                     "inflow_fading" if early>late>0 else
+                     "steady_in" if early==late>0 else "steady_out" if early==late<0 else "flat_or_zero")
     return dict(state=direction,delta_yi=round(dn,6),early_yi_min=round(early,6),
                 late_yi_min=round(late,6),pace_change_yi_min=round(late-early,6),
                 price_up_net_down=dp>0>dn,price_down_net_up=dp<0<dn)
@@ -284,6 +370,11 @@ def intraday_projection(body,args,local,day):
              and ts[-1]==datetime.fromisoformat(body["generated_at"]).timestamp()
              and all(0<b-a<=75 for a,b in zip(ts,ts[1:]))
              and (n==1 or n>=3 and abs(ts[-1]-ts[0]-args["minutes"]*60)<=20))
+    if n==1:
+        _require(data.get("flow_paired",0)==0 and not data["sectors"])
+    if n>1:
+        _require(data.get("flow_method")==FLOW_METHOD and type(data.get("flow_paired")) is int
+                 and 0<=data["flow_paired"]<=data["paired"])
     modified = data["modified"]
     if modified is not None:
         t = datetime.fromisoformat(modified)
@@ -324,6 +415,9 @@ def intraday_projection(body,args,local,day):
             prices,flow,amounts = zip(*path)
             _require(prices[-1]==q["price"] and abs(amounts[-1]-q["amount_yuan"]/1e8)<1e-6
                      and all(b>=a for a,b in zip(amounts,amounts[1:])))
+            _require(all(x is None for x in flow) or
+                     (data["flow_paired"]>0 and flow[0]==0 and None not in flow and
+                      all(abs(b-a)<=y-x+2.1e-8 for a,b,x,y in zip(flow,flow[1:],amounts,amounts[1:]))))
             distance = sum(abs(b-a) for a,b in zip(prices,prices[1:]))
             before,after = velocity(ts,amounts)
             events = []
@@ -334,22 +428,26 @@ def intraday_projection(body,args,local,day):
                         if (a>ref)!=(b>ref):
                             events.append([j,level,"above" if b>ref else "at_or_below"])
             events.sort()
-            stock.update(window_available=True,path=path,flow=flow_state(ts,prices,flow),
+            stock.update(window_available=True,path=path,flow=flow_state(ts,prices,flow,window=True),
                          crossing_count=len(events),last_crossings=events[-6:],
                          sampled_minutes=candles(ts,prices),sampled_ohlc=[prices[0],max(prices),min(prices),prices[-1]],
                          path_efficiency=round((prices[-1]-prices[0])/distance,4) if distance else None,
                          turnover_pace_ratio=round(after/before,4) if before>0 else None)
     sectors = []
+    flow_count = data.get("flow_paired",0)
+    _require(sum(bool(s.get("flow")) for s in stocks)<=flow_count)
     for name,num,base,prices,line,metrics,shape,up in data["sectors"]:
         _require(type(up) is list and len(up)==n and all(type(u) is int and 0<=u<=num for u in up))
         _require(shape in ("na","fade","turn","accel","slow","steady","out"))
         _require(name and name in allowed and type(num) is type(base) is int and 3<=num<=min(k,base)<=10000
                  and type(prices) is type(line) is list and len(prices)==len(line)==n
                  and all(finite(x) for x in prices+line))
+        _require(n>1 and line[0]==0 and num<=flow_count)
+        flow_count -= num
         allowed.remove(name)
         sectors.append(dict(industry=name,paired=num,mapped=base,mean_pct=prices,active_yi=line,site_shape=shape,
                             up_count=up,up_pct=[round(u*100/num,3) for u in up],
-                            flow=flow_state(ts,prices,line),trajectory=unpack(FLOW_STATS,metrics)))
+                            flow=flow_state(ts,prices,line,window=True),trajectory=unpack(FLOW_STATS,metrics)))
     heat = []
     for st in stocks:
         if st["available"]:
@@ -369,4 +467,6 @@ def intraday_projection(body,args,local,day):
                 times=[datetime.fromtimestamp(x,SHANGHAI).strftime("%H:%M:%S") for x in ts],
                 market_columns=["up","down","up_pct","equal_pct","amount_yi"],market=market,
                 observed=count,current=valid,paired=k,industries=sectors,stocks=stocks,
+                flow_method=FLOW_METHOD,flow_paired=data.get("flow_paired",0),
+                flow_state_basis="state 比较窗口前后段的估算净额速度，delta_yi 为整窗净额。二者可异号。",
                 path_columns=["price","estimated_active_yi","amount_yi"],note=LIVE_NOTE)

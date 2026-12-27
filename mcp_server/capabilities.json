@@ -1,5 +1,12 @@
 {
-  "catalog_version": "2026-12-27-v33-close",
+  "catalog_version": "2026-12-27-quality-candidate",
+  "quality_delta": {
+    "state": "Local release candidate only. Confirm connection, grants and returned fields before using new evidence.",
+    "orders": "research_candidates.orders requires contiguous days. Separate positive, zero and negative days. The three non-overlapping blocks cover 2+2+1 sessions.",
+    "pullback": "Check prior-session test, reclaim, shrink and invalidation independently of the six-point score. Price bands with cost percentiles are not chip peaks.",
+    "etf": "get_batch_quotes.etf_comparison compares only paired ETF market prices. Optional with_basket needs a separate grant and uses lagged broad-basket shares only.",
+    "intraday": "Disabled. Require unit checks and complete continuous live validation. Accept only signed_interval_volume_vwap_v1 for window flows."
+  },
   "signal_candidates": {
     "status": "V3.3 closed-session candidate research deployed. V3.4 disabled. Check enabled_tools for this recipient.",
     "research_candidates": "1–100 named stocks, 20 per page. Review score components, exclusions, unavailable fields and reversal conditions. A closed factor is not a live signal.",

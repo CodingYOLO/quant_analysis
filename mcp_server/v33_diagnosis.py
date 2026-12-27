@@ -154,6 +154,11 @@ def financial(a,rows):
                 prior_width = 100*(old["cost_85pct"]-old["cost_15pct"])/old["cost_50pct"]
                 m.update(winner_delta20_pp=round(m["winner_pct"]-old["winner_rate"],4),
                          width_delta20_pp=round(m["width_pct"]-prior_width,4))
+        # The historical v45 three-day factor may silently skip unavailable days.
+        # The displayed time series and the score use only contiguous partitions.
+        reported = m.get("main_net_amount")
+        m["main_net_amount"] = m["main_net_3d"] = None
+        row["orders"] = [0,None,None,None,None]
         path = []
         for batch in orders:
             if code not in batch or any(batch[code][k]<0 for k in keys):
@@ -162,13 +167,22 @@ def financial(a,rows):
         if not path:
             continue
         try:
-            net = (_main_frame(pd.DataFrame(path)).namt/10000).tolist()
-            _require(len(net)==len(path) and all(wire.finite(v) for v in net))
-            _require(m["main_net_amount"] is None or abs(net[-1]-m["main_net_amount"])<.01)
+            series = _main_frame(pd.DataFrame(path))
+            _require(series.date.tolist()==a.days[-len(path):])
+            # Source precision is 0.01 wan. Round each daily difference to yuan
+            # before classifying zero, never count floating noise as a positive day.
+            net = [round(v*100) / 1e6 for v in series.namt.tolist()]
+            _require(all(wire.finite(v) for v in net))
+            _require(reported is None or abs(net[-1]-reported)<=.0000011)
         except BAD:
             continue
-        m["main_net_amount"]=round(net[-1],6)
+        row["orders"][0]=len(net)
+        m["main_net_amount"]=net[-1]
+        if len(net)>=3:
+            m["main_net_3d"]=round(math.fsum(net[-3:]),6)
         if len(net)>=5:
+            row["orders"][1:] = [sum(x<0 for x in net[-5:]),sum(x==0 for x in net[-5:]),
+                                 round(math.fsum(net[-5:-3]),6),round(math.fsum(net[-3:-1]),6)]
             m.update(net5=round(math.fsum(net[-5:]),6),positive5=sum(x>0 for x in net[-5:]))
             if m["ret5"] is not None:
                 tag = _diverge(m["net5"],m["ret5"])["tag"]
@@ -213,7 +227,7 @@ def quality(row):
         v = m.get(key)
         return fn(v) if v is not None else None
     growth = (m.get("roe"),m.get("netprofit_yoy"))
-    return flags([passes("rps120",lambda x:x>=70),passes("distance20",lambda x:x>0),
+    return flags([passes("rps120",lambda x:x>=70),passes("ma20",lambda x:m["close"]>x),
                   passes("ma20_slope",lambda x:x>0),passes("net5",lambda x:x>0),row["strong"],
                   growth[0]>=8 and growth[1]>0 if None not in growth else None])
 
@@ -232,6 +246,36 @@ def scout(k, extra):
         if len(sample)>=4:
             extra[key+"_t5_pct"]=round(scored.avg_return,4)
             extra[key+"_score"]=round(scored.score,4)
+
+
+def setup_evidence(k, metrics):
+    """Separate prior support tests from descriptive levels rebuilt after the close."""
+    from app.factors import core
+    from app.strategy import key_levels
+    chips = {f"cost_{n}pct":metrics.get(f"p{n:02}") for n in (5,50,95)}
+    levels = key_levels.build_key_levels(k,chips=chips)
+    packed = [[[b["low"],b["high"],[wire.LEVEL_KEYS.index(src) for src in b["srcs"]]]
+               for b in levels[side]] for side in ("support","resistance")]
+    # Yesterday's band excludes today's low and today's chip distribution.
+    # Both frames are on the same qfq anchor. A deep gap below support cannot
+    # count as a successful test just because it set a new 20-day low.
+    prior = key_levels.build_key_levels(k.iloc[:-1])
+    observations = None
+    if prior and prior["entry_zone"] and (k.vol.iloc[-6:]>0).all():
+        close,vol = k.close,k.vol
+        px,low,high = (float(x.iloc[-1]) for x in (close,k.low,k.high))
+        zone = prior["entry_zone"]
+        lower,upper = zone["low"],zone["high"]
+        test = low<=upper and high>=lower and low<close.iloc[-2] and close.iloc[-2]>=lower
+        observations = [str(k.trade_date.iloc[-2]),lower,upper,
+                        round(float(core.pullback_quality_score(close,vol,k.open,k.low)),3),
+                        round(core.volume_ratio(vol),5),round(100*core.ma_slope(close,20,lookback=3),5),
+                        round((px-low)/(high-low),5) if high>low else None,
+                        flags([test,px<lower,px>=upper,core.is_shrink_volume(vol),
+                               core.has_lower_shadow(k.open.iloc[-1],low,px),
+                               px>=float(close.tail(20).mean()),core.ma_slope(close,20)>0,
+                               low<lower,px>float(k.high.iloc[-2])])]
+    return [*packed,observations]
 
 
 def detail(a,codes,rows):
@@ -268,6 +312,10 @@ def detail(a,codes,rows):
                     if lv[side]:
                         b = lv[side][0]
                         extra[side+"_low"],extra[side+"_high"]=b["low"],b["high"]
+                try:
+                    row["setup"] = setup_evidence(k,m)
+                except BAD:
+                    row["setup"] = None
                 if len(k)>=90:
                     sig = lps_entry(k.close,k.high,k.low,k.vol)
                     extra.update(lps=int(sig["is_lps"]),lps_level=sig.get("level"),
@@ -339,7 +387,8 @@ def read(cache,now,day,args,*,historical_end=None):
     for path,v in a.versions.items():
         s=datetime.fromtimestamp(v[3]/1e9,SHANGHAI).isoformat()
         times[path.parent.name]=max(times.get(path.parent.name,""),s)
-    result=dict(resolved=resolved,rows=output,revision=revision,id=token,unknown=unknown,
+    supplement = [[code,rows[code]["orders"],rows[code].get("setup")] for code in page]
+    result=dict(resolved=resolved,rows=output,supplement=supplement,revision=revision,id=token,unknown=unknown,
                 matched=len(ordered),universe=total,times=times)
     _require(len(json.dumps(result,allow_nan=False).encode())<61000)
     wire.projection(result,args,day)
