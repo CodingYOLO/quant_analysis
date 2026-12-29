@@ -1,5 +1,9 @@
 # AStock Real V3 联合开发路线图
 
+## 12 月 29 日 22:37 · [V3.5 首批](MCP_V35_LIQUIDITY.md)独立发布
+
+站内已可对照融资价格、杠杆和股市参与度。利差三期限待原定同步验收，不做额外抓取。V3.4 [盘中抽检](MCP_V34_QUALITY.md)独立推进，未通过单位和连续窗口验收，开关未变。
+
 ## 12 月 29 日 16:53 · [个人盯盘和报告中心](REPORT_CENTER_THEMES_20261229.md)
 
 V3.4 价格与广度模块已在个人网站发布。三份本周映射经分批去重可读，实际盘中覆盖、窗口连续性与午休重置待验。站内新题材路由默认关闭，Codex、普通 ChatGPT 没有新增已启用工具。盘中资金、宽基篮子独立受限。报告中心排版已在真实归档验收，不改变报告生成和传输范围。
@@ -74,12 +78,13 @@ V3.1 与 V3.2 共用的一条鉴权路由和三个工具已完成部署与 Mac �
 |连续轮动与资金质量|同窗、留存、分速与背离本地通过，实际单位待校验|realtime_hub、fullpush、v3_flow、sector_attribution、既有内存滚动帧|同股配对、样本覆盖、流入留存和兑现，检验断流恢复、补价和午休。没有连续帧不得推断路径|
 |盘口和量价异动|报价部分已上线，五档、分布、突破、抗跌及越线追踪已在本地测试|fullpush/parser、snapshot、market_radar、v3_series、分时成交和可用档位|核验量价推进效率、流动性衰竭、买卖控制变化及相对抗跌。检验零成交与计数回退，启发式信号标为估算|
 
-## V3.5 公司、宏观与事件 · P1/P2 · 待接入
+## V3.5 公司、宏观与事件 · P1/P2 · 宏观首批站内上线
 
 |交付|当前子项状态|复用模块、来源和缓存|真实数据验收|
 |---|---|---|---|
 |公司与交易结构|部分汇总已上线，明细受限|fundamentals、context_cache、tushare_daily_basic、tushare_fina_by_period、tushare_holdernum、tushare_lhb、tushare_lhb_inst、tushare_margin_detail|对照估值日、财报披露日、股东截止日、龙虎榜席位和两融更新滞后。不得用新披露解释历史未知信息|
-|宏观、产业链及事件|待接入|app/macro、macro.db、reg_risk、ak_cls_news、已授权公告分类、tushare_forecast、tushare_share_float、交易日历|按实际可见时间验证催化与风险，区分事实和关联假设。分别核对股指期货、股指期权、ETF 期权到期与节假日顺延。缺规则不猜日期，不传全文|
+|流动性传导|网站已上线，定盘利差待自然同步，双端未开放|macro.registry、ak_rates、explain、service、macro_daily、原宏观监控|按来源日、同批利差、成交额前窗和融资滞后复核。空值和跨年历史不足分列|
+|其他宏观、产业链及事件|待接入|app/macro、macro.db、reg_risk、ak_cls_news、已授权公告分类、tushare_forecast、tushare_share_float、交易日历|按实际可见时间验证催化与风险，区分事实和关联假设。分别核对股指期货、股指期权、ETF 期权到期与节假日顺延。缺规则不猜日期，不传全文|
 
 ## V3.6 历史验证及自动复盘 · P2 · 类比已有内部样本，其余待接入
 
