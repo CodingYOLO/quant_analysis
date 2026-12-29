@@ -1,5 +1,10 @@
 {
-  "catalog_version": "2026-12-29-theme-focus-candidate",
+  "catalog_version": "2026-12-29-macro-liquidity",
+  "macro_liquidity": {
+    "tool": "research_macro_liquidity",
+    "scope": "Per-recipient closed macro summary only when present in enabled_tools. No live feed.",
+    "coverage": "Ten daily levels and 1/5/20 session differences, turnover vs prior mean, three validated fixing spreads. No raw history. Financing is lagged."
+  },
   "theme_focus_candidate": {
     "state": "Local development only. Disabled unless separately released and approved for this recipient.",
     "tool": "research_live_themes",
@@ -31,7 +36,7 @@
     "state": "Deployed. Check enabled_tools and the currently permitted parts at query time. Use only a verified completed session.",
     "closed_only": ["indices", "themes", "valuation", "seats", "quality"],
     "limits": "Three index benchmarks, five matched-session concept leaders, separate valuation samples, institutional seat direction counts and v45 disclosure/growth intersections. No constituents, portfolios or news text.",
-    "not_registered": ["intraday_rotation", "minute_study", "margin", "macro", "news_risk", "resonance", "factor_history"]
+    "not_registered": ["intraday_rotation", "minute_study", "margin_detail", "macro_full_panel", "news_risk", "resonance", "factor_history"]
   },
   "v2_release_candidates": {
     "state": "Deployed. These descriptions are release metadata. Use only the tools and fields exposed in the current recipient's session.",

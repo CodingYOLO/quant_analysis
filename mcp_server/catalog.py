@@ -95,6 +95,10 @@ def codex_capabilities(scopes) -> dict:
         catalog["enabled_tools"].append(dict(name=themes.TOOL, data="live price breadth",
             source="Web L1 plus verified weekly membership",
             limits=dict(groups=5, stocks=5 if themes.DETAIL <= scopes else 0, flow=False)))
+    from mcp_server import macro_liquidity as macro
+    if macro.GRANT in scopes:
+        catalog["enabled_tools"].append(dict(name=macro.TOOL, data=list(macro.FIELDS),
+            source="Web macro_daily · read_liquidity", limits=macro.NOTE))
     catalog["not_enabled"] = pending
     catalog["v1_scopes"] = sorted(scopes)
     return catalog

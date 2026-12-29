@@ -17,6 +17,7 @@ from mcp_server.tunnel import archive_check, control as c
 from mcp_server.v1 import FACTORS, RULES
 from mcp_server import v3_research_contract as studies, v3_research_tools as research_tools
 from mcp_server import v3_signal_contract as signals
+from mcp_server import macro_liquidity as macro
 from mcp_server import theme_contract as themes
 from mcp_server import v2_tools, context_contract, v3_scenes, v3_pool_contract
 
@@ -26,11 +27,11 @@ LIMIT = CODEX_LIMIT | {"latest_check", "rules", "single_quote"}
 
 
 def permissions():
-    return _permissions("real", LIMIT | themes.SCOPES | context_contract.SCOPES | {"v3_pool"} | studies.SCOPES | signals.SCOPES)
+    return _permissions("real", LIMIT | themes.SCOPES | context_contract.SCOPES | {"v3_pool"} | studies.SCOPES | signals.SCOPES | {macro.GRANT})
 
 
 def codex_permissions():
-    return _permissions("codex", CODEX_LIMIT | themes.SCOPES | context_contract.SCOPES | {"v3_pool"} | studies.SCOPES | signals.SCOPES)
+    return _permissions("codex", CODEX_LIMIT | themes.SCOPES | context_contract.SCOPES | {"v3_pool"} | studies.SCOPES | signals.SCOPES | {macro.GRANT})
 
 
 def _permissions(channel, maximum):
@@ -185,6 +186,8 @@ class _Server(MCPServer):
         return tools
 
     def visible(self, name, active):
+        if name == macro.TOOL:
+            return macro.GRANT in active
         if name == themes.TOOL:
             return themes.BASE <= active
         if name in signals.TOOLS:
@@ -372,7 +375,7 @@ def build(guard, *, codex_access=None, codex_instructions=""):
     initial = permitted()
     # Optional studies require the resident session broker on the matching channel.
     if getattr(guard, "recipient", None) != ("codex" if local else "real"):
-        initial = initial - themes.SCOPES - context_contract.SCOPES - {"v3_pool"} - studies.SCOPES - signals.SCOPES
+        initial = initial - themes.SCOPES - context_contract.SCOPES - {"v3_pool"} - studies.SCOPES - signals.SCOPES - {macro.GRANT}
     instructions = codex_instructions if local else (
         "本人询问 A 股时优先使用已开放工具。报告来源、北京时间、"
         "交易日和样本范围。已收盘与盘中分开，缺失不可当作零。不得补数、自动重试或循环扫描。"
@@ -386,6 +389,10 @@ def build(guard, *, codex_access=None, codex_instructions=""):
     if themes.BASE <= initial:
         instructions += ("盘中问市场、行业或主线，结合 research_live_themes 找细分题材。对照中位数、"
                          "剔除前三、行业超额及同窗广度。分清行业交集和完整概念，勿用个股样本代替板块。")
+    if macro.GRANT in initial:
+        instructions += ("问宏观流动性、融资、定盘利差或股市承接时先用 research_macro_liquidity。"
+                         "按来源日分开比较资金价格、融资和成交广度。缺配对不能推断分层变化。"
+                         "融资滞后，不能将相关性归为因果或将收盘数据描述为实时。")
     if signals.CLOSED <= initial:
         instructions += "指定池多因子研究优先 research_candidates，先看覆盖、缺项、分项分数与反向证据，单股可核对历史信号。"
     if signals.LIVE <= initial:
@@ -617,6 +624,24 @@ def build(guard, *, codex_access=None, codex_instructions=""):
             return run(themes.TOOL, "sector", themes.required(args),
                        lambda api: api._read_web(themes.path(args)),
                        lambda body, now: themes.project(body, args, now), "market")
+
+    if macro.GRANT in initial:
+        server.exposed.add(macro.TOOL)
+
+        @server.tool(annotations=readonly, structured_output=True)
+        def research_macro_liquidity() -> dict:
+            """收盘宏观流动性。一次对照资金利率、滞后融资、沪深成交、市场广度和外部背景，含1/5/20日变化和可配对的FR−FDR定盘利差。"""
+            def allowed():
+                return macro.GRANT in server.current_scopes()
+            with guard.authorized(macro.TOOL, "macro", allowed):
+                guard.recheck()
+                if not allowed():
+                    raise PermissionError
+                result = macro.project(macro.collect(), now())
+                guard.recheck()
+                if not allowed():
+                    raise PermissionError
+            return result
 
     if initial & {"research", "concept", "close_industry", "close_concept"}:
         server.exposed.add("get_sector_rankings")
