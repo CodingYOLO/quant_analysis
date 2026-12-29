@@ -90,6 +90,11 @@ def codex_capabilities(scopes) -> dict:
             catalog["enabled_tools"].append(dict(name=name,data=kind,
                 source="verified website cache" if kind=="diagnose" else "sampled website L1 + prior close",
                 limits="named A shares only, latest closed day" if kind=="diagnose" else "continuous trading only, provisional"))
+    from mcp_server import theme_contract as themes
+    if themes.BASE <= scopes:
+        catalog["enabled_tools"].append(dict(name=themes.TOOL, data="live price breadth",
+            source="Web L1 plus verified weekly membership",
+            limits=dict(groups=5, stocks=5 if themes.DETAIL <= scopes else 0, flow=False)))
     catalog["not_enabled"] = pending
     catalog["v1_scopes"] = sorted(scopes)
     return catalog

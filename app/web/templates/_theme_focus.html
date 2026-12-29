@@ -1,0 +1,148 @@
+<section id="themeFocus" class="card" aria-label="盘中细分题材">
+  <div class="tf-head">
+    <h2>盘中细分题材</h2>
+    <span class="tf-meta" id="tfMeta"></span>
+    <select id="tfSector" aria-label="切换全部题材或领涨行业内的题材" hidden></select>
+  </div>
+  <div id="tfStatus" class="tf-sub" role="status">等待本次行情</div>
+  <div id="tfBody" hidden>
+    <div class="tf-scroll">
+      <table>
+        <thead><tr><th>题材</th><th>均涨</th><th>中位数</th><th>去前三</th><th>行业超额</th>
+          <th>上涨 / 有效</th><th>涨幅 ≥5%</th><th>涨停 / 可核</th><th>阶段</th></tr></thead>
+        <tbody id="tfTable"></tbody>
+      </table>
+    </div>
+    <div id="tfDetail"></div>
+  </div>
+  <details><summary>排名、重叠与回踩口径</summary>
+    同周已知成分中至少 5 家有效、覆盖 ≥70% 才入榜。强度按中位涨幅与去掉涨幅前三后均涨的较低值排序。
+    有效成分交并比 ≥65% 且强度差小于 1 个百分点时合并展示。原始均涨榜见下方“实时排名 → 题材 → 涨幅”。
+    行业超额按成分行业权重对比同帧行业均涨，双方只用可匹配样本。选行业后，仅在该行业内比较交集。涨停仅统计有有效上限价的个股。
+    窗口显示同组股票的强度、涨幅及上涨比例变动，单位为百分点，缺样本显示 —。午休后重新计时。
+    趋势股要求前收在上行 MA20 上方且 RPS120 ≥70，当前仍在线上。回踩观察还要求日低在昨日 MA20 的 −2% 至 +1%，
+    现价不高于该线 3% 且较日低回升 ≥0.5%。不代表缩量确认。领涨与回踩可重合，趋势栏补充其余强股。
+  </details>
+</section>
+<style>
+#themeFocus{border-top:2px solid #7597fe;scroll-margin-top:58px;font-variant-numeric:tabular-nums}
+#themeFocus [hidden]{display:none}
+.tf-head,.tf-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.tf-head h2{margin:0;font-size:16px}
+.tf-head select,.tf-choice{font:inherit;color:#dce6fa;background:#131a29;border:1px solid #344461;border-radius:6px;padding:6px 9px}
+.tf-head select{margin-left:auto;max-width:100%;font-size:13px}
+.tf-meta,.tf-sub,#themeFocus details{color:#a3b2cc;font-size:12px;line-height:1.75}
+.tf-sub,#themeFocus details{margin-top:8px}
+.tf-scroll{overflow:auto;max-height:315px;margin-top:10px}
+.tf-scroll table{margin:0;white-space:nowrap;width:100%}
+.tf-scroll th{position:sticky;top:0;z-index:2;background:#191f2f}
+.tf-scroll td:first-child,.tf-scroll th:first-child{position:sticky;left:0;background:#141a29;text-align:left}
+.tf-scroll th:first-child{z-index:3}
+.tf-scroll td{padding:6px 8px}
+.tf-scroll tr.tf-active td{background:#202c45}
+.tf-choice{background:none;border-color:transparent;font-size:13px;padding:5px;cursor:pointer}
+.tf-choice[aria-pressed=true]{color:#a6c6ff;font-weight:700}
+.tf-choice:focus-visible,.tf-head select:focus-visible{outline:2px solid #90b2ff}
+#tfDetail{border-radius:9px;background:#101624;padding:12px 14px;margin-top:10px;font-size:13px;line-height:1.7}
+.tf-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:10px}
+.tf-grid a{color:#a6c6ff;text-decoration:none}
+.tf-grid b{color:#bac9e2;font-size:12px}
+.tf-line strong{color:#e3eaff;font-size:15px}
+.tf-warn{color:#ffbf69}
+#themeFocus summary{cursor:pointer}
+@media(max-width:700px){.tf-grid{grid-template-columns:1fr;gap:7px}.tf-head select{margin:0}.tf-scroll td{padding:5px}.tf-meta{flex-basis:100%}}
+</style>
+<script>
+(() => {
+  const byId=id=>document.getElementById(id);
+  const select=byId('tfSector'), table=byId('tfTable'), detail=byId('tfDetail');
+  const fmt=(n,unit='%')=>Number.isFinite(n)?(n>0?'+':'')+n.toFixed(2)+unit:'—';
+  const add=(parent,tag,value,cls='')=>{
+    const el=document.createElement(tag); el.className=cls; el.textContent=value; parent.appendChild(el); return el;
+  };
+  let view=null, chosen='', previous='';
+  const paint=(parent,value,unit)=>add(parent,'span',fmt(value,unit),value>0?'pos':value<0?'neg':'neu');
+  function show(r){
+    detail.replaceChildren();
+    const title=add(detail,'div','','tf-line');
+    add(title,'strong',r.theme);
+    add(title,'span','强度第 '+r.rank+' · 均涨第 '+r.gain_rank+' · 覆盖 '+r.n+'/'+r.mapped+
+      ' · 上涨 '+(r.up*100/r.n).toFixed(1)+'% · 涨幅 ≥5% 占 '+(r.hot*100/r.n).toFixed(1)+'%','tf-meta');
+    if(r.avg>0 && r.rest<=0) add(title,'span','去前三后未上涨，强度集中','tf-warn');
+    if(r.ref!==null) add(detail,'div','同行业对照 '+r.ref_n+'/'+r.n+' 家 · 题材均涨 '+fmt(r.paired_avg)+' · 行业基准 '+fmt(r.ref),'tf-meta');
+    if(r.excess!==null && r.excess<0) add(title,'span','落后行业基准','tf-warn');
+    if(r.n<10) add(title,'span','样本较少','tf-warn');
+    if(r.related.length) add(detail,'div','重叠题材　'+r.related.join('、'),'tf-meta');
+    const line=add(detail,'div','','tf-line');
+    for(const key of ['5','15','30']){
+      const w=r.windows[key], item=add(line,'span',key+' 分钟　','tf-meta');
+      if(!w){ add(item,'span','—'); continue; }
+      paint(item,w.strength,''); add(item,'span',' / '); paint(item,w.change,''); add(item,'span',' / '); paint(item,w.breadth,'');
+      add(item,'span',' · '+w.n+' 只');
+      item.title='实际间隔 '+w.seconds+' 秒';
+    }
+    add(detail,'div','强度变化 / 均涨变化 / 上涨占比变化（百分点） · 价格信号，未使用资金估算','tf-meta');
+    const grid=add(detail,'div','','tf-grid');
+    for(const [key,title] of [['leaders','领涨'],['core','趋势补充'],['retests','回踩观察']]){
+      const col=add(grid,'div',''); add(col,'b',title);
+      const list=r.stocks[key];
+      if(!list.length) add(col,'div',!view.factor_day && key!=='leaders'?'前收因子未核验':'暂无符合项','tf-meta');
+      for(const s of list){
+        const row=add(col,'div','');
+        const link=add(row,'a',s.name); link.href='/stock?code='+encodeURIComponent(s.code);
+        add(row,'span',' '+s.price.toFixed(2)+' 元 '); paint(row,s.pct);
+        if(s.ma20!==null){
+          const distance=(s.price/s.ma20-1)*100;
+          add(col,'div','昨 MA20 '+s.ma20.toFixed(2)+' · RPS '+s.rps.toFixed(1)+
+              (s.low!==undefined?' · 日低 '+s.low.toFixed(2):''),'tf-meta');
+          if(distance>=15) add(col,'div','较昨 MA20 '+fmt(distance)+'，注意乖离','tf-warn');
+        }
+      }
+    }
+  }
+  function draw(){
+    const rows=select.value?view.industries[select.value]:view.rows;
+    byId('tfBody').hidden=!rows.length;
+    byId('tfStatus').textContent=rows.length?
+      (select.value?'仅 '+select.value+' 行业内交集':'跨行业概念 · '+view.eligible+'/'+view.total+' 个题材满足覆盖要求')+
+      '　按强度排序，点选题材查看个股与变化。'+(view.factor_day?' 前收因子 '+view.factor_day:' 前收因子缺失，暂停行业比较及趋势筛选。')
+      :'暂无满足覆盖要求的题材';
+    const prevFocus=table.contains(document.activeElement)?document.activeElement.textContent:null;
+    table.replaceChildren();
+    if(!rows.length){ detail.replaceChildren(); return; }
+    const current=rows.find(r=>r.theme===chosen)||rows[0];
+    if(chosen && current.theme!==chosen) chosen='';
+    for(const r of rows){
+      const tr=add(table,'tr','',r===current?'tf-active':'');
+      const btn=add(add(tr,'td',''),'button',r.theme,'tf-choice');
+      btn.type='button'; btn.setAttribute('aria-pressed',r===current?'true':'false');
+      btn.onclick=()=>{chosen=r.theme;draw();};
+      for(const k of ['avg','median','rest','excess']) paint(add(tr,'td',''),r[k],k==='excess'?' pp':'%');
+      add(tr,'td',r.up+' / '+r.n); add(tr,'td',r.hot+' 只');
+      add(tr,'td',r.limit_n?r.limits+' / '+r.limit_n:'—');
+      add(tr,'td',r.stage);
+      if(prevFocus===r.theme) btn.focus({preventScroll:true});
+    }
+    show(current);
+  }
+  select.onchange=()=>{chosen='';draw();};
+  window.renderThemeFocus=d=>{
+    const next=d && !d._replay_date && d.theme_focus;
+    if(!next || !next.available){
+      previous=''; chosen=''; view=null;
+      byId('tfBody').hidden=true; select.hidden=true; byId('tfMeta').textContent='';
+      byId('tfStatus').textContent=next && next.reason || '当前无可核验的题材快照';
+      detail.replaceChildren(); table.replaceChildren(); return;
+    }
+    if(previous===next.stamp) return;
+    previous=next.stamp; view=next;
+    byId('tfMeta').textContent='全推 '+view.as_of+' · '+view.sample+' 家有效 · 成分周 '+view.week;
+    const saved=select.value;
+    const names=Object.keys(view.industries);
+    select.replaceChildren(new Option('跨行业题材',''),...names.map(s=>new Option(s+' · 行业内',s)));
+    if(names.includes(saved)) select.value=saved;
+    select.hidden=!names.length;
+    draw();
+  };
+})();
+</script>

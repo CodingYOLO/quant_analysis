@@ -1,5 +1,9 @@
 # astock-agent 本地 MCP
 
+## 12 月 29 日 · 盘中细分题材本地候选
+
+[题材强度、阶段和权限](../docs/MCP_THEME_FOCUS.md)。双端共用 research_live_themes，需独立许可。旧目录保持原状。盘中先查强度和价格广度，再用收盘诊断复核个股。新增模块未安装或授权时不得声称已能查询。
+
 ## 12 月 27 日 21:02 · 收盘增强已部署
 
 网站五件已发布，Mac 常驻和桌面原生已切换。原生新版目录为 `2026-12-27-close-quality`，工具数仍为 17。指定股票池联合诊断用 research_candidates 的 orders、levels_with_cost 及 pullback，保留分段净额、前日价带和独立回踩证据。缺少字段时不得按零值或命中解释。ETF 跟踪指数的质量标记只描述基准。见[双端验收](../docs/MCP_V2_COVERAGE.md)。

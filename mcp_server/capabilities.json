@@ -1,5 +1,11 @@
 {
-  "catalog_version": "2026-12-27-close-quality",
+  "catalog_version": "2026-12-29-theme-focus-candidate",
+  "theme_focus_candidate": {
+    "state": "Local development only. Disabled unless separately released and approved for this recipient.",
+    "tool": "research_live_themes",
+    "scope": "theme_focus with research. Optional theme_stocks also requires quotes, screen_count and screen_candidates.",
+    "limits": "Five themes, up to five names for the first theme only. Prices only. Missing windows are unknown."
+  },
   "quality_delta": {
     "state": "Closed-session enhancement deployed on the website. Check the current recipient, grants and returned fields before using new evidence. Intraday and ETF basket remain disabled.",
     "orders": "research_candidates.orders requires contiguous days. Separate positive, zero and negative days. The three non-overlapping blocks cover 2+2+1 sessions.",

@@ -1,0 +1,176 @@
+diff --git a/app/strategy/realtime_scan.py b/app/strategy/realtime_scan.py
+index 62da734..cefd146 100644
+--- a/app/strategy/realtime_scan.py
++++ b/app/strategy/realtime_scan.py
+@@ -740,6 +740,11 @@ def _loop() -> None:
+             _health_check()                                 # 心跳:断流告警+新浪兜底
+             hub.record_history()
+             hub.record_net_history()                        # 资金持续/脉冲采样
++            try:
++                from app.strategy.theme_focus_live import record as record_themes
++                record_themes()  # 独立价格窗口，无盘中资金换算
++            except Exception:
++                logger.debug("细分题材采样不可用", exc_info=True)
+             hub.record_market_history()                      # 板块资金/大盘广度趋势采样(变化/轮动用)
+             _record_minutes()                                # 📼持仓/熟票池/自选分时落盘(做T教练自有数据)
+             _tail_archive_tick()                             # 📼尾盘归档(14:30基准/收盘落盘·内部自兜异常)
+diff --git a/app/web/main.py b/app/web/main.py
+index ef6f04f..f534ad7 100644
+--- a/app/web/main.py
++++ b/app/web/main.py
+@@ -2786,8 +2786,14 @@ async def api_realtime_board(_user: str = Depends(require_auth)):
+
+         from app.strategy.realtime_hub import build_board_cached, status
+         board = await run_in_threadpool(build_board_cached)   # TTL缓存·支撑前端2s轮询不加压
+-        board["status"] = status()
+-        return board
++        # Never mutate the shared board or attach private research to family/replay endpoints.
++        try:
++            from app.strategy.theme_focus_live import board_focus
++            focus = await run_in_threadpool(board_focus)
++        except Exception:
++            logger.debug("细分题材不可用", exc_info=True)
++            focus = {"available": False, "reason": "细分题材暂不可用"}
++        return {**board, "status": status(), "theme_focus": focus}
+     except Exception as e:
+         logger.exception("实时看板失败")
+         return {"ok": False, "msg": str(e)}
+diff --git a/app/web/templates/_realtime_content.html b/app/web/templates/_realtime_content.html
+index 2d4b393..e37bd48 100644
+--- a/app/web/templates/_realtime_content.html
++++ b/app/web/templates/_realtime_content.html
+@@ -19,8 +19,10 @@
+
+ {% include "_fund_pulse.html" %}
+
++{% if not share_mode %}{% include "_theme_focus.html" %}{% endif %}
++
+ <div class="card" id="rtMainlineCard" style="display:none;border-left:3px solid #f0a020">
+-  <h2 style="font-size:15px">🧭 今日主攻方向 · 实时研判<span class="rt-tag">资金+持续性+龙头 规则合成 · 客观结构 · 非买卖建议</span></h2>
++  <h2 style="font-size:15px">🧭 行业观察 · 原有资金模型<span class="rt-tag">资金+持续性+龙头 规则合成 · 客观结构 · 非买卖建议</span></h2>
+   <div id="rtMainline" style="font-size:14.5px;line-height:1.85"></div>
+ </div>
+
+@@ -131,14 +133,14 @@
+
+ <!-- 🏁 板块实时排名(动态竞速条·随数据伸缩+重排·集合竞价也用) -->
+ <div class="card" id="rtRaceCard">
+-  <h2>🏁 实时排名<span class="rt-tag" id="raceSub">题材 · 按资金净流入 · 实时重排</span>
++  <h2>🏁 实时排名<span class="rt-tag" id="raceSub">题材 · {% if share_mode %}按资金净流入{% else %}按涨幅{% endif %} · 实时重排</span>
+     <span class="race-toggle">
+       <button id="raceGranC" class="race-btn active">题材</button>
+       <button id="raceGranI" class="race-btn">行业</button>
+       <button id="raceGranS" class="race-btn">个股</button>
+       <span style="display:inline-block;width:12px"></span>
+-      <button id="raceBtnFund" class="race-btn active">资金</button>
+-      <button id="raceBtnGain" class="race-btn">涨幅</button>
++      <button id="raceBtnFund" class="race-btn{% if share_mode %} active{% endif %}">资金</button>
++      <button id="raceBtnGain" class="race-btn{% if not share_mode %} active{% endif %}">涨幅</button>
+     </span>
+   </h2>
+   <div id="rtRace" class="race-wrap"></div>
+@@ -158,7 +160,7 @@
+   <tbody id="rtSecOut"></tbody></table>
+ </div>
+
+-<div class="card"><h2>🔥 题材发酵 · 资金做方向<span class="rt-tag">同一题材≥3只异动 = 轮动起点</span></h2>
++<div class="card"><h2>🔥 题材发酵 · 资金做方向<span class="rt-tag">仅统计异动股，均涨仅含入选样本</span></h2>
+   <table><thead><tr><th>题材</th><th>异动数</th><th>均涨</th><th>领涨</th></tr></thead>
+   <tbody id="rtThemes"></tbody></table></div>
+
+diff --git a/app/web/templates/_realtime_qnav.html b/app/web/templates/_realtime_qnav.html
+index a18bc1a..75b6723 100644
+--- a/app/web/templates/_realtime_qnav.html
++++ b/app/web/templates/_realtime_qnav.html
+@@ -37,6 +37,7 @@
+ </style>
+ <div class="qnav-wrap">
+ <div class="qnav" role="navigation" aria-label="页面快捷跳转">
++  {% if not share_mode %}<a class="key" href="#themeFocus">细分题材</a>{% endif %}
+   <a class="key" href="#rtRotCard">💰 资金流向</a>
+   {% if share_mode %}<a href="#rtFeedCard">📢 播报</a>{% endif %}
+   <a href="#rtIndexCard">🌐 指数</a>
+diff --git a/app/web/templates/_realtime_script.html b/app/web/templates/_realtime_script.html
+index b8a0e98..8625b96 100644
+--- a/app/web/templates/_realtime_script.html
++++ b/app/web/templates/_realtime_script.html
+@@ -77,8 +77,8 @@ function renderBreadth(b, trend){
+   $('rtBreadth').innerHTML=m.map(x=>`<div class="rt-metric"><div class="lbl">${x[0]}</div><div class="val">${x[1]}</div></div>`).join('');
+ }
+ // 🏁 实时排名(动态竞速条)：题材/行业 × 资金/涨幅·条长∝值·排名变化平滑滑动重排
+-let _raceMode='fund', _raceGran='concept', _lastBoard=null;   // gran: 'concept'(题材) | 'industry'(行业)
+-const _raceEls={}; const RACE_N=20, RACE_H=30;
++let _raceMode=SHARE_MODE?'fund':'gain', _raceGran='concept', _lastBoard=null;   // gran: 'concept'(题材) | 'industry'(行业)
++const _raceEls=Object.create(null); const RACE_N=20, RACE_H=30;
+ function _raceData(d){
+   if(_raceGran==='stock'){                              // 个股：资金=主动净买竞速(带板块+涨幅) / 涨速=5分钟涨速
+     if(_raceMode==='fund')
+@@ -89,6 +89,11 @@ function _raceData(d){
+       lead:s.industry||''})).sort((a,b)=>b.val-a.val).slice(0,RACE_N);
+   }
+   const auc=(d.session==='auction'||d.session==='auction_lock'||d.session==='pre_open');
++  if(_raceGran==='concept' && _raceMode==='gain' && !SHARE_MODE && !auc && !d._replay_date){
++    const focus=d.theme_focus;
++    return focus && focus.available ? focus.gains.map(s=>({key:s.concept, name:s.concept,
++      val:s.avg_pct, unit:'%', lead:s.n+'只'})) : [];
++  }
+   const src = _raceGran==='concept' ? (d.concepts||[])
+             : (auc ? ((d.auction||{}).sectors||[]) : (d.sectors||[]));
+   return src.map(s=>{
+@@ -104,13 +109,18 @@ function renderRace(d){
+   const gtxt=_raceGran==='concept'?'题材':(_raceGran==='industry'?'行业':'个股');
+   const mtxt=_raceGran==='stock' ? (_raceMode==='fund'?'按主动净买':'按5分钟涨速')
+             : (_raceMode==='fund'?(auc?'按竞价额':'按资金净流入'):(auc?'按均高开':'按涨幅'));
+-  $('raceSub').textContent=gtxt+' · '+mtxt+' · 实时重排';
++  const subset=_raceMode==='gain' && (_raceGran==='industry'||(_raceGran==='concept' && (SHARE_MODE||auc||d._replay_date)));
++  const liveGain=_raceGran==='concept' && _raceMode==='gain' && !subset;
++  const suffix=liveGain?(d.theme_focus?.available?' · 独立排名 '+d.theme_focus.as_of:' · 暂无有效快照')
++                        :(subset?' · 仅原榜内重排':' · 实时重排');
++  $('raceSub').textContent=gtxt+' · '+mtxt+suffix;
+   const rows=_raceData(d);
+-  if(!rows.length){ wrap.style.height='42px'; wrap.innerHTML='<div class="rt-empty">暂无数据（休市/未开盘）</div>';
++  if(!rows.length){ wrap.style.height='42px'; wrap.innerHTML='<div class="rt-empty"></div>';
++    wrap.firstChild.textContent=liveGain?(d.theme_focus?.reason||'暂无满足覆盖要求的题材'):'暂无数据（休市/未开盘）';
+     for(const k in _raceEls) delete _raceEls[k]; return; }
+   if(wrap.querySelector('.rt-empty')) wrap.innerHTML='';
+   wrap.style.height=(rows.length*RACE_H)+'px';
+-  const maxAbs=Math.max(...rows.map(r=>Math.abs(r.val)),0.01), seen={};
++  const maxAbs=Math.max(...rows.map(r=>Math.abs(r.val)),0.01), seen=Object.create(null);
+   rows.forEach((r,i)=>{
+     seen[r.key]=1;
+     let el=_raceEls[r.key];
+@@ -535,20 +545,31 @@ async function maybeReplay(d){
+   }
+   return d;
+ }
+-let _boardDay='';
++function clearThemeSnapshot(){
++  window.renderThemeFocus?.(null);
++  if(SHARE_MODE || !_lastBoard?.theme_focus) return;
++  _lastBoard={..._lastBoard,theme_focus:{available:false,reason:'行情读取失败，等待更新'}};
++  if(_raceGran==='concept' && _raceMode==='gain') renderRace(_lastBoard);
++}
++let _boardDay='', _tickSerial=0, _tickShown=0;
+ async function tick(){
++  const seq=++_tickSerial;
+   try{
+     let d=await (await fetch(RT_API + '/board')).json();
+-    if(!d.ok){ $('rtStatus').textContent='加载失败：'+(d.msg||''); return; }
++    if(seq<_tickShown) return;
++    _tickShown=seq;
++    if(!d.ok){ clearThemeSnapshot(); $('rtStatus').textContent='加载失败：'+(d.msg||''); return; }
+     // 跨零点整页刷新一次：新交易日从干净空态开始(渲染函数对空数据会保留旧DOM·不刷会残影)
+     if(_boardDay && d.today && _boardDay!==d.today){ location.reload(); return; }
+     if(d.today) _boardDay=d.today;
+     d=await maybeReplay(d);
++    if(seq<_tickShown) return;
+     _lastBoard=d;
++    window.renderThemeFocus?.(d);
+     renderStatus(d); renderIndex(d); renderMarketVol(d); renderBattle(d); renderOpenBoard(d); renderAuction(d); renderPulse(d.pulse); renderRace(d); renderBrief(d.brief); renderMainline(d.mainline_live); renderOppRadar(d.opp_radar); renderAmbush(d.ambush_live); renderPicks(d.flow_picks); renderSurgeRadar(d.surge_radar); renderFollow(d.follow_radar); renderDivRadar(d.div_radar); renderPierce(d.pierce_radar); renderBreadth(d.breadth, d.breadth_trend); renderSenti(d.sentiment); renderRotOv(d.sectors, d.sectors_out); renderSectors(d.sectors); renderThemes(d.themes);
+     renderTail(d.tail); renderSecOut(d.sectors_out); renderFlash(d.flash);
+     renderFund(d.fund_ranking); renderVolSurge(d.vol_surge); renderSurge(d.surge); renderWatch(d.watch);
+-  }catch(e){ $('rtStatus').textContent='网络错误：'+e; }
++  }catch(e){ if(seq<_tickShown) return; _tickShown=seq; clearThemeSnapshot(); $('rtStatus').textContent='网络错误：'+e; }
+ }
+ async function testPush(){
+   const b=$('rtPushBtn'); b.disabled=true; $('rtPushMsg').textContent='扫描中…';

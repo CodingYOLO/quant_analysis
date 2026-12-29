@@ -17,6 +17,7 @@ from mcp_server.tunnel import archive_check, control as c
 from mcp_server.v1 import FACTORS, RULES
 from mcp_server import v3_research_contract as studies, v3_research_tools as research_tools
 from mcp_server import v3_signal_contract as signals
+from mcp_server import theme_contract as themes
 from mcp_server import v2_tools, context_contract, v3_scenes, v3_pool_contract
 
 SECTORS = frozenset({"research", "concept", "flow"})
@@ -25,11 +26,11 @@ LIMIT = CODEX_LIMIT | {"latest_check", "rules", "single_quote"}
 
 
 def permissions():
-    return _permissions("real", LIMIT | context_contract.SCOPES | {"v3_pool"} | studies.SCOPES | signals.SCOPES)
+    return _permissions("real", LIMIT | themes.SCOPES | context_contract.SCOPES | {"v3_pool"} | studies.SCOPES | signals.SCOPES)
 
 
 def codex_permissions():
-    return _permissions("codex", CODEX_LIMIT | context_contract.SCOPES | {"v3_pool"} | studies.SCOPES | signals.SCOPES)
+    return _permissions("codex", CODEX_LIMIT | themes.SCOPES | context_contract.SCOPES | {"v3_pool"} | studies.SCOPES | signals.SCOPES)
 
 
 def _permissions(channel, maximum):
@@ -37,6 +38,10 @@ def _permissions(channel, maximum):
     read = batch_policy.read_scopes
     scopes = (read(maximum, c.STATE/f"{channel}-permitted.json")
               & read(maximum, c.STATE/f"{channel}-enabled.json"))
+    if not themes.BASE <= scopes:
+        scopes -= themes.SCOPES
+    if not themes.DETAIL <= scopes:
+        scopes -= {"theme_stocks"}
     if "quotes" not in scopes:
         scopes -= {"etf"}
     if not scopes & {"research", "concept"}:
@@ -124,6 +129,13 @@ class _Server(MCPServer):
                     args.pop("indicators", None)
                     args["bars"]["default"] = True
                     tool.description = "单股最近十根已完成未复权日 K。无技术指标。"
+            elif tool.name == themes.TOOL:
+                for item in ("theme","industry"):
+                    args[item]["maxLength"] = 40
+                if themes.DETAIL <= active:
+                    tool.description += " with_stocks=true 取首个题材领涨、趋势和回踩观察，最多五只。用 research_candidates 复核筹码和资金。"
+                else:
+                    args.pop("with_stocks",None)
             elif tool.name == "get_sector_rankings":
                 if "weakest" not in active:
                     args.pop("weakest", None)
@@ -173,6 +185,8 @@ class _Server(MCPServer):
         return tools
 
     def visible(self, name, active):
+        if name == themes.TOOL:
+            return themes.BASE <= active
         if name in signals.TOOLS:
             return signals.required({"kind":signals.TOOLS[name]}) <= active
         if name in studies.TOOLS:
@@ -190,6 +204,16 @@ class _Server(MCPServer):
         return name == "get_data_capabilities" or bool(active & required.get(name, set()))
 
     async def call_tool(self, name, arguments, context=None):
+        if name == themes.TOOL:
+            try:
+                options = themes.selection(arguments)
+                active = self.current_scopes()
+                if (name not in self.exposed or not themes.required(options) <= active
+                        or "with_stocks" in arguments and not themes.DETAIL <= active):
+                    raise ValueError
+            except (ValueError, TypeError):
+                raise ToolError("请核对题材名、行业、排序和个股权限。") from None
+            return await super().call_tool(name,arguments,context)
         if name in signals.TOOLS:
             if name not in self.exposed or not self.visible(name,self.current_scopes()):
                 raise ToolError("研究范围未启用")
@@ -348,7 +372,7 @@ def build(guard, *, codex_access=None, codex_instructions=""):
     initial = permitted()
     # Optional studies require the resident session broker on the matching channel.
     if getattr(guard, "recipient", None) != ("codex" if local else "real"):
-        initial = initial - context_contract.SCOPES - {"v3_pool"} - studies.SCOPES - signals.SCOPES
+        initial = initial - themes.SCOPES - context_contract.SCOPES - {"v3_pool"} - studies.SCOPES - signals.SCOPES
     instructions = codex_instructions if local else (
         "本人询问 A 股时优先使用已开放工具。报告来源、北京时间、"
         "交易日和样本范围。已收盘与盘中分开，缺失不可当作零。不得补数、自动重试或循环扫描。"
@@ -359,6 +383,9 @@ def build(guard, *, codex_access=None, codex_instructions=""):
         instructions += ("按问题优先使用已开放的 research_ 组合查询。各表按 columns 对齐。只画有日期和单位的有效点，"
                          "缺档断线。对照窗口分母、来源、复权和反例。指数不等同于基金，净额不等同持仓。"
                          "翻页必须沿用参数和版本，缺数据不扩充查询范围。")
+    if themes.BASE <= initial:
+        instructions += ("盘中问市场、行业或主线，结合 research_live_themes 找细分题材。对照中位数、"
+                         "剔除前三、行业超额及同窗广度。分清行业交集和完整概念，勿用个股样本代替板块。")
     if signals.CLOSED <= initial:
         instructions += "指定池多因子研究优先 research_candidates，先看覆盖、缺项、分项分数与反向证据，单股可核对历史信号。"
     if signals.LIVE <= initial:
@@ -577,6 +604,19 @@ def build(guard, *, codex_access=None, codex_instructions=""):
                             ranking="RPS120 降序，同分按代码排序，缺少有效 RPS120 或所选字段时不入选",
                             timing="盘中用上一已收盘日，收盘后须等目标交易日完整缓存",
                             notice="仅规则说明，未执行筛选，不代表实际命中。")
+
+    if themes.BASE <= initial:
+        server.exposed.add(themes.TOOL)
+
+        @server.tool(annotations=readonly, structured_output=True)
+        def research_live_themes(theme: str = "", industry: str = "",
+                                 order: Literal["strength", "gain"] = "strength",
+                                 with_stocks: bool = False) -> dict:
+            """盘中题材强度或涨幅榜，最多五组。theme 精确概念，industry 仅看该行业内交集。5/15/30分钟为价格变化，缺样本不判持续性。"""
+            args = themes.selection(dict(theme=theme, industry=industry, order=order, with_stocks=with_stocks))
+            return run(themes.TOOL, "sector", themes.required(args),
+                       lambda api: api._read_web(themes.path(args)),
+                       lambda body, now: themes.project(body, args, now), "market")
 
     if initial & {"research", "concept", "close_industry", "close_concept"}:
         server.exposed.add("get_sector_rankings")
