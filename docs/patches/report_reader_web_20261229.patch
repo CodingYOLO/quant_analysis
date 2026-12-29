@@ -1,0 +1,13 @@
+--- a/app/web/main.py
++++ b/app/web/main.py
+@@ -260,7 +260,3 @@
+-    """Markdown→HTML 正文片段（网页深色主题用）。
+-
+-    用 fragment 版而非邮件版：邮件版自带白底内联 <style>（td/p 深色字、
+-    偶数行白底），嵌进深色页面会让大半文字隐形。样式交给页面 .md-body/.report-body。
+-    """
+-    from app.notify.notifier import _md_to_html_fragment
+-    return _md_to_html_fragment(md_text)
++    """历史详情与新生成预览共享网页排版，邮件推送保持独立。"""
++    from app.web.report_reader import render_report
++    return render_report(md_text)

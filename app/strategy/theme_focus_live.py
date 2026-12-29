@@ -34,6 +34,7 @@ def _versions(root, week, day):
 
 
 def _read_maps(versions, now):
+    import pyarrow as pa
     import pyarrow.parquet as pq
     from app.factors.theme_wide import _is_junk_concept
     from app.strategy.realtime_hub import _is_a_stock
@@ -46,19 +47,31 @@ def _read_maps(versions, now):
         if written > now or written.strftime("%GW%V") != now.strftime("%GW%V"):
             continue
         try:
+            # Weekly maps repeat the same pairs. Apply V3's bounded Arrow scan
+            # before materialising Python objects. Count distinct pairs in memory.
             local = defaultdict(set)
+            kept = sum(map(len, groups.values()))
+            scanned = 0
             with pq.ParquetFile(path) as pf:
                 meta = pf.metadata
-                wire.require(0 < meta.num_rows <= 450000 and meta.num_row_groups <= 128 and
+                wire.require(0 < meta.num_rows <= 128 * 16384 and 0 < meta.num_row_groups <= 128 and
                              sum(meta.row_group(i).total_byte_size for i in range(meta.num_row_groups)) <= 16 << 20)
                 for batch in pf.iter_batches(16384, columns=["concept_name","member_code"], use_threads=False):
-                    pairs = batch.to_pydict()
+                    wire.require(0 < len(batch) <= 16384 and batch.nbytes <= 16 << 20)
+                    scanned += len(batch)
+                    pairs = pa.Table.from_batches([batch]).group_by(
+                        ["concept_name", "member_code"], use_threads=False).aggregate([]).to_pydict()
                     for name, code in zip(pairs["concept_name"], pairs["member_code"]):
-                        if (wire.label(name) and name not in groups and type(code) is str
+                        if (name not in groups and wire.label(name) and type(code) is str
                                 and len(code) == 9 and code[:6].isascii() and code[:6].isdigit()
                                 and code[6:] in (".SH",".BJ",".SZ") and _is_a_stock(code)):
-                            local[name].add(code)
-                    wire.require(len(local) <= 5000)
+                            members = local[name]
+                            # A 901st member disqualifies the group. Never truncate it into eligibility.
+                            if len(members) <= 900 and code not in members:
+                                kept += 1
+                                wire.require(kept <= 450000 and len(local) <= 5000)
+                                members.add(code)
+                wire.require(scanned == meta.num_rows and _version(path, 2 << 20) == sig)
             accepted = {n: v for n, v in local.items() if not _is_junk_concept(n) and 5 <= len(v) <= 900}
             if accepted:
                 stamps[folder] = written.isoformat()

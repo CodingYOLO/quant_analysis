@@ -117,6 +117,28 @@ def test_stages(earlier,later,b,expected):
     assert tf.stage(r)==expected
 
 
+def test_large_weekly_files_bound_unique_pairs_and_do_not_merge_sources(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    for order, folder in enumerate(live.MAPS[:2]):
+        path = tmp_path / folder / (NOW.strftime("%GW%V") + ".parquet")
+        path.parent.mkdir()
+        if not order:
+            # More than 450k physical rows, split across multiple batches and row groups.
+            names = ["题材甲"] * 450010 + ["过大组"] * 901
+            codes = CODES[:10] * 45001 + [f"{600000+i}.SH" for i in range(901)]
+        else:
+            names = ["题材甲"] * 5 + ["题材乙"] * 5
+            codes = CODES[10:20]
+        pq.write_table(pa.table({"concept_name": names, "member_code": codes}),
+                       path, row_group_size=163840)
+        os.utime(path, (T-1, T-1))
+    versions = live._versions(tmp_path, NOW.strftime("%GW%V"), "20260615")
+    groups, stamps = live._read_maps(versions, NOW)
+    assert groups == {"题材甲": set(CODES[:10]), "题材乙": set(CODES[15:20])}
+    assert set(stamps) == set(live.MAPS[:2])
+
+
 def make_files(root):
     def put(folder, name, values):
         path=root/folder/(name+".parquet")

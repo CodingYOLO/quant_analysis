@@ -1,157 +1,45 @@
 {% extends "base.html" %}
-{% block title %}{{ date[:4] }}-{{ date[4:6] }}-{{ date[6:] }} 报告{% endblock %}
-
+{% import "_report_reader.html" as reader %}
+{% set parts = date.split('_') %}
+{% set day = parts[0] %}
+{% set kind = {'pre':'盘前快讯','mid':'盘中快讯','post':'盘后复盘','intraday':'盘中快讯',
+               'digest':'下周前瞻' if parts|last=='preview' else '消息面复盘','poolcheck':'选股池盘前体检'}.get(parts[2] if parts|length>2 else '', '选股报告') %}
+{% set label = day[:4] ~ '-' ~ day[4:6] ~ '-' ~ day[6:] if day|length==8 and day.isdigit() else day %}
+{% block title %}{{ label }} · {{ kind }} — A股Agent{% endblock %}
 {% block extra_style %}
-/* Markdown 内容样式 */
-.md-body { line-height: 1.75; font-size: 14px; }
-.md-body h1 { font-size: 22px; color: #7c9ef8; margin: 24px 0 8px; }
-.md-body h2 { font-size: 17px; color: #a5b4fc; border-bottom: 1px solid #2d3052; padding-bottom: 6px; margin: 28px 0 12px; }
-.md-body h3 { font-size: 15px; color: #c4b5fd; margin: 20px 0 8px; }
-.md-body h4 { font-size: 14px; color: #e8e8e8; margin: 16px 0 6px; }
-.md-body p  { margin: 8px 0; color: #d1d5db; }
-/* 列表文字调亮，之前太暗看不清 */
-.md-body ul, .md-body ol { margin: 8px 0 8px 22px; padding: 0; }
-.md-body li { color: #d1d5db; margin: 6px 0; line-height: 1.7; }
-.md-body blockquote {
-  border-left: 3px solid #4b5563;
-  padding: 6px 16px;
-  margin: 8px 0;
-  color: #9ca3af;
-  background: #1e2138;
-  border-radius: 0 4px 4px 0;
-}
-.md-body table { margin: 12px 0; }
-.md-body code {
-  background: #232640;
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-size: 12px;
-  color: #a5b4fc;
-}
-.md-body pre {
-  background: #232640;
-  padding: 12px 16px;
-  border-radius: 6px;
-  overflow-x: auto;
-  margin: 10px 0;
-}
-.md-body pre code { background: none; padding: 0; }
-.md-body hr { border: none; border-top: 1px solid #2d3052; margin: 20px 0; }
-.md-body strong { color: #f3f4f6; }
-.md-body a { color: #7c9ef8; }
-
-/* 报告表格——深色主题 + 宽表横向滚动（避免列挤成两行）*/
-.md-body table {
-  display: block; overflow-x: auto; max-width: 100%;
-  border-collapse: collapse; margin: 14px 0; font-size: 13px;
-  white-space: nowrap;            /* 单元格内容不换行，宽则横向滚动 */
-}
-.md-body table th {
-  background: #232640; color: #c9d2f8; font-weight: 600;
-  padding: 9px 14px; text-align: left; border-bottom: 2px solid #3358e0;
-  white-space: nowrap;
-}
-.md-body table td {
-  padding: 8px 14px; border-bottom: 1px solid #242842;
-  color: #d1d5db; vertical-align: middle; white-space: nowrap;
-}
-.md-body table tr:nth-child(even) { background: #161929; }   /* 偶数行：深色，不再是白底 */
-.md-body table tr:nth-child(odd)  { background: #1a1d2e; }
-.md-body table tr:hover td { background: #232846; }
-
-/* 工具栏与导出按钮 */
-.report-toolbar { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:20px; flex-wrap:wrap; }
-.report-toolbar a { color:#7c9ef8; text-decoration:none; font-size:13px; }
-.rt-actions { display:flex; gap:10px; }
-.rt-actions button {
-  background:#1a1d2e; color:#c9d2f8; border:1px solid #3358e0; border-radius:8px;
-  padding:7px 14px; font-size:13px; cursor:pointer;
-}
-.rt-actions button:hover { background:#2742a8; color:#fff; }
-.rt-actions button:disabled { opacity:.6; cursor:wait; }
-
-/* 导出用页眉/页脚（屏幕上隐藏，仅出现在导出图/打印中）*/
-.report-head, .report-foot { display:none; }
-.report-head { font-size:13px; color:#9ca3af; margin-bottom:16px; padding-bottom:10px; border-bottom:1px solid #2d3052; }
-.report-head b { color:#7c9ef8; font-size:15px; }
-.report-foot { margin-top:22px; padding-top:12px; border-top:1px solid #2d3052; font-size:11px; color:#6b7280; text-align:center; }
-
-/* 长图导出模式：显示页眉页脚 + 宽表换行（避免横向裁剪）*/
-#report-capture.exporting .report-head,
-#report-capture.exporting .report-foot { display:block; }
-#report-capture.exporting table { display:table; width:100%; white-space:normal; overflow:visible; }
-#report-capture.exporting table th,
-#report-capture.exporting table td { white-space:normal; }
-
-/* 打印（导出 PDF）：白底黑字、隐藏导航与按钮、宽表换行 */
-@media print {
-  nav, .report-toolbar { display:none !important; }
-  body, .container { background:#fff !important; color:#111 !important; padding:0 !important; max-width:none !important; }
-  .card { background:#fff !important; border:none !important; box-shadow:none !important; }
-  .report-head, .report-foot { display:block; }
-  .report-head { color:#555; border-color:#ccc; } .report-head b { color:#1a4fd0; }
-  .report-foot { color:#999; border-color:#ccc; }
-  .md-body, .md-body p, .md-body li { color:#222 !important; }
-  .md-body h1 { color:#1a4fd0 !important; } .md-body h2 { color:#2b50c0 !important; border-color:#ccc !important; }
-  .md-body h3 { color:#5b3fd0 !important; } .md-body h4, .md-body strong { color:#000 !important; }
-  .md-body blockquote { background:#f4f5f9 !important; color:#444 !important; border-color:#bbb !important; }
-  .md-body table { display:table; width:100%; white-space:normal; overflow:visible; page-break-inside:auto; }
-  .md-body table th { background:#eaeefb !important; color:#1a2b6b !important; white-space:normal; }
-  .md-body table td { color:#222 !important; white-space:normal; border-color:#ddd !important; }
-  .md-body table tr:nth-child(even){ background:#f6f8fe !important; }
-  .md-body table tr:nth-child(odd){ background:#fff !important; }
-  .md-body code, .md-body pre { background:#f0f2f8 !important; color:#1a2b6b !important; }
-}
+{{ reader.styles() }}
+@media print { #aic-btn {display:none!important;} }
 {% endblock %}
-
 {% block content %}
-<div class="report-toolbar no-export">
+<div class="rr-top">
   <a href="/">← 返回报告中心</a>
-  <div class="rt-actions">
-    <button id="btn-img" title="生成整页长图，便于微信/社交分享">📷 导出长图</button>
-    <button id="btn-pdf" title="调用浏览器打印，另存为 PDF（文字可选中）">📄 导出 PDF</button>
+  <div>
+    <button type="button" id="btn-img">导出长图</button>
+    <button type="button" id="btn-pdf">打印 / PDF</button>
   </div>
 </div>
-<div id="report-capture" class="card md-body">
-  <div class="report-head"><b>A股Agent</b> · 报告 {{ date }}</div>
-  {{ html_body | safe }}
-  <div class="report-foot">由 A股Agent 生成 · 仅供研究，不构成投资建议</div>
+<div class="rr-layout">
+  <details class="rr-index" id="report-index" hidden>
+    <summary>本篇目录</summary>
+    <div></div>
+  </details>
+  <article class="rr-paper" id="report-capture">
+    <header class="rr-meta"><b>{{ kind }}</b><span>{{ label }}</span></header>
+    <div class="rr-text md-body">{{ html_body | safe }}</div>
+    <footer class="rr-foot">A股Agent · 仅供研究，不构成投资建议</footer>
+  </article>
 </div>
 {% endblock %}
-
 {% block extra_script %}
 <script src="/static/html2canvas.min.js"></script>
+{{ reader.scripts() }}
 <script>
 (function(){
-  const node = document.getElementById('report-capture');
-  const btnImg = document.getElementById('btn-img');
-  const btnPdf = document.getElementById('btn-pdf');
-  const reportName = {{ date | tojson }};
-
-  // 导出长图：临时进入 exporting 模式（宽表换行、显示页眉页脚），html2canvas 截图为 PNG
-  btnImg.addEventListener('click', async () => {
-    if (typeof html2canvas === 'undefined') { alert('图片库未加载，请刷新后重试'); return; }
-    btnImg.disabled = true; const old = btnImg.textContent; btnImg.textContent = '⏳ 生成中…';
-    node.classList.add('exporting');
-    try {
-      const canvas = await html2canvas(node, {
-        scale: 2, backgroundColor: '#12141c', useCORS: true,
-        windowWidth: node.scrollWidth, scrollX: 0, scrollY: 0,
-      });
-      const link = document.createElement('a');
-      link.download = 'A股Agent_报告_' + reportName + '.png';
-      link.href = canvas.toDataURL('image/png');
-      link.click();
-    } catch (e) {
-      alert('长图生成失败（报告过长或浏览器限制），可改用「导出 PDF」。\n' + e);
-    } finally {
-      node.classList.remove('exporting');
-      btnImg.disabled = false; btnImg.textContent = old;
-    }
-  });
-
-  // 导出 PDF：调用浏览器打印（@media print 已切换为白底黑字），用户选「另存为 PDF」
-  btnPdf.addEventListener('click', () => window.print());
+  const node=document.getElementById('report-capture');
+  prepareReport(node,document.getElementById('report-index'));
+  const btn=document.getElementById('btn-img');
+  btn.addEventListener('click',()=>exportReport(node,btn,{{ date | tojson }}));
+  document.getElementById('btn-pdf').addEventListener('click',()=>window.print());
 })();
 </script>
 {% endblock %}
