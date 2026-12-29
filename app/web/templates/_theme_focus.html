@@ -1,90 +1,243 @@
 <section id="themeFocus" class="card" aria-label="盘中细分题材">
-  <div class="tf-head">
-    <h2>盘中细分题材</h2>
+  <div class="tf-line tf-head">
+    <h2>细分题材与上涨广度</h2>
     <span class="tf-meta" id="tfMeta"></span>
-    <select id="tfSector" aria-label="切换全部题材或领涨行业内的题材" hidden></select>
+    <select id="tfSector" aria-label="切换跨行业题材或领涨行业内交集" hidden></select>
   </div>
   <div id="tfStatus" class="tf-sub" role="status">等待本次行情</div>
   <div id="tfBody" hidden>
-    <div class="tf-scroll">
-      <table>
-        <thead><tr><th>题材</th><th>均涨</th><th>中位数</th><th>去前三</th><th>行业超额</th>
-          <th>上涨 / 有效</th><th>涨幅 ≥5%</th><th>涨停 / 可核</th><th>阶段</th></tr></thead>
-        <tbody id="tfTable"></tbody>
-      </table>
-    </div>
-    <div id="tfDetail"></div>
+    <div id="tfBreadth"></div>
+    <details id="tfCompare">
+      <summary id="tfSectorSummary">行业广度</summary>
+      <div class="tf-line tf-help">
+        <label>行业排序
+          <select id="tfOrder">
+            <option value="avg">均涨幅</option>
+            <option value="up">上涨占比</option>
+            <option value="delta">近 5 分钟上涨占比变化</option>
+          </select>
+        </label>
+        <span>均涨前五行业可点选细分。黄色占比代表样本少于 10 家，变化单位为百分点。</span>
+      </div>
+      <div class="tf-scroll" tabindex="0" aria-label="行业广度，可横向滚动">
+        <table aria-label="各行业上涨广度">
+          <thead><tr><th>行业</th><th>上涨占比</th><th>均涨</th><th>涨 / 平 / 跌</th>
+            <th>5 分广度变化</th><th>15 分</th><th>30 分</th><th>中位数</th><th>去前三</th>
+            <th>涨幅 ≥5%</th><th>涨停 / 可核</th><th>有效 / 映射</th></tr></thead>
+          <tbody id="tfSectorTable"></tbody>
+        </table>
+      </div>
+    </details>
+    <div id="tfCards" aria-label="按强度排序的细分题材"></div>
+    <details id="tfPanel">
+      <summary id="tfExpand">题材榜单与个股</summary>
+      <div id="tfDetail"></div>
+      <div class="tf-scroll" tabindex="0" aria-label="题材详情，可横向滚动">
+        <table aria-label="细分题材强度排行">
+          <thead><tr><th>题材</th><th>上涨占比</th><th>均涨</th><th>涨 / 平 / 跌</th><th>5 分广度变化</th>
+            <th>中位数</th><th>去前三</th><th>行业超额</th><th>涨幅 ≥5%</th><th>涨停 / 可核</th><th>阶段</th></tr></thead>
+          <tbody id="tfTable"></tbody>
+        </table>
+      </div>
+    </details>
   </div>
-  <details><summary>排名、重叠与回踩口径</summary>
-    同周已知成分中至少 5 家有效、覆盖 ≥70% 才入榜。强度按中位涨幅与去掉涨幅前三后均涨的较低值排序。
-    有效成分交并比 ≥65% 且强度差小于 1 个百分点时合并展示。原始均涨榜见下方“实时排名 → 题材 → 涨幅”。
-    行业超额按成分行业权重对比同帧行业均涨，双方只用可匹配样本。选行业后，仅在该行业内比较交集。涨停仅统计有有效上限价的个股。
-    窗口显示同组股票的强度、涨幅及上涨比例变动，单位为百分点，缺样本显示 —。午休后重新计时。
-    趋势股要求前收在上行 MA20 上方且 RPS120 ≥70，当前仍在线上。回踩观察还要求日低在昨日 MA20 的 −2% 至 +1%，
-    现价不高于该线 3% 且较日低回升 ≥0.5%。不代表缩量确认。领涨与回踩可重合，趋势栏补充其余强股。
+  <details class="tf-rules"><summary>看懂广度、排名和回踩</summary>
+    <p>上涨占比 = 涨幅为正的家数 ÷ 有效家数。红、灰、绿依次为涨、平、跌。市场分母来自同次全推有效报价，非上市总数。无量、停牌、补价、过期和缺失不算平盘。不同题材可能包含同一只股票，家数不可相加。</p>
+    <p>行业按前收分类，题材按本周已知成分。每组有效至少 5 家、覆盖至少 70% 才入榜。选行业后只统计交集。涨停只在上限价有效时统计。行业超额和广度差用同一批可比股票，按题材内各行业家数加权。若某个参与对比的行业未达到覆盖要求，广度差留空。</p>
+    <p>题材按中位涨幅和剔除涨幅前三后均涨的较低值排序。成分交并比 ≥65% 且强度差小于 1 个百分点时合并，名次可能跳号。未合并均涨榜见“实时排名 → 题材 → 涨幅”。</p>
+    <p>变化均为百分点。以窗口两端相同的股票计算，交集不足当前样本的 90% 或少于 5 家时留空。午休后重新计时。广度反映参与度，无法证明资金流入。</p>
+    <p>趋势股要求前收在上行 MA20 上方、RPS120 ≥70、现价仍在线上。回踩观察另要求日低在昨日 MA20 的 −2% 至 +1%，现价不高于该线 3% 且较日低回升 ≥0.5%。未确认缩量或筹码压力。</p>
   </details>
 </section>
 <style>
-#themeFocus{border-top:2px solid #7597fe;scroll-margin-top:58px;font-variant-numeric:tabular-nums}
+#themeFocus{border-top:2px solid #7597fe;scroll-margin-top:58px;font-variant-numeric:tabular-nums;padding:15px 18px}
 #themeFocus [hidden]{display:none}
-.tf-head,.tf-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.tf-head h2{margin:0;font-size:16px}
-.tf-head select,.tf-choice{font:inherit;color:#dce6fa;background:#131a29;border:1px solid #344461;border-radius:6px;padding:6px 9px}
-.tf-head select{margin-left:auto;max-width:100%;font-size:13px}
-.tf-meta,.tf-sub,#themeFocus details{color:#a3b2cc;font-size:12px;line-height:1.75}
-.tf-sub,#themeFocus details{margin-top:8px}
-.tf-scroll{overflow:auto;max-height:315px;margin-top:10px}
-.tf-scroll table{margin:0;white-space:nowrap;width:100%}
-.tf-scroll th{position:sticky;top:0;z-index:2;background:#191f2f}
-.tf-scroll td:first-child,.tf-scroll th:first-child{position:sticky;left:0;background:#141a29;text-align:left}
-.tf-scroll th:first-child{z-index:3}
-.tf-scroll td{padding:6px 8px}
-.tf-scroll tr.tf-active td{background:#202c45}
-.tf-choice{background:none;border-color:transparent;font-size:13px;padding:5px;cursor:pointer}
-.tf-choice[aria-pressed=true]{color:#a6c6ff;font-weight:700}
-.tf-choice:focus-visible,.tf-head select:focus-visible{outline:2px solid #90b2ff}
-#tfDetail{border-radius:9px;background:#101624;padding:12px 14px;margin-top:10px;font-size:13px;line-height:1.7}
-.tf-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:10px}
+#themeFocus .tf-line{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+#themeFocus h2{margin:0;font-size:17px;color:#d9e4ff}
+#themeFocus select,.tf-choice{font:inherit;color:#dce6fa;background:#131a29;border:1px solid #3a4763;border-radius:6px;padding:5px 8px}
+#themeFocus select{max-width:100%;font-size:13px}
+#tfSector{margin-left:auto}
+#themeFocus .tf-meta,#themeFocus .tf-sub,.tf-help,.tf-rules p{color:#aebbd2;font-size:12px;line-height:1.7}
+#themeFocus .tf-sub,.tf-help,.tf-rules p{margin:6px 0}
+#themeFocus summary{cursor:pointer;font-size:13px;color:#adcaff;padding:6px 0;width:fit-content}
+#themeFocus .tf-rules summary{font-size:12px;color:#aab7ce;padding-bottom:0}
+#tfBreadth{display:grid;gap:4px;border-top:1px solid #30374e;padding-top:7px}
+#themeFocus .tf-context{display:flex;align-items:baseline;gap:2px 13px;flex-wrap:wrap;font-size:13px;color:#c3cde0}
+.tf-context b{color:#e5ebfb}
+#themeFocus .tf-scroll{overflow:auto;max-height:310px;margin:6px 0;overscroll-behavior:contain}
+#themeFocus .tf-scroll table{display:table;overflow:visible;margin:0;white-space:nowrap;width:100%;font-size:13px}
+#themeFocus th,#themeFocus td{text-align:right;padding:7px 9px}
+#themeFocus th{position:sticky;top:0;z-index:2;background:#232a41;color:#bdc9dd}
+#themeFocus td:first-child,#themeFocus th:first-child{position:sticky;left:0;background:#181e30;text-align:left;max-width:175px;white-space:normal;overflow-wrap:anywhere}
+#themeFocus th:first-child{z-index:3}
+#themeFocus tr.tf-active td{background:#23304e}
+#themeFocus .tf-choice{background:none;border-color:transparent;font-size:13px;color:#a6c6ff;padding:3px;cursor:pointer;min-width:72px;text-align:left}
+#themeFocus .tf-choice:hover{text-decoration:underline}
+#themeFocus .tf-choice[aria-pressed=true]{color:#dce9ff;font-weight:700}
+#themeFocus :focus-visible{outline:2px solid #90b2ff;outline-offset:-2px}
+#tfCards,.tf-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:6px 0}
+#themeFocus .tf-preview{display:grid;gap:5px;font:inherit;font-size:13px;line-height:1.5;text-align:left;color:#dce5fa;background:#121828;
+  border:1px solid #354264;border-radius:8px;padding:10px 12px;min-width:0;cursor:pointer;align-content:start}
+#themeFocus .tf-preview:hover,#tfPanel[open]{border-color:#647fbb}
+#themeFocus .tf-preview[aria-pressed=true]{border-color:#83aaff;background:#192642}
+#themeFocus .tf-pair{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;justify-content:space-between}
+.tf-pair strong{font-size:16px;color:#f1f5ff;overflow-wrap:anywhere}
+.tf-pair .tf-avg{font-size:16px;font-weight:650}
+.tf-track{display:flex;height:5px;overflow:hidden;gap:1px;border-radius:3px}
+.tf-track span{min-width:0}
+.tf-track .rise{background:#f46a7c}.tf-track .flat{background:#738099}.tf-track .fall{background:#36bf91}
+#tfDetail{border-radius:9px;background:#101624;padding:12px 14px;margin-top:5px;font-size:13px;line-height:1.7;scroll-margin-top:64px}
 .tf-grid a{color:#a6c6ff;text-decoration:none}
 .tf-grid b{color:#bac9e2;font-size:12px}
 .tf-line strong{color:#e3eaff;font-size:15px}
-.tf-warn{color:#ffbf69}
-#themeFocus summary{cursor:pointer}
-@media(max-width:700px){.tf-grid{grid-template-columns:1fr;gap:7px}.tf-head select{margin:0}.tf-scroll td{padding:5px}.tf-meta{flex-basis:100%}}
+.tf-warn{color:#ffc66c;font-size:12px}
+#themeFocus .pos{color:#ff7887}#themeFocus .neg{color:#52d8a4}#themeFocus .neu{color:#aebbd2}
+#themeFocus .tf-windows{display:grid;grid-template-columns:minmax(72px,1.15fr) repeat(3,minmax(0,1fr));font-size:13px;margin:8px 0;text-align:right;max-width:610px;gap:2px 6px}
+.tf-windows span:nth-child(4n+1){text-align:left;color:#adbcd7}
+.tf-windows span{overflow-wrap:anywhere}
+@media(max-width:880px){
+  #tfCards,.tf-grid{grid-template-columns:1fr;gap:6px}
+  #themeFocus{padding:11px 12px}
+  #themeFocus .tf-preview{gap:3px;padding:8px 10px}
+  #themeFocus .tf-head{gap:4px}
+  #tfMeta{order:3;flex-basis:100%}
+  #themeFocus .tf-context{gap:1px 8px;font-size:12px}
+  #themeFocus .tf-windows{font-size:12px;gap:1px 3px}
+  #tfDetail{padding:9px}
+  #themeFocus .tf-scroll td,#themeFocus .tf-scroll th{padding:6px}
+}
 </style>
 <script>
 (() => {
   const byId=id=>document.getElementById(id);
-  const select=byId('tfSector'), table=byId('tfTable'), detail=byId('tfDetail');
+  const select=byId('tfSector'), table=byId('tfTable'), detail=byId('tfDetail'), panel=byId('tfPanel');
+  const cards=byId('tfCards'), breadth=byId('tfBreadth'), sectors=byId('tfSectorTable');
+  const order=byId('tfOrder'), compare=byId('tfCompare'), periods=['5','15','30'];
   const fmt=(n,unit='%')=>Number.isFinite(n)?(n>0?'+':'')+n.toFixed(2)+unit:'—';
+  const ratio=r=>(r.up*100/r.n).toFixed(1)+'%';
+  const counts=r=>[r.up,r.flat,r.down].join(' / ');
+  const limits=r=>r.limit_n?r.limits+' / '+r.limit_n:'—';
   const add=(parent,tag,value,cls='')=>{
     const el=document.createElement(tag); el.className=cls; el.textContent=value; parent.appendChild(el); return el;
   };
-  let view=null, chosen='', previous='';
   const paint=(parent,value,unit)=>add(parent,'span',fmt(value,unit),value>0?'pos':value<0?'neg':'neu');
+  const evidence=w=>w?w.n+' 家可比 · 实际间隔 '+w.seconds+' 秒':'未满窗口、断档或可比样本不足';
+  const delta=(el,w,unit='')=>{paint(el,w?.breadth,unit).title=evidence(w);};
+  let view=null, chosen='', previous='';
+  function facts(r){
+    const flags=[];
+    if(r.avg>0 && r.rest<=0) flags.push('去前三后未涨');
+    if(r.avg>0 && r.up*2<r.n) flags.push('上涨不足半数');
+    const w=r.windows['5'];
+    if(w && w.change>0 && w.breadth<0) flags.push('近5分均涨抬升、广度收窄');
+    if(r.n<10) flags.push('样本少于10家');
+    return flags.join(' · ');
+  }
+  function context(label,r){
+    const line=add(breadth,'div','','tf-context');
+    add(line,'b',label);
+    paint(add(line,'span','均涨 '),r.avg);
+    add(line,'span','上涨 '+ratio(r)+'  ·  '+r.up+'/'+r.n+' 家');
+    add(line,'span','平 '+r.flat+'  跌 '+r.down);
+    const change=add(line,'span','广度变化 ');
+    for(const m of periods){
+      add(change,'span',' '+m+'分 ');
+      delta(change,r.windows[m]);
+    }
+    add(change,'span',' 个百分点','tf-meta');
+    const warning=facts(r);
+    if(warning) add(line,'span',warning,'tf-warn');
+    if(r.snapshot && r.n/r.snapshot<.7) add(line,'span','行情覆盖不足七成','tf-warn');
+  }
+  function choose(theme,fromTable){
+    chosen=theme;
+    panel.open=true;
+    draw();
+    if(fromTable || (window.innerWidth<=880)) detail.scrollIntoView?.({block:'nearest'});
+  }
+  function preview(r,current){
+    const b=add(cards,'button','','tf-preview');
+    b.type='button'; b.onclick=()=>choose(r.theme,false);
+    b.setAttribute('aria-controls','tfPanel');
+    b.setAttribute('aria-pressed',panel.open && current===r?'true':'false');
+    const title=add(b,'span','','tf-pair');
+    add(title,'strong',r.rank+'  '+r.theme);
+    const avg=add(title,'span','均涨 ','tf-avg'); paint(avg,r.avg);
+    const dist=add(b,'span','','tf-pair');
+    add(dist,'b','上涨 '+ratio(r)+'  ·  '+r.up+'/'+r.n+' 家');
+    add(dist,'span',r.stage,'tf-meta');
+    const bar=add(b,'span','','tf-track');
+    bar.setAttribute('aria-hidden','true');
+    for(const [k,c] of [['up','rise'],['flat','flat'],['down','fall']]){
+      if(r[k]) add(bar,'span','',c).setAttribute('style','flex:'+r[k]);
+    }
+    bar.title='涨 / 平 / 跌　'+counts(r);
+    const line=add(b,'span','','tf-pair tf-meta');
+    paint(add(line,'span','去前三 '),r.rest);
+    delta(add(line,'span','5分广度 '),r.windows['5'],' 个百分点');
+    const warning=facts(r);
+    if(warning) add(b,'span',warning,'tf-warn');
+    return b;
+  }
+  function drawSectors(){
+    sectors.replaceChildren();
+    if(!view || !compare.open) return;
+    const score=r=>order.value==='up'?r.up/r.n:order.value==='delta'?r.windows['5']?.breadth??-Infinity:r.avg;
+    const rows=[...view.sectors].sort((a,b)=>score(b)-score(a) || b.avg-a.avg);
+    for(const r of rows){
+      const tr=add(sectors,'tr','',r.name===select.value?'tf-active':'');
+      const head=add(tr,'td','');
+      if(Object.hasOwn(view.industries,r.name)){
+        const btn=add(head,'button',r.name+' ›','tf-choice');
+        btn.type='button'; btn.title='只看 '+r.name+' 内的题材';
+        btn.onclick=()=>{select.value=r.name; compare.open=false; select.onchange(); select.focus?.({preventScroll:true});};
+      }else head.textContent=r.name;
+      add(tr,'td',ratio(r),r.n<10?'tf-warn':''); paint(add(tr,'td',''),r.avg);
+      add(tr,'td',counts(r));
+      for(const m of periods) delta(add(tr,'td',''),r.windows[m]);
+      for(const k of ['median','rest']) paint(add(tr,'td',''),r[k]);
+      add(tr,'td',r.hot+' 只'); add(tr,'td',limits(r));
+      add(tr,'td',r.n+' / '+r.mapped,r.n<10?'tf-warn':'');
+    }
+  }
   function show(r){
     detail.replaceChildren();
     const title=add(detail,'div','','tf-line');
-    add(title,'strong',r.theme);
-    add(title,'span','强度第 '+r.rank+' · 均涨第 '+r.gain_rank+' · 覆盖 '+r.n+'/'+r.mapped+
-      ' · 上涨 '+(r.up*100/r.n).toFixed(1)+'% · 涨幅 ≥5% 占 '+(r.hot*100/r.n).toFixed(1)+'%','tf-meta');
-    if(r.avg>0 && r.rest<=0) add(title,'span','去前三后未上涨，强度集中','tf-warn');
-    if(r.ref!==null) add(detail,'div','同行业对照 '+r.ref_n+'/'+r.n+' 家 · 题材均涨 '+fmt(r.paired_avg)+' · 行业基准 '+fmt(r.ref),'tf-meta');
-    if(r.excess!==null && r.excess<0) add(title,'span','落后行业基准','tf-warn');
-    if(r.n<10) add(title,'span','样本较少','tf-warn');
-    if(r.related.length) add(detail,'div','重叠题材　'+r.related.join('、'),'tf-meta');
+    add(title,'strong',r.theme+' · '+r.stage);
+    add(title,'span','强度第 '+r.rank+' · 均涨第 '+r.gain_rank+' · 有效覆盖 '+r.n+'/'+r.mapped,'tf-meta');
+    const distribution=add(detail,'div','','tf-line');
+    add(distribution,'span','上涨 '+ratio(r)+' · 涨 / 平 / 跌　'+counts(r));
+    add(distribution,'span','涨幅 ≥5%　'+r.hot+' 家（'+(r.hot*100/r.n).toFixed(1)+'%）');
+    add(distribution,'span','涨停 / 可核　'+limits(r));
     const line=add(detail,'div','','tf-line');
-    for(const key of ['5','15','30']){
-      const w=r.windows[key], item=add(line,'span',key+' 分钟　','tf-meta');
-      if(!w){ add(item,'span','—'); continue; }
-      paint(item,w.strength,''); add(item,'span',' / '); paint(item,w.change,''); add(item,'span',' / '); paint(item,w.breadth,'');
-      add(item,'span',' · '+w.n+' 只');
-      item.title='实际间隔 '+w.seconds+' 秒';
+    for(const [k,label] of [['avg','均涨'],['median','中位数'],['rest','去前三均涨']]) paint(add(line,'span',label+' '),r[k]);
+    const warning=facts(r);
+    if(warning) add(detail,'div',warning,'tf-warn');
+    if(r.ref!==null) add(detail,'div','行业可比 '+r.ref_n+'/'+r.n+' 家 · 同组均涨 '+fmt(r.paired_avg)+
+      ' · 行业基准 '+fmt(r.ref)+' · 超额 '+fmt(r.excess,' 个百分点'),'tf-meta');
+    const match=r.breadth_compare;
+    if(match){
+      const cmp=add(detail,'div','','tf-line');
+      add(cmp,'span','同组上涨 '+ratio(match)+'（'+match.up+'/'+match.n+'）');
+      add(cmp,'span','行业基准 '+match.ref.toFixed(1)+'%');
+      paint(add(cmp,'span','广度差 '),match.gap,' 个百分点');
+    }else add(detail,'div','行业广度对照缺失或覆盖不足','tf-meta');
+    if(r.related.length) add(detail,'div','重叠题材　'+r.related.join('、'),'tf-meta');
+    const grid=add(detail,'div','','tf-windows');
+    add(grid,'span','百分点');
+    for(const m of periods) add(grid,'span','近 '+m+' 分');
+    for(const [k,label] of [['breadth','上涨占比变化'],['change','均涨变化'],['strength','强度变化'],['n','可比家数']]){
+      add(grid,'span',label);
+      for(const m of periods){
+        const w=r.windows[m];
+        const v=k==='n'?add(grid,'span',w?String(w.n):'—'):paint(grid,w?.[k],'');
+        v.title=evidence(w);
+      }
     }
-    add(detail,'div','强度变化 / 均涨变化 / 上涨占比变化（百分点） · 价格信号，未使用资金估算','tf-meta');
-    const grid=add(detail,'div','','tf-grid');
-    for(const [key,title] of [['leaders','领涨'],['core','趋势补充'],['retests','回踩观察']]){
-      const col=add(grid,'div',''); add(col,'b',title);
+    if(!r.windows['5']) add(detail,'div','短窗样本不足，暂不判断扩散。缺失以 — 显示。','tf-meta');
+    const stocks=add(detail,'div','','tf-grid');
+    for(const [key,label] of [['leaders','领涨'],['core','趋势补充'],['retests','回踩观察']]){
+      const col=add(stocks,'div',''); add(col,'b',label);
       const list=r.stocks[key];
       if(!list.length) add(col,'div',!view.factor_day && key!=='leaders'?'前收因子未核验':'暂无符合项','tf-meta');
       for(const s of list){
@@ -100,31 +253,49 @@
       }
     }
   }
-  function draw(){
-    const rows=select.value?view.industries[select.value]:view.rows;
-    byId('tfBody').hidden=!rows.length;
-    byId('tfStatus').textContent=rows.length?
-      (select.value?'仅 '+select.value+' 行业内交集':'跨行业概念 · '+view.eligible+'/'+view.total+' 个题材满足覆盖要求')+
-      '　按强度排序，点选题材查看个股与变化。'+(view.factor_day?' 前收因子 '+view.factor_day:' 前收因子缺失，暂停行业比较及趋势筛选。')
-      :'暂无满足覆盖要求的题材';
-    const prevFocus=table.contains(document.activeElement)?document.activeElement.textContent:null;
-    table.replaceChildren();
-    if(!rows.length){ detail.replaceChildren(); return; }
+  function draw(reason=''){
+    if(!view) return;
+    const name=select.value, rows=name?view.industries[name]:view.rows;
+    const industry=view.sectors.find(s=>s.name===name);
     const current=rows.find(r=>r.theme===chosen)||rows[0];
-    if(chosen && current.theme!==chosen) chosen='';
+    if(chosen && current?.theme!==chosen){chosen=''; reason='原选题材已离榜。'; panel.open=false;}
+    const scope=name?name+' 行业内交集':'跨行业 · '+view.eligible+'/'+view.total+' 个题材达标';
+    const hint=rows.length?'按强度排序，点题材看个股':'暂无达到覆盖要求的题材';
+    byId('tfStatus').textContent=reason+scope+' · '+hint+(view.factor_day?'':' · 前收行业及趋势未核验');
+    const active=document.activeElement;
+    const prevFocus=table.contains(active)?active.textContent:null;
+    const prevCard=cards.contains(active)?active:null;
+    const prevName=prevCard?.getAttribute?.('data-theme');
+    breadth.replaceChildren(); table.replaceChildren(); cards.replaceChildren();
+    if(view.market) context('市场样本',view.market);
+    if(industry) context(industry.name,industry);
+    else if(view.sectors.length) context('均涨第一 · '+view.sectors[0].name,view.sectors[0]);
+    compare.hidden=!view.sectors.length;
+    byId('tfSectorSummary').textContent='行业广度对比（'+view.sectors.length+'/'+view.sector_total+' 个行业达标）';
+    drawSectors();
+    cards.hidden=panel.hidden=!rows.length;
+    if(!rows.length){ detail.replaceChildren(); return; }
+    byId('tfExpand').textContent='题材榜单与个股 · '+current.theme+' · '+rows.length+' 组';
+    for(const r of rows.slice(0,3)){
+      const b=preview(r,current);
+      b.setAttribute('data-theme',r.theme);
+      if(prevName===r.theme) b.focus?.({preventScroll:true});
+    }
     for(const r of rows){
       const tr=add(table,'tr','',r===current?'tf-active':'');
       const btn=add(add(tr,'td',''),'button',r.theme,'tf-choice');
       btn.type='button'; btn.setAttribute('aria-pressed',r===current?'true':'false');
-      btn.onclick=()=>{chosen=r.theme;draw();};
-      for(const k of ['avg','median','rest','excess']) paint(add(tr,'td',''),r[k],k==='excess'?' pp':'%');
-      add(tr,'td',r.up+' / '+r.n); add(tr,'td',r.hot+' 只');
-      add(tr,'td',r.limit_n?r.limits+' / '+r.limit_n:'—');
-      add(tr,'td',r.stage);
+      btn.onclick=()=>choose(r.theme,true);
+      add(tr,'td',ratio(r),r.n<10?'tf-warn':''); paint(add(tr,'td',''),r.avg);
+      add(tr,'td',counts(r)); delta(add(tr,'td',''),r.windows['5']);
+      for(const k of ['median','rest','excess']) paint(add(tr,'td',''),r[k],k==='excess'?' 个百分点':'%');
+      add(tr,'td',r.hot+' 只'); add(tr,'td',limits(r)); add(tr,'td',r.stage);
       if(prevFocus===r.theme) btn.focus({preventScroll:true});
     }
     show(current);
   }
+  order.onchange=compare.ontoggle=drawSectors;
+  panel.ontoggle=()=>{if(view) draw();};
   select.onchange=()=>{chosen='';draw();};
   window.renderThemeFocus=d=>{
     const next=d && !d._replay_date && d.theme_focus;
@@ -132,17 +303,30 @@
       previous=''; chosen=''; view=null;
       byId('tfBody').hidden=true; select.hidden=true; byId('tfMeta').textContent='';
       byId('tfStatus').textContent=next && next.reason || '当前无可核验的题材快照';
-      detail.replaceChildren(); table.replaceChildren(); return;
+      panel.open=compare.open=false;
+      byId('tfExpand').textContent='题材榜单与个股';
+      byId('tfSectorSummary').textContent='行业广度';
+      for(const el of [detail,table,breadth,cards,sectors,select]) el.replaceChildren();
+      return;
     }
     if(previous===next.stamp) return;
     previous=next.stamp; view=next;
-    byId('tfMeta').textContent='全推 '+view.as_of+' · '+view.sample+' 家有效 · 成分周 '+view.week;
+    byId('tfBody').hidden=false;
+    const coverage=view.sample+(view.market?.snapshot?'/'+view.market.snapshot:'');
+    const age=Number.isFinite(view.oldest)?' · 报价最早距采样 '+Math.ceil(view.stamp-view.oldest)+' 秒':'';
+    byId('tfMeta').textContent='全推 '+view.as_of+' · 有效 '+coverage+' 家'+age+' · 成分 '+view.week+
+      (view.factor_day?' · 前收 '+view.factor_day:'');
     const saved=select.value;
     const names=Object.keys(view.industries);
     select.replaceChildren(new Option('跨行业题材',''),...names.map(s=>new Option(s+' · 行业内',s)));
-    if(names.includes(saved)) select.value=saved;
     select.hidden=!names.length;
-    draw();
+    if(saved && !names.includes(saved)){
+      chosen=''; panel.open=false;
+      draw('原行业已离开均涨前五，已切回跨行业。');
+    }else{
+      if(saved) select.value=saved;
+      draw();
+    }
   };
 })();
 </script>

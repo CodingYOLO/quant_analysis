@@ -2,6 +2,7 @@
 from collections import defaultdict, deque
 from datetime import datetime
 import logging
+import math
 import threading
 
 from app.strategy import theme_focus as calc
@@ -157,6 +158,35 @@ def record():
             log.debug("题材连续样本不可用", exc_info=True)
 
 
+def _distribution(row, prices):
+    """Count flat and falling quotes on the exact universe used for up and n."""
+    flat = sum(prices[c]["pct_chg"] == 0 for c in row["_codes"])
+    return dict(flat=flat, down=row["n"] - row["up"] - flat)
+
+
+def _breadth(row, prices, windows):
+    # Web aggregates only. Keep membership and raw quotes out of the board.
+    summary = {k: row[k] for k in ("n", "mapped", "up", "hot", "avg", "median", "rest",
+                                    "limits", "limit_n")}
+    return dict(summary, **_distribution(row, prices),
+                windows=calc.movement(row["_codes"], prices, windows))
+
+
+def _page_theme(row, prices, factors, windows, rates):
+    result = dict(calc.display(row, prices, factors, windows, True), **_distribution(row, prices))
+    result["breadth_compare"] = None
+    if row["ref"] is not None:
+        # Weight industry up-rates by the very same securities as the price comparison.
+        paired = [(c, rates.get(factors.get(c, {}).get("industry"))) for c in row["_codes"]]
+        paired = [(c, rate) for c, rate in paired if rate is not None]
+        if len(paired) == row["ref_n"]:
+            up = sum(prices[c]["pct_chg"] > 0 for c, _ in paired)
+            ref = 100 * math.fsum(rate for _, rate in paired) / len(paired)
+            result["breadth_compare"] = dict(up=up, n=len(paired), ref=round(ref, 4),
+                                             gap=round(100 * up / len(paired) - ref, 4))
+    return result
+
+
 def calculate(args, prices, groups, factors, windows, *, page=False):
     if args["industry"] and not factors:
         raise ValueError("No verified industry labels")
@@ -167,26 +197,36 @@ def calculate(args, prices, groups, factors, windows, *, page=False):
         picks = [r for r in rows if r["theme"] == args["theme"]]
     else:
         picks = calc.distinct(rows, 12 if page else 5)
-    result = dict(eligible=len(rows), total=len(groups), rows=[
-        calc.display(r, prices, factors, windows, page or (args["with_stocks"] and i == 0))
-        for i,r in enumerate(picks)])
-    if page:
-        # Full eligible set, no inflow preselection or duplicate removal in this view.
-        result["gains"] = [dict(concept=r["theme"], avg_pct=r["avg"], n=r["n"])
-                           for r in sorted(rows, key=lambda r:r["gain_rank"])[:20]]
-        # Reverse index for the headline industries; no assumption that concepts are nested.
-        by_ind = defaultdict(set)
-        for c in prices:
-            name = factors.get(c, {}).get("industry")
-            if name:
-                by_ind[name].add(c)
-        leaders = sorted((n for n,cs in by_ind.items() if len(cs) >= 5),
-                         key=lambda n: (-calc._avg([prices[c]["pct_chg"] for c in by_ind[n]]),n))[:5]
-        result["industries"] = {}
-        for ind in leaders:
-            selected = calc.rank_themes(prices, groups, factors, ind)
-            result["industries"][ind] = [
-                calc.display(r, prices, factors, windows, True) for r in calc.distinct(selected, 5)]
+    result = dict(eligible=len(rows), total=len(groups))
+    if not page:
+        result["rows"] = [calc.display(r, prices, factors, windows, args["with_stocks"] and i == 0)
+                          for i, r in enumerate(picks)]
+        return result
+    # Full eligible set, no inflow preselection or duplicate removal in this view.
+    result["gains"] = [dict(concept=r["theme"], avg_pct=r["avg"], n=r["n"])
+                       for r in sorted(rows, key=lambda r:r["gain_rank"])[:20]]
+    # Always count unique securities, never sum overlapping concept counts.
+    market = calc.rank_themes(prices, {"market": set(prices)}, {})
+    result["market"] = _breadth(market[0], prices, windows) if market else None
+    if result["market"]:
+        result["market"].pop("mapped")  # The snapshot denominator comes from the feed.
+    # Prior-close labels determine the denominator, including absent/stale quotes.
+    by_ind = defaultdict(set)
+    for c, factor in factors.items():
+        name = factor.get("industry")
+        if name and isinstance(c, str) and len(c) == 9 and calc.CODE.fullmatch(c):
+            by_ind[name].add(c)
+    sectors = sorted(calc.rank_themes(prices, by_ind, {}), key=lambda r: r["gain_rank"])
+    result["sector_total"] = len(by_ind)
+    result["sectors"] = [dict(name=r["theme"], **_breadth(r, prices, windows)) for r in sectors]
+    rates = {s["name"]: s["up"] / s["n"] for s in result["sectors"]}
+    result["rows"] = [_page_theme(r, prices, factors, windows, rates) for r in picks]
+    result["industries"] = {}
+    for sector in sectors[:5]:
+        ind = sector["theme"]
+        selected = calc.rank_themes(prices, groups, factors, ind)
+        result["industries"][ind] = [
+            _page_theme(r, prices, factors, windows, rates) for r in calc.distinct(selected, 5)]
     return result
 
 
@@ -197,6 +237,9 @@ def _build(args, page):
     wire.require(_context(now) == ctx)
     windows = calc.intervals(_frames, now.timestamp(), key)
     result = calculate(args, prices, groups, factors, windows, page=page)
+    if page and result["market"]:
+        total = body.get("coverage", {}).get("snapshot_a_shares")
+        result["market"]["snapshot"] = total if type(total) is int and total >= len(prices) else None
     after = datetime.now(SHANGHAI)
     wire.require(_context(after) == ctx and _versions(*ctx[:3]) == key[1]
                  and 0 <= (after-now).total_seconds() <= 5)

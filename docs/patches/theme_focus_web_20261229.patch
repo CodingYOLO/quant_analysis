@@ -36,15 +36,21 @@ index ef6f04f..f534ad7 100644
          logger.exception("实时看板失败")
          return {"ok": False, "msg": str(e)}
 diff --git a/app/web/templates/_realtime_content.html b/app/web/templates/_realtime_content.html
-index 2d4b393..e37bd48 100644
+index 2d4b393..569614c 100644
 --- a/app/web/templates/_realtime_content.html
 +++ b/app/web/templates/_realtime_content.html
-@@ -19,8 +19,10 @@
-
- {% include "_fund_pulse.html" %}
+@@ -1,6 +1,8 @@
+ {# 实时盯盘主体·share_mode 时隐藏自选/持仓等个人数据区块 #}
+ <div class="rt-status" id="rtStatus"><span class="rt-dot rt-off"></span> 连接中…</div>
 
 +{% if not share_mode %}{% include "_theme_focus.html" %}{% endif %}
 +
+ <!-- 🌐 大盘指数一览 + K线(日/周/月·实时) -->
+ <div class="card" id="rtIndexCard" style="border-left:3px solid #7c9ef8">
+   <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">🌐 大盘指数</h2><span class="rt-tag">实时报价 + 日/周/月K线 · 上证/科创50/创业板/沪深300…</span></div>
+@@ -20,7 +22,7 @@
+ {% include "_fund_pulse.html" %}
+
  <div class="card" id="rtMainlineCard" style="display:none;border-left:3px solid #f0a020">
 -  <h2 style="font-size:15px">🧭 今日主攻方向 · 实时研判<span class="rt-tag">资金+持续性+龙头 规则合成 · 客观结构 · 非买卖建议</span></h2>
 +  <h2 style="font-size:15px">🧭 行业观察 · 原有资金模型<span class="rt-tag">资金+持续性+龙头 规则合成 · 客观结构 · 非买卖建议</span></h2>

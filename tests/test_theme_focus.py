@@ -129,7 +129,10 @@ def make_files(root):
     codes = [f"{600000+i}.SH" for i in range(4000)]
     day="20260615"
     put("tushare_daily",day,dict(ts_code=codes,trade_date=day,close=10.0))
-    put("factor_table",day+"_v45",[dict(ts_code=c,ma60=8.,ret5=2.,**factor(c)) for c in codes])
+    # The first 10 have live quotes. Keep other prior-close members in their own
+    # sector so coverage is tested against the entire file, including missing rows.
+    put("factor_table",day+"_v45",[dict(ts_code=c,ma60=8.,ret5=2.,
+        **factor(c, "软件" if i < 10 else "未报价组")) for i,c in enumerate(codes)])
     return day
 
 
@@ -206,6 +209,10 @@ def test_templates_render_and_parse(tmp_path):
         doc=env.get_template(name).render(share_mode=shared, token="example",page="realtime")
         assert ('id="themeFocus"' in doc) is (not shared)
         assert ('href="#themeFocus"' in doc) is (not shared)
+        if shared:
+            assert 'id="tfSectorTable"' not in doc and 'window.renderThemeFocus=d=>' not in doc
+        else:
+            assert doc.index('id="rtStatus"') < doc.index('id="themeFocus"') < doc.index('id="rtIndexCard"')
         for script in re.findall(r"<script[^>]*>(.*?)</script>",doc,re.S):
             if script.strip():
                 subprocess.run(["node","--check"],input=script,text=True,check=True)
@@ -254,21 +261,7 @@ def test_interaction_and_stale_clear(frame):
     view=live.board_focus()
     doc=(Path(__file__).resolve().parents[1]/"app/web/templates/_theme_focus.html").read_text()
     code=re.search(r"<script>(.*?)</script>",doc,re.S).group(1)
-    driver="""
-const assert=require('node:assert/strict');
-class Element {
-  constructor(value=''){this.children=[];this.value=value;this.textContent='';}
-  appendChild(e){this.children.push(e);}
-  replaceChildren(...items){this.children=items;this.value=items[0]?.value || '';}
-  contains(){return false;}
-  setAttribute(k,v){this[k]=v;}
-  get text(){return this.textContent+this.children.map(x=>x.text).join('');}
-}
-const nodes={};
-function Option(text,value){return new Element(value);}
-const document={getElementById:id=>nodes[id]??=new Element(),createElement:()=>new Element()};
-const window={};
-"""
+    driver=DOM_DRIVER
     check="""
 window.renderThemeFocus({theme_focus:view});
 assert.equal(nodes.tfTable.children.length,1);
@@ -374,3 +367,138 @@ assert.match(wrap.firstChild.textContent,/读取失败/);
 assert.match(sub.textContent,/暂无有效快照/);
 """
     subprocess.run(["node"],input=driver+js+check,text=True,check=True)
+
+def test_breadth_uses_unique_names_and_actual_denominators():
+    prices = data([5,3,1,0,0,-2,-3,10,2,0,0,0,-1,-2])
+    factors = {c:factor(c,"甲" if i<7 or 14<=i<17 else "乙") for i,c in enumerate(CODES[:17])}
+    groups = {"重叠一":CODES[:9], "重叠二":CODES[4:14]}
+    board = live.calculate(wire.selection({}),prices,groups,factors,{},page=True)
+    market = board["market"]
+    assert (market["n"],market["up"],market["flat"],market["down"]) == (14,5,5,4)
+    assert len(board["sectors"])==2
+    sector=next(r for r in board["sectors"] if r["name"]=="甲")
+    assert (sector["n"],sector["mapped"],sector["up"],sector["flat"],sector["down"])==(7,10,3,2,2)
+    for row in [market]+board["sectors"]+board["rows"]+board["industries"]["甲"]:
+        assert row["up"]+row["flat"]+row["down"] == row["n"]
+        assert "_codes" not in row and row["windows"]=={}
+    assert board["rows"][0]["n"]+board["rows"][1]["n"] > market["n"]
+    del prices[CODES[0]]
+    board=live.calculate(wire.selection({}),prices,groups,factors,{},page=True)
+    assert board["sector_total"]==2 and [s["name"] for s in board["sectors"]]==["乙"]
+    assert set(board["industries"])=={"乙"} and board["market"]["flat"]==5
+
+
+def test_breadth_windows_intersection_and_concentration():
+    prices=data([10,9,8,-1,-1,-1,-1,-1,0,0])
+    codes=list(prices)
+    groups={"集中":codes}
+    factors={c:factor(c) for c in codes}
+    windows={5:(302,dict.fromkeys(codes[:9],1)),15:(900,dict.fromkeys(codes[:8],0))}
+    board=live.calculate(wire.selection({}),prices,groups,factors,windows,page=True)
+    for row in [board["market"],board["sectors"][0],board["rows"][0],board["industries"]["软件"][0]]:
+        w=row["windows"]["5"]
+        assert w["n"]==9 and w["seconds"]==302 and w["breadth"]==-66.667
+        assert w["change"]>0 and row["avg"]>0 and row["rest"]<0
+        assert "15" not in row["windows"]
+    other=live.calculate(wire.selection({}),prices,groups,factors,windows)
+    assert set(other)=={"rows","eligible","total"}
+    assert not {"flat","down","stocks","_codes"} & set(other["rows"][0])
+
+
+def test_market_snapshot_denominator_and_sector_failure_isolated(frame):
+    root,body=frame
+    body["coverage"]={"snapshot_a_shares":13}
+    board=live.board_focus()
+    assert board["market"]["snapshot"]==13 and board["market"]["n"]==10
+    assert board["sector_total"]==2 and len(board["sectors"])==1
+    (root/"factor_table"/"20260615_v45.parquet").unlink()
+    partial=live.board_focus()
+    assert partial["market"]==board["market"] and partial["rows"]
+    assert not partial["industries"] and not partial["sectors"] and partial["factor_day"] is None
+
+
+def test_industry_breadth_visible_beyond_five_and_no_concept_is_invented():
+    codes=[f"{600000+i}.SH" for i in range(60)]
+    prices={c:dict(ts_code=c,pct_chg=6-i//10,price=10,prev_close=9,ts=T) for i,c in enumerate(codes)}
+    factors={c:factor(c,"行业"+str(i//10)) for i,c in enumerate(codes)}
+    board=live.calculate(wire.selection({}),prices,{"小组":codes[:5]},factors,{},page=True)
+    assert len(board["sectors"])==6 and len(board["industries"])==5
+    assert board["sectors"][-1]["name"]=="行业5" and "行业5" not in board["industries"]
+    assert board["industries"]["行业0"] and not board["industries"]["行业1"]
+
+
+
+DOM_DRIVER="""
+const assert=require('node:assert/strict');
+class Element {
+  constructor(value=''){this.children=[];this.value=value;this.textContent='';}
+  appendChild(e){this.children.push(e);}
+  replaceChildren(...items){this.children=items;this.value=items[0]?.value || '';}
+  contains(){return false;}
+  setAttribute(k,v){this[k]=v;}
+  getAttribute(k){return this[k];}
+  get text(){return this.textContent+this.children.map(x=>x.text).join('');}
+}
+const nodes={};
+function Option(text,value){return new Element(value);}
+const document={getElementById:id=>nodes[id]??=new Element(),createElement:()=>new Element()};
+const window={};
+"""
+
+def test_top_cards_industry_sorting_and_stale_clear():
+    import json
+    p=data([10,9,8,-1,-1,-1,-1,-1,0,0]+[1]*10)
+    f={c:factor(c,"软件开发" if i<10 else "通信") for i,c in enumerate(p)}
+    w={5:(300,dict.fromkeys(p,1))}
+    groups={"少数拉动":CODES[:10],"多股上涨":CODES[10:20]}
+    view=live.calculate(wire.selection({}),p,groups,f,w,page=True)
+    view.update(stamp=T,available=True,as_of="10:15",week="示例",sample=len(p),factor_day="示例")
+    doc=(Path(__file__).resolve().parents[1]/"app/web/templates/_theme_focus.html").read_text()
+    code=re.search(r"<script>(.*?)</script>",doc,re.S).group(1)
+    check=r"""
+window.renderThemeFocus({theme_focus:view});
+assert.match(nodes.tfBreadth.text,/市场样本均涨.*上涨 65.0%/);
+assert.match(nodes.tfBreadth.text,/均涨第一 · 软件开发/);
+assert.equal(nodes.tfCards.children.length,2);
+assert.match(nodes.tfCards.children[0].text,/多股上涨/);
+const second=nodes.tfCards.children[1];
+assert.match(second.text,/30.0%/);
+assert.match(second.text,/去前三后未涨/);
+assert.match(second.text,/上涨不足半数/);
+assert.match(second.text,/均涨抬升、广度收窄/);
+second.onclick();
+assert.ok(nodes.tfPanel.open);
+assert.match(nodes.tfDetail.text,/少数拉动/);
+assert.match(nodes.tfDetail.text,/3 \/ 2 \/ 5/);
+assert.match(nodes.tfDetail.text,/上涨占比变化-70.00——/);
+nodes.tfCompare.open=true;nodes.tfCompare.ontoggle();
+assert.match(nodes.tfSectorTable.children[0].text,/软件开发/);
+nodes.tfOrder.value='up';nodes.tfOrder.onchange();
+assert.match(nodes.tfSectorTable.children[0].text,/通信/);
+nodes.tfSectorTable.children[0].children[0].children[0].onclick();
+assert.match(nodes.tfStatus.text,/通信 行业内交集/);
+assert.equal(nodes.tfCards.children.length,1);
+window.renderThemeFocus({theme_focus:{...view,stamp:view.stamp+1,industries:{},sectors:[]}});
+assert.match(nodes.tfStatus.text,/已切回跨行业/);
+assert.equal(nodes.tfCards.children.length,2);
+window.renderThemeFocus(null);
+for(const id of ['tfCards','tfBreadth','tfDetail','tfTable','tfSectorTable','tfSector']){
+  assert.equal(nodes[id].children.length,0);
+}
+"""
+    subprocess.run(["node"],input=DOM_DRIVER+code+"\nconst view="+json.dumps(view)+";"+check,text=True,check=True)
+
+def test_weighted_breadth_gap_uses_only_the_paired_members_and_complete_sectors():
+    p=data([2]*4+[-1]*6+[2]*8+[-1]*2+[1])
+    f={c:factor(c,"甲" if i<10 else "乙") for i,c in enumerate(CODES[:20])}
+    # Four from the 40% industry, two from the 80% industry, and an unmatched stock.
+    g={"主题":CODES[:4]+CODES[10:12]+[CODES[20]]}
+    r=live.calculate(wire.selection({}),p,g,f,{},page=True)["rows"][0]
+    assert (r["up"],r["n"],r["ref_n"]) == (7,7,6)
+    assert r["breadth_compare"]==dict(n=6,up=6,ref=53.3333,gap=46.6667)
+    # The second industry now has six valid prices out of ten. Do not drop it
+    # and silently recompute the comparison against only industry A.
+    for c in CODES[16:20]:
+        del p[c]
+    r=live.calculate(wire.selection({}),p,g,f,{},page=True)["rows"][0]
+    assert r["breadth_compare"] is None and r["n"]==7
