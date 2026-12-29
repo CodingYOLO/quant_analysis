@@ -76,7 +76,7 @@ def test_zero_origin_not_a_sign_change():
 
 
 def test_read_only_qa_stops_once_and_redacts():
-    now=OPEN.replace(hour=9,minute=40)
+    now=OPEN.replace(year=2026,month=12,day=30,hour=9,minute=40)
     row=dict(quotes(now,2)[CODES[0]],ts_code=audit.SYMBOL,pct_chg=1.21,private="HIDDEN")
     pairs=[]
     def fetch(path):
@@ -89,7 +89,7 @@ def test_read_only_qa_stops_once_and_redacts():
                    status=dict(data_kind="REAL",source="全推",trade_day_confirmed=True,
                                market_state="continuous_am",clock_phase="continuous_am",feed_running=True,
                                freshness="live",fullpush_updated_at_utc=now.isoformat()))
-    for time,opened in ((now.replace(hour=12),True),(now,False),(now.replace(day=27),True)):
+    for time,opened in ((now.replace(hour=12),True),(now,False),(now.replace(day=27),True),(now.replace(day=28),True),(now.replace(day=31),True)):
         assert "skipped" in audit.check(lambda:time,fetch,lambda *_:(opened,None))
     assert not pairs
     result=audit.check(lambda:now,fetch,lambda *_:(True,None))

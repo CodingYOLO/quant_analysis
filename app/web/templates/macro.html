@@ -77,6 +77,39 @@ details.laysec[open] summary .caret::before { content:"▾ "; }
 .cal-imp3 { color:#f6465d; } .cal-note { color:#5b6478; font-size:11px; }
 /* 链路图 */
 .chain-svg { width:100%; height:auto; }
+/* 资金传导：只在本卡片内使用独立色阶 */
+#liq {--ink:#e8edf9;--muted:#a3afc8;--line:#303953;color:var(--ink);font-size:13px;
+  font-variant-numeric:tabular-nums;line-height:1.55;min-width:0}
+#liq .l-head,#liq .l-sub{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#liq .l-head h2{margin:0}#liq .l-head small{margin-right:auto}
+#liq small,#liq .l-note{font-size:12px;color:var(--muted)}
+#liq .l-title{font-size:18px;font-weight:650;margin:12px 0 4px}
+#liq .l-sub{color:#b8c4de;font-size:13px}
+#liq .l-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
+#liq .l-cell{padding:11px 13px;background:#181e31;border:1px solid #28324b;border-radius:9px}
+#liq .l-num{font-size:21px;font-weight:650;letter-spacing:.1px;line-height:1.85}
+#liq .l-cell svg{height:34px;width:100%;display:block;margin:6px 0}
+#liq .l-line{height:34px;display:flex;align-items:center;color:var(--muted);margin:6px 0}
+#liq .l-switch{display:inline-flex;border-radius:7px;padding:3px;background:#111728;gap:2px}
+#liq button{font:inherit;background:transparent;border:0;color:var(--muted);padding:4px 11px;border-radius:5px;cursor:pointer}
+#liq button[aria-pressed=true]{color:white;background:#364b80}
+#liq .l-wrap{overflow-x:auto;max-width:100%}
+#liq table{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}
+#liq th,#liq td{font-size:inherit;padding:7px 8px;text-align:right;border-bottom:1px solid var(--line)}
+#liq th{font-weight:500;color:var(--muted)}
+#liq th:first-child,#liq td:first-child{text-align:left;padding-left:0}
+#liq .l-tag{color:#f3c886;font-size:11px;margin-left:7px}
+#liq .l-evidence{border-left:2px solid #759cf7;padding:1px 12px;margin:10px 0;color:#d1dcf3}
+#liq details{margin-top:10px}#liq summary{color:#9dbbff;cursor:pointer;padding:4px 0}
+@media(max-width:920px){ #liq .l-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){ #liq .l-grid{gap:6px}#liq .l-cell{padding:9px}#liq .l-num{font-size:17px}
+#liq .l-title{font-size:16px}#liq th,#liq td{padding:6px 5px}#liq .l-head small{width:100%}}
+#liq .l-scroll{display:none}
+@media(max-width:760px){
+  #liq .l-scroll{display:block;margin:5px 0}
+  #liq td:first-child,#liq th:first-child{position:sticky;left:0;background:#1b2035;
+    padding:6px;box-shadow:1px 0 #38415d}
+}
 /* 底部讲解 */
 #exp-text { white-space:pre-wrap; font-size:13.5px; line-height:1.8; color:#cdd6f4; }
 {% endblock %}
@@ -95,6 +128,8 @@ details.laysec[open] summary .caret::before { content:"▾ "; }
 
 <div class="card"><h2>宏观体温计</h2><div class="thermo" id="thermo"></div>
   <div class="neu" id="total-note" style="font-size:11px;margin-top:8px"></div></div>
+
+<section class="card" id="liq" aria-label="流动性传导" aria-live="polite">正在核对数据日期…</section>
 
 <div class="card"><h2>⚡ 今日异动</h2><div id="anomalies"></div></div>
 
@@ -358,11 +393,105 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('exp-btn').onclick = () => genExplain(document.getElementById('exp-btn').textContent==='重新生成');
 });
 
+// 流动性数据只来自同一次面板返回。所有窗口分别保留缺口。
+let liqPeriod = 5;
+function renderLiquidity(x, date) {
+  const el = document.getElementById('liq');
+  if (!x || !x.ok || x.date !== date) {
+    el.textContent='流动性分项暂缺，其他指标可独立查看。'; return;
+  }
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, s => '&#'+s.charCodeAt(0)+';');
+  const day = d => /^\d{8}$/.test(d) ? d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6) : '—';
+  const num = (v,u='',n=2,sign=false) => Number.isFinite(v) ?
+    (sign && v>0 ? '+' : '')+fmt(v,n)+u : '—';
+  const diff = (r,u='',n=2) => num(r.delta[liqPeriod],u,n,true);
+  const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date());
+  const stamp = day(date)===today ? '收盘研究' : '历史分区 · 非当日行情';
+  const m=x.metrics, turn=m.turnover_total;
+  const fields = x.fields;
+  function line(r,color,name) {
+    const a=r.path, valid=a.filter(Number.isFinite);
+    if (valid.length<2) return '<div class="l-line">趋势样本不足</div>';
+    const lo=Math.min(...valid), hi=Math.max(...valid);
+    let path='',dots='';
+    a.forEach((v,i)=>{
+      if (!Number.isFinite(v)) return;
+      const x1=(3+i*194/(a.length-1)).toFixed(2), y=(hi===lo?17:30-26*(v-lo)/(hi-lo)).toFixed(2);
+      path+=(Number.isFinite(a[i-1])?'L':'M')+x1+' '+y+' ';
+      dots+='<circle cx="'+x1+'" cy="'+y+'" r="'+(i===a.length-1?2.6:1)+'"><title>'+
+        day(x.days[i])+' 可见值 '+num(v,'',4)+'</title></circle>';
+    });
+    return '<svg viewBox="0 0 200 34" preserveAspectRatio="none" role="img" aria-label="'+name+
+      '近20期走势"><g fill="'+color+'"><path d="'+path+'" fill="none" stroke="'+color+
+      '" stroke-width="1.8" vector-effect="non-scaling-stroke"/>'+dots+'</g></svg>';
+  }
+  function paint() {
+    const open = el.querySelector('details')?.open;
+    const fmtRow = ([k,name,u,du,n]) => {
+      const r=m[k];
+      return '<tr><td>'+name+'</td><td>'+num(r.value,u,n)+'</td><td>'+diff(r,du,n)+
+        '</td><td>'+day(r.as_of)+'</td><td>'+r.valid+'/20</td><td>'+esc(r.source||'—')+'</td></tr>';
+    };
+    const cards=fields.slice(0,4).map(([k,name,u,du,n,c])=>{
+      const r=m[k];
+      return '<div class="l-cell"><span style="color:'+c+'">'+name+'</span><div class="l-num">'+
+        num(r.value,u,n)+'</div><small>较 '+liqPeriod+' 期前　'+diff(r,du,n)+'</small>'+
+        line(r,c,name)+'<small>'+(r.value===null?'当期缺测':day(r.as_of))+'　'+r.valid+'/20 期</small></div>';
+    }).join('');
+    const rates=x.terms.map(t=>{
+      const tag=t.period==='月内'?'':'<span class="l-tag">'+esc(t.period)+'</span>';
+      return '<tr><td>'+({'001':'隔夜','007':'7 天','014':'14 天'})[t.term]+tag+
+        '</td><td>'+num(t.fr,'%',4)+'</td><td>'+num(t.fdr,'%',4)+'</td><td><strong>'+
+        num(t.value,'',2,true)+'</strong></td><td>'+diff(t)+'</td><td>'+t.valid+
+        '/20</td><td>'+num(t.typical)+' <small>('+t.history_n+' 期)</small></td></tr>';
+    }).join('');
+    el.innerHTML='<div class="l-head"><h2>流动性传导</h2><small>'+day(date)+' · 北京时间 · '+stamp+'</small>'+
+      '<div class="l-switch" aria-label="比较窗口">'+[1,5,20].map(n=>
+      '<button type="button" aria-pressed="'+(liqPeriod===n)+'" data-window="'+n+'">'+n+' 期</button>').join('')+
+      '</div></div><div class="l-title">'+esc(x.title)+'</div>'+
+      '<div class="l-sub">沪深成交额较此前 5 日均值 '+num(turn.vs5,'%',2,true)+
+      '　较此前 20 日均值 '+num(turn.vs20,'%',2,true)+'　个股涨跌幅中位数 '+
+      num(m.median_ret.value,'%',2,true)+'</div><div class="l-grid">'+cards+'</div>'+
+      '<div class="l-head"><strong>回购定盘利差</strong><small>FR − FDR · 同批配对 '+x.paired+'/3</small></div>'+
+      '<small class="l-scroll">向左滑动表格，查看各期限的变化与历史对照</small><div class="l-wrap"><table><thead><tr><th>期限</th><th>FR</th><th>FDR</th><th>利差 BP</th><th>较 '+liqPeriod+
+      ' 期前 BP</th><th>有效期数</th><th>往年同类中位 BP</th></tr></thead><tbody>'+rates+'</tbody></table></div>'+
+      '<div class="l-note">中国货币网上午定盘，11:30 起发布。100 BP 为 1 个百分点。利差反映融资分层，也受质押品结构影响。'+
+      '与全天加权 R − DR 口径不同。'+(x.paired<3?' 缺项等待同日同批数据，不以旧值补齐。':'')+'</div>'+
+      x.notes.map(s=>'<div class="l-evidence">'+esc(s)+'</div>').join('')+
+      '<details'+(open?' open':'')+'><summary>展开杠杆、市场与外部指标 · 查看来源和日期</summary>'+
+      '<div class="l-wrap"><table><thead><tr><th>指标</th><th>当期</th><th>较 '+liqPeriod+
+      ' 期前</th><th>来源日期</th><th>有效期数</th><th>来源</th></tr></thead><tbody>'+
+      fields.map(fmtRow).join('')+'</tbody></table></div>'+
+      '<p class="l-note">标题中的变化对照上一交易日。窗口切换仅用于表格及卡片的端点比较。小图按最近 20 个面板交易日独立缩放，空档断线。'+
+      '涨跌家数比上限 20，平盘不参与。融资余额按三所汇总，融资买入占比沿用站内三所买入额与沪深成交额口径，均滞后一期。'+
+      '汇率与 VIX 仅供交叉观察。以上指标不能识别强平、交易主体或信用违约。</p>'+
+      '<p class="l-note">跨期按名义天数提示，未校正交收顺延。过去最多 1,250 个面板日按月内、跨月、跨季、跨年分组，'+
+      '同组至少三个往年有样本才显示中位数。缺值、沿用值、批次不一致的利差均留空。</p></details>';
+    el.querySelectorAll('button[data-window]').forEach(b=>b.onclick=()=>{
+      liqPeriod=Number(b.dataset.window);paint();el.querySelector('[aria-pressed=true]').focus({preventScroll:true});
+    });
+  }
+  paint();
+}
+
+let panelSequence = 0;
 async function load(date) {
-  const q = date ? ('?date='+date) : '';
-  const r = await fetch('/api/macro/panel'+q);
-  const d = await r.json();
-  if (!d.ok) { document.getElementById('layer-secs').innerHTML = `<div class="card">${d.error||'加载失败'}</div>`; return; }
+  const seq=++panelSequence, target=document.getElementById('liq');
+  const q = date ? ('?date='+encodeURIComponent(date)) : '';
+  target.textContent='正在核对数据日期…';
+  let d;
+  try {
+    const r = await fetch('/api/macro/panel'+q);
+    if (r.ok) d = await r.json();
+  } catch (e) { d=null; }
+  if (seq!==panelSequence) return;
+  if (!d?.ok || (date && d.date>date.replaceAll('-',''))) {
+    target.textContent='所选日期数据不可用，未切换面板。';
+    document.getElementById('d-pick').value=(window._mac?.date||'').replace(/^(....)(..)(..)$/, '$1-$2-$3');
+    return;
+  }
+  try { renderLiquidity(d.liquidity,d.date); }
+  catch(e) { target.textContent='流动性分项暂缺，其他指标可独立查看。'; }
   window._mac = d;
   const iso = d.date.slice(0,4)+'-'+d.date.slice(4,6)+'-'+d.date.slice(6);
   document.getElementById('d-pick').value = iso;

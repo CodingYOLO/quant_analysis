@@ -46,15 +46,27 @@ def build_panel(date: str | None = None) -> dict:
     """面板全量数据（体温计/异动/分层卡片/回看日期表）。"""
     store.init_db()
     d = resolve_date(date)
-    if not d:
-        return {"ok": False, "error": "宏观库为空：请先运行 macro-backfill"}
+    if not d or (date and d > date.replace("-", "")[:8]):
+        return {"ok": False, "error": "所选日期及之前没有可用的宏观数据"}
     # IND 行业领先指标层不进宏观面板（有专页 /leadind）——异动流/链路图/分层卡片全部过滤
     metas = [m for m in store.get_meta(enabled_only=False) if m["layer"] in store.LAYERS]
+    from app.macro.registry import REPO_EXTRA
+    try:
+        from app.macro.explain import read_liquidity
+        with store._conn() as con:
+            con.execute("BEGIN")
+            funding = read_liquidity(con, d, {m["code"] for m in metas if m["enabled"]})
+    except Exception:
+        logger.exception("流动性分项不可用，保留原有宏观面板")
+        funding = {"ok": False, "date": d}
+    # 配对专用列不重复成为原面板的卡片或异动，也不新增得分。
+    metas = [m for m in metas if m["code"] not in REPO_EXTRA]
     day_rows = store.read_panel(d)
     layers = [_build_layer(layer, metas, day_rows, d) for layer in store.LAYERS]
     return {
         "ok": True,
         "date": d,
+        "liquidity": funding,
         "is_lookback": bool(date) and d != store.latest_date(),
         "dates": store.available_dates(90),
         "thermo": _build_thermo(layers, d),

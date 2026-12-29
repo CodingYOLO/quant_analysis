@@ -78,11 +78,34 @@ L0, L1, L2, L3 = "L0_liquidity", "L1_flow", "L2_sentiment", "L3_external"
 # ──────────────────────────────────────────────
 # L0 流动性 —— 决定"有没有水"
 # ──────────────────────────────────────────────
+# 与原 FDR007 同一份返回。仅供期限配对，缺测不结转，不改变原层评分。
+REPO_EXTRA = {
+    "fr001": "FR001 隔夜", "fr007": "FR007 7天", "fr014": "FR014 14天",
+    "fdr001": "FDR001 存款类机构隔夜", "fdr014": "FDR014 存款类机构14天",
+}
+# 传导面板专用投影。名称、显示单位、变化单位、小数位、迷你曲线色。
+LIQUIDITY_FIELDS = {
+    "fdr007": ("银行资金 · FDR007", "%", " BP", 4, "#82aaff"),
+    "margin_balance": ("融资余额", " 亿", " 亿", 1, "#c7a5ff"),
+    "turnover_total": ("沪深成交额", " 亿", " 亿", 1, "#55cebd"),
+    "adv_dec_ratio": ("上涨 / 下跌家数", " 倍", "", 3, "#f4bf76"),
+    "shibor_3m": ("Shibor 3 个月", "%", " BP", 4, None),
+    "margin_buy_ratio": ("融资买入占比", "%", " 个百分点", 2, None),
+    "median_ret": ("全市场涨跌幅中位数", "%", " 个百分点", 2, None),
+    "limit_down_cnt": ("跌停家数", " 家", " 家", 0, None),
+    "usdcnh": ("美元兑离岸人民币", "", "", 4, None),
+    "vix": ("VIX 风险偏好参考", "", "", 2, None),
+}
 _L0: list[MetricDef] = [
+    *(MetricDef(code=code, name_cn=title+"回购定盘利率", layer=L0, freq="daily",
+                unit="%", direction=0, weight=0, no_dist=1, max_carry_days=0, source="akshare",
+                api="repo_rate_hist", sort_order=60+i,
+                note="仅供同日同期限 FR 与 FDR 配对，不计入宏观体温计。")
+      for i, (code, title) in enumerate(REPO_EXTRA.items())),
     MetricDef(
         code="fdr007", name_cn="FDR007 存款类机构7天回购定盘利率", layer=L0, freq="daily",
         unit="%", direction=-1, source="akshare", api="repo_rate_hist", sort_order=10,
-        note="⚠️口径：这是 FDR007(11:00 定盘利率)，**不是 DR007(加权平均利率)**。两者高度相关但不是同一个数。"
+        note="⚠️口径：这是 FDR007(上午定盘利率，11:30 起发布)，**不是 DR007(加权平均利率)**。两者高度相关但不是同一个数。"
              "选它是为了免掉中国货币网爬虫这个最脆弱的部件。利率高=资金面紧→对A股偏空。"
              "实测数据可回溯至 2019 年；接口单次区间上限约12个月(超出报 KeyError frValueMap)，回补按6个月切片。",
     ),
@@ -124,7 +147,7 @@ _L0: list[MetricDef] = [
     MetricDef(
         code="shibor_3m", name_cn="Shibor 3个月", layer=L0, freq="daily",
         unit="%", direction=-1, source="tushare", api="shibor", sort_order=17,
-        note="中期资金价格。与 FDR007 互补：FDR007 看隔夜/短端松紧，3M 看中期预期。",
+        note="中期资金价格。与 FDR007 互补：FDR007 看7天短端松紧，3M 看中期预期。",
     ),
     # ── 已登记但本期不取数 ────────────────────────────────────────────────
     MetricDef(
@@ -461,7 +484,10 @@ def sync_to_db() -> int:
 # ④已知陷阱。目的：教用户怎么读数·帮其自建手感——**不是**替用户下结论。
 # ──────────────────────────────────────────────
 EXPLAIN: dict[str, str] = {
-    "fdr007": "银行间市场存款类机构7天质押式回购的**定盘利率**(每日11:00定盘)——银行之间短钱的价格，"
+    **{code: title+"回购定盘利率。中国货币网上午样本，11:30 起发布。"
+       "与同期限另一条定盘利率一起观察融资分层。跨月、跨季时需比较可比窗口。"
+       for code, title in REPO_EXTRA.items()},
+    "fdr007": "银行间市场存款类机构7天质押式回购的**定盘利率**(取上午交易样本，11:30起发布)——银行之间短钱的价格，"
               "是观察央行松紧最灵敏的日频窗口。链条位置：央行操作→银行间利率→实体/市场流动性的第一环。"
               "怎么读：绝对值看与政策利率(7天逆回购利率)的相对位置，日常主要看分位——高分位=资金面紧。"
               "陷阱：跨月/跨季/春节前例行冲高，单日尖峰≠转向；FDR007是定盘价不是全天加权的DR007，"

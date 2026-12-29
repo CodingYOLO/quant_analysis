@@ -69,7 +69,7 @@ def run(audit, slot, match, calendar, now, fetch, monotonic=time.monotonic, slee
     if slot not in SLOTS or match not in MATCHES:
         return stop("missing_prerequisite")
     at, count, phase = SLOTS[slot]
-    scheduled = datetime.fromisoformat("2026-12-28T"+at).replace(tzinfo=audit.TZ)
+    scheduled = datetime.fromisoformat(audit.APPROVED_DAY+"T"+at).replace(tzinfo=audit.TZ)
     try:
         initial = now()
         if not (scheduled <= initial < scheduled+timedelta(minutes=3)

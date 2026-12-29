@@ -11,6 +11,7 @@ import http.client
 import json
 
 TZ = ZoneInfo("Asia/Shanghai")
+APPROVED_DAY = "2026-12-30"
 SYMBOL = "600519.SH"
 
 
@@ -62,7 +63,7 @@ def inspect_pair(raw, batch, now):
 
 def check(clock,fetch,calendar):
     start = clock()
-    if not (start.weekday()<5 and "0940"<=start.strftime("%H%M")<"0945"
+    if not (start.date().isoformat()==APPROVED_DAY and start.weekday()<5 and "0940"<=start.strftime("%H%M")<"0945"
             and calendar(Path("data_cache"),start)[0] is True):
         return {"skipped":"outside_approved_window"}
     raw = fetch("/api/realtime/raw?codes="+SYMBOL)

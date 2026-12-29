@@ -6,7 +6,8 @@
 · 摘要只放页面**底部**（用户先自己读一遍数据形成判断·讲解做校正而非替代）；
 · 回看模式同样可生成（输入是该日 point-in-time 行·回看 20240924 这类关键日是最高效的学习方式）。
 
-三个功能：
+功能：
+  read_liquidity  同日融资分层与股票市场对照，纯计算，不送模型
   score_breakdown  「为什么是 64?」——纯数学拆解·不用 LLM
   daily_explain    「今天发生了什么」——LLM·3-5句·禁词硬校验
   (卡片级「这是什么」在 registry.EXPLAIN·静态·也不用 LLM)
@@ -15,6 +16,11 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta
+from math import isfinite
+from statistics import mean, median
+
+from app.macro.registry import LIQUIDITY_FIELDS, REPO_EXTRA
 
 from app.macro import store
 
@@ -38,7 +44,7 @@ def score_breakdown(layer: str, date: str) -> dict:
     """
     from app.macro.service import _adj, _score_state
     d = date
-    metas = [m for m in store.get_meta() if m["layer"] == layer]
+    metas = [m for m in store.get_meta() if m["layer"] == layer and m["code"] not in REPO_EXTRA]
     rows = store.read_panel(d)
     part, excluded = [], []
     for m in metas:
@@ -141,7 +147,7 @@ def daily_explain(date: str, force: bool = False) -> dict:
 
 def _build_llm_input(d: str) -> str:
     """当日全量指标态 → 紧凑输入。只含库内数据·不联网。"""
-    metas = {m["code"]: m for m in store.get_meta()}
+    metas = {m["code"]: m for m in store.get_meta() if m["code"] not in REPO_EXTRA}
     rows = store.read_panel(d)
     lines = [f"日期 {d}",
              "[传导链路参考] 美联储路径(美债2Y)→中美利差→离岸人民币→LPR政策空间→银行间利率；"
@@ -195,3 +201,168 @@ def _save_explain(d: str, text: str) -> None:
 def validate_text(text: str) -> list[str]:
     """禁词检查（供测试与外部复用）。"""
     return [w for w in FORBIDDEN if w in text]
+
+
+# 流动性传导。仅用已有面板分区。端点差值按面板交易日定位，利率差单位 BP。
+# 两融按可见日取上一交易日，其他数据严格要求当日，缺口不跨日拼接。
+TERMS = ("001", "007", "014")
+RATES = tuple(prefix + term for term in TERMS for prefix in ("fr", "fdr"))
+LAGGED = {"margin_balance", "margin_buy_ratio"}
+METRICS = tuple(k for k in LIQUIDITY_FIELDS if k not in RATES)
+WINDOWS = (1, 5, 20)
+
+
+def _period(day, days):
+    """仅为自然日跨期提醒，不预测顺延后的真实交收日。"""
+    start = datetime.strptime(day, "%Y%m%d").date()
+    end = start + timedelta(days=days)
+    if start.year != end.year:
+        return "跨年"
+    if (start.month-1)//3 != (end.month-1)//3:
+        return "跨季"
+    return "跨月" if start.month != end.month else "月内"
+
+
+def _series(values, scale=1):
+    # values 最新在前。只比较固定端点，绝不压缩缺档以凑够窗口。
+    current = values[0]
+    changes = {}
+    for n in WINDOWS:
+        prior = values[n] if len(values) > n else None
+        changes[str(n)] = (None if current is None or prior is None else
+                           round((current-prior)*scale, 6))
+    return dict(value=current, delta=changes, path=values[:20][::-1],
+                valid=sum(v is not None for v in values[:20]))
+
+
+def _clean(row, day, prior):
+    if not row or row["is_stale"] != 0 or row["trade_date"] != day:
+        return None
+    code, value = row["code"], row["value"]
+    if not isinstance(value, (int, float)) or not isfinite(value):
+        return None
+    expected = prior if code in LAGGED else day
+    if not expected or row["as_of"] != expected:
+        return None
+    if code in RATES and (row["source"] != "akshare:repo_rate_hist" or value <= 0):
+        return None
+    if code in ("turnover_total", "margin_balance", "usdcnh", "vix") and value <= 0:
+        return None
+    if code in ("limit_down_cnt", "adv_dec_ratio", "margin_buy_ratio") and value < 0:
+        return None
+    return value
+
+
+def _spread(term, dates, clean, rows):
+    fr, fdr = "fr"+term, "fdr"+term
+    a, b = clean[fr], clean[fdr]
+    values = []
+    for day, x, y in zip(dates, a, b):
+        run = rows.get((day, fr), {}).get("source_run_id")
+        paired = (x is not None and y is not None and run and
+                  run == rows[(day, fdr)]["source_run_id"])
+        values.append(round(100*(x-y), 6) if paired else None)
+    n = int(term)
+    bucket = _period(dates[0], n)
+    # 只用此前同跨期类型的样本，至少三个往年，避免把某个季末外推成规律。
+    past = [(day, v) for day, v in zip(dates[1:], values[1:])
+            if v is not None and day[:4] < dates[0][:4] and _period(day, n) == bucket]
+    years = len({day[:4] for day, _ in past})
+    typical = median(v for _, v in past) if years >= 3 else None
+    return dict(term=term, period=bucket, fr=a[0], fdr=b[0], history_n=len(past),
+                history_years=years, typical=typical, **_series(values))
+
+
+def _diagnosis(metrics, terms):
+    """保留独立事实，优先显示冲突。不能由相关性认定机构身份或强平。"""
+    gap = terms[1]["delta"]["1"]
+    price = metrics["median_ret"]["value"]
+    breadth = metrics["adv_dec_ratio"]["value"]
+    bank = metrics["fdr007"]["delta"]["1"]
+    balance = metrics["margin_balance"]["delta"]["5"]
+    buy = metrics["margin_buy_ratio"]["delta"]["5"]
+    thin = breadth is not None and price is not None and breadth < 1 and price < 0
+    strong = breadth is not None and price is not None and breadth > 1 and price > 0
+    title = ("下跌家数占优，个股涨跌幅中位数为负" if thin else
+             "上涨家数占优，个股涨跌幅中位数为正" if strong else
+             "股票端方向不一致或样本不足")
+    if gap is not None:
+        if gap > 0 and bank is not None and bank <= 0:
+            title = "7 天定盘利差扩大，存款类机构利率未升"
+        elif gap < 0 and thin:
+            title = "7 天定盘利差收窄，股票端仍偏弱"
+        elif gap > 0 and thin:
+            title = "7 天定盘利差扩大，股票端同时偏弱"
+        elif gap > 0 and strong:
+            title = "7 天定盘利差扩大，股票端仍偏强"
+        elif gap < 0 and strong:
+            title = "7 天定盘利差收窄，股票端偏强"
+    notes = []
+    changes = [t["delta"]["1"] for t in terms if t["delta"]["1"] is not None]
+    if changes and min(changes) < 0 < max(changes):
+        notes.append("各期限利差有扩有缩，单一期限不能代表整个融资市场。")
+    if gap is None:
+        notes.append("7 天利差缺少连续两日的同批配对，暂不判断融资分层变化。")
+    if balance is not None and buy is not None:
+        if balance < 0 and buy < 0:
+            notes.append("滞后一期的融资余额和融资买入占比均低于五期前，杠杆参与减弱。")
+        elif balance > 0 and buy > 0:
+            notes.append("滞后一期的融资余额和融资买入占比均高于五期前，杠杆参与增加。")
+        elif balance * buy < 0:
+            notes.append("融资余额和融资买入占比较五期前方向相反，存量与参与度分化。")
+    if thin and metrics["turnover_total"]["vs20"] is not None:
+        notes.append("下跌面较广，沪深成交额高于前 20 日均值，放量不能单独证明承接改善。"
+                     if metrics["turnover_total"]["vs20"] > 0 else
+                     "下跌面较广，沪深成交额未超过前 20 日均值，关注广度能否先企稳。")
+    return title, notes
+
+
+def diagnose_liquidity(day, dates, rows):
+    """dates 为倒序面板交易日。rows 以 (面板日, 指标) 索引，不采用日后观测。"""
+    dates = [d for d in dates if d <= day]
+    if not dates or dates[0] != day:
+        return {"ok": False, "date": day}
+    clean = {}
+    metrics = {}
+    for code in RATES + METRICS:
+        series = dates if code in RATES else dates[:61]
+        values = [_clean(rows.get((d, code)), d, dates[i+1] if i+1 < len(dates) else None)
+                  for i, d in enumerate(series)]
+        clean[code] = values
+        item = _series(values, 100 if code in RATES or code == "shibor_3m" else 1)
+        current = rows.get((day, code), {})
+        item.update(as_of=current.get("as_of"), source=current.get("source"),
+                    ingested_at=current.get("ingested_at"))
+        metrics[code] = item
+    for n in (5, 20):
+        amount = clean["turnover_total"]
+        prior = amount[1:n+1]
+        complete = len(prior) == n and None not in prior
+        avg = mean(prior) if complete else None
+        metrics["turnover_total"]["vs"+str(n)] = (
+            round(100*(amount[0]/avg-1), 2) if avg and amount[0] is not None else None)
+    terms = [_spread(t, dates, clean, rows) for t in TERMS]
+    title, notes = _diagnosis(metrics, terms)
+    return dict(ok=True, date=day, title=title, notes=notes, metrics=metrics, terms=terms,
+                fields=[[k, *spec] for k, spec in LIQUIDITY_FIELDS.items()],
+                days=dates[:20][::-1], paired=sum(t["value"] is not None for t in terms))
+
+
+def read_liquidity(con, day, enabled):
+    """只使用现有面板连接。一次快照，按复合索引读取有限的历史窗口。"""
+    dates = [r[0] for r in con.execute(
+        "SELECT DISTINCT trade_date FROM macro_daily WHERE trade_date<=? "
+        "ORDER BY trade_date DESC LIMIT 1250", (day,))]
+    if not dates:
+        return {"ok": False, "date": day}
+    rows = {}
+    for codes, first in ((RATES, dates[-1]), (METRICS, dates[min(60, len(dates)-1)])):
+        codes = [code for code in codes if code in enabled]
+        if not codes:
+            continue
+        sql = ("SELECT code,trade_date,value,as_of,is_stale,source,source_run_id,ingested_at "
+               "FROM macro_daily WHERE code IN ("+",".join("?" for _ in codes)+") "
+               "AND trade_date BETWEEN ? AND ?")
+        for row in con.execute(sql, (*codes, first, day)):
+            rows[row["trade_date"], row["code"]] = dict(row)
+    return diagnose_liquidity(day, dates, rows)

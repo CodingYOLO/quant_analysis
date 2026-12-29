@@ -14,7 +14,7 @@ MATCH = 'volume_x1_counter_x100'
 
 def exercise(slot='am', *, start=None, issue=None, match=MATCH):
     stamp = start or ('10:55' if slot=='am' else '13:01')
-    base = datetime.fromisoformat('2026-12-28T'+stamp).replace(tzinfo=audit.TZ)
+    base = datetime.fromisoformat('2026-12-30T'+stamp).replace(tzinfo=audit.TZ)
     virtual = SimpleNamespace(seconds=0, reads=0)
     def now():
         return base+timedelta(seconds=virtual.seconds)

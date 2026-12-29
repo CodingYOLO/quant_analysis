@@ -2,7 +2,7 @@
 
 覆盖两个 Tushare 拿不到的核心指标：
   · 中债/美债收益率曲线 —— Tushare `yc_cb` 在本账号 5100 分**无权限**
-  · FDR007 回购利率     —— 免掉中国货币网爬虫（最脆弱的部件）
+  · FR/FDR 三期限回购定盘利率     —— 免掉中国货币网爬虫（最脆弱的部件）
 """
 
 from __future__ import annotations
@@ -59,9 +59,9 @@ class BondYieldAdapter:
 
 
 class RepoRateAdapter:
-    """FDR007 存款类机构7天回购**定盘**利率（`ak.repo_rate_hist`）。
+    """FR/FDR 隔夜、7天、14天回购定盘利率（`ak.repo_rate_hist`）。
 
-    ⚠️口径：FDR007 是 11:00 定盘利率，**不是 DR007 加权平均利率**——已把口径写进 code。
+    ⚠️口径：FDR007 是 上午定盘利率（11:30 起发布），**不是 DR007 加权平均利率**——已把口径写进 code。
     实测 `repo_rate_query` 的四个 symbol（回购定盘利率/银行间回购利率/质押式回购/
     存款类机构质押式回购）全部只返回 FR/FDR 系列，akshare 内**确无**加权平均的 DR007。
 
@@ -70,16 +70,23 @@ class RepoRateAdapter:
     """
 
     name = "akshare:repo_rate_hist"
-    codes = ("fdr007",)
+    codes = ("fdr007", "fr001", "fdr001", "fr007", "fr014", "fdr014")
     _SLICE_MONTHS = 6
 
     def fetch(self, start: str, end: str) -> list[Point]:
         import akshare as ak
         df = sliced_fetch(lambda s, e: ak.repo_rate_hist(start_date=s, end_date=e),
                           start, end, self._SLICE_MONTHS)
-        if df.empty or "FDR007" not in df.columns:
+        if df.empty or "date" not in df:
             return []
-        df = df.copy()
+        df = df.dropna(subset=["date"]).copy()
         df["_d"] = df["date"].map(to_ymd)
-        df = df[(df["_d"] >= start) & (df["_d"] <= end)]
-        return points_from_frame(df, "_d", {"FDR007": "fdr007"}, self.name)
+        df = df[(df["_d"] >= start) & (df["_d"] <= end)].copy()
+        # 一行包含一组定盘报价。冲突的重复日不能拼接或逐列取最大值。
+        cols = {c.upper(): c for c in self.codes if c.upper() in df}
+        df = df.drop_duplicates(subset=["_d", *cols])
+        df = df[~df["_d"].duplicated(keep=False)].copy()
+        for col in cols:
+            values = pd.to_numeric(df[col], errors="coerce")
+            df[col] = values.where((values > 0) & (values < float("inf")))
+        return points_from_frame(df, "_d", cols, self.name)
