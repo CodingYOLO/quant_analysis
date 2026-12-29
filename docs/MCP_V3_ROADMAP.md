@@ -1,5 +1,9 @@
 # AStock Real V3 联合开发路线图
 
+## 12 月 29 日 23:10 · [宏观摘要双端启用](MCP_V35_LIQUIDITY.md)
+
+普通 ChatGPT 问答与当前 Codex 原生、插件直调数据已核对。查询限定最近完整交易日，融资滞后一期，三期限同批复算尚无正样本。其余宏观明细、新闻全文、事件和盘中估算不在本次范围。
+
 ## 12 月 29 日 22:37 · [V3.5 首批](MCP_V35_LIQUIDITY.md)独立发布
 
 站内已可对照融资价格、杠杆和股市参与度。利差三期限待原定同步验收，不做额外抓取。V3.4 [盘中抽检](MCP_V34_QUALITY.md)独立推进，未通过单位和连续窗口验收，开关未变。
@@ -83,7 +87,7 @@ V3.1 与 V3.2 共用的一条鉴权路由和三个工具已完成部署与 Mac �
 |交付|当前子项状态|复用模块、来源和缓存|真实数据验收|
 |---|---|---|---|
 |公司与交易结构|部分汇总已上线，明细受限|fundamentals、context_cache、tushare_daily_basic、tushare_fina_by_period、tushare_holdernum、tushare_lhb、tushare_lhb_inst、tushare_margin_detail|对照估值日、财报披露日、股东截止日、龙虎榜席位和两融更新滞后。不得用新披露解释历史未知信息|
-|流动性传导|网站已上线，定盘利差待自然同步，双端未开放|macro.registry、ak_rates、explain、service、macro_daily、原宏观监控|按来源日、同批利差、成交额前窗和融资滞后复核。空值和跨年历史不足分列|
+|流动性传导|网站和双端收盘摘要已启用，定盘利差待自然同步|macro.registry、ak_rates、explain、service、macro_daily、原宏观监控|按来源日、同批利差、成交额前窗和融资滞后复核。空值和跨年历史不足分列|
 |其他宏观、产业链及事件|待接入|app/macro、macro.db、reg_risk、ak_cls_news、已授权公告分类、tushare_forecast、tushare_share_float、交易日历|按实际可见时间验证催化与风险，区分事实和关联假设。分别核对股指期货、股指期权、ETF 期权到期与节假日顺延。缺规则不猜日期，不传全文|
 
 ## V3.6 历史验证及自动复盘 · P2 · 类比已有内部样本，其余待接入

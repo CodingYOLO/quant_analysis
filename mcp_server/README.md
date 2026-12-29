@@ -1,5 +1,9 @@
 # astock-agent 本地 MCP
 
+## 12 月 29 日 · 双端宏观流动性收盘查询
+
+[research_macro_liquidity](../docs/MCP_V35_LIQUIDITY.md) 无参数。分别要求 macro_liquidity 许可、启用和有效本人会话。查询时重新核对最近收盘日、来源日和写入时刻。对照资金价格、杠杆、成交额和广度，保留缺项。融资属于上一交易日，changes 为固定端点差，vs_prior_mean_pct 为相对前窗均值的百分比，spreads 仅限同日同批复算的定盘利差。未启用任意历史查询、盘中估算或原始数据导出。
+
 ## 12 月 29 日 · 盘中细分题材本地候选
 
 [题材强度、阶段和权限](../docs/MCP_THEME_FOCUS.md)。双端共用 research_live_themes，需独立许可。旧目录保持原状。盘中先查强度和价格广度，再用收盘诊断复核个股。新增模块未安装或授权时不得声称已能查询。
