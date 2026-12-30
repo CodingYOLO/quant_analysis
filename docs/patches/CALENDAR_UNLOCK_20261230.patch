@@ -1,0 +1,117 @@
+--- a/app/macro/calendar_seed.py
++++ b/app/macro/calendar_seed.py
+@@ -8,5 +8,5 @@
+
+ 手工录入（is_manual=1）永不被种子覆盖——upsert 以 (event_date,event_type,title) 为键，
+-种子事件的键与手工事件天然不同。
++冲突时保护手工行。自动解禁汇总使用固定标题，估值放在说明中。
+ """
+
+@@ -133,19 +133,35 @@
+     if not frames:
+         return []
+-    ev = pd.concat(frames, ignore_index=True)
++    return _unlock_summary(pd.concat(frames, ignore_index=True), close, name_map, latest, min_yi)
++
++
++def _unlock_summary(ev: pd.DataFrame, close: dict, name_map: dict, latest: str,
++                    min_yi: float) -> list[dict]:
++    """每日一项。按证券合并不同持有人，缺价格时只列可估部分。"""
++    if not {"ts_code", "float_date", "float_share"}.issubset(ev.columns):
++        return []
++    ev = ev.copy()
++    ev["float_date"] = ev["float_date"].astype(str).str.replace("-", "", regex=False)
++    ev = ev[pd.to_datetime(ev["float_date"], format="%Y%m%d", errors="coerce").notna()].copy()
++    ev["float_share"] = pd.to_numeric(ev["float_share"], errors="coerce")
+     keep = [c for c in ("ts_code", "float_date", "holder_name", "float_share") if c in ev.columns]
+-    ev = ev.drop_duplicates(subset=keep)
+-    ev["mv_yi"] = [float(close.get(t) or 0) * float(s or 0) / 1e8
+-                   for t, s in zip(ev["ts_code"], ev["float_share"])]
++    ev = ev.drop_duplicates(subset=keep).copy()
++    px = pd.to_numeric(ev["ts_code"].map(close), errors="coerce")
++    amount = px * ev["float_share"] / 1e8
++    ev["mv_yi"] = amount.where((px > 0) & (ev["float_share"] > 0) & (amount < float("inf")))
+     out = []
+-    for d, g in ev.groupby(ev["float_date"].astype(str).str.replace("-", "")):
+-        tot = g["mv_yi"].sum()
+-        if tot < min_yi:
++    for day, g in ev.groupby("float_date"):
++        by_stock = g.groupby("ts_code")["mv_yi"].sum(min_count=1).dropna().sort_values(
++            ascending=False, kind="stable")
++        total = by_stock.sum()
++        if by_stock.empty or total < min_yi:
+             continue
+-        top = g.sort_values("mv_yi", ascending=False).head(3)
+-        names = "、".join(name_map.get(t, t) or t for t in top["ts_code"])
+-        out.append({"event_date": d, "event_type": "float_release",
+-                    "title": f"大额解禁≈{tot:.0f}亿", "importance": 2, "region": "CN",
+-                    "note": f"按现价估算·前三:{names}"})
++        names = "、".join(name_map[t] if isinstance(name_map.get(t), str) and name_map[t].strip()
++                         else str(t) for t in by_stock.head(3).index)
++        missing = int(g["mv_yi"].isna().sum())
++        gap = f" · 缺{missing}笔，仅可估部分" if missing else ""
++        out.append({"event_date": day, "event_type": "float_release",
++                    "title": "大额解禁", "importance": 2, "region": "CN",
++                    "note": f"约{total:.0f}亿元 · 按{latest}收盘价估算 · {len(by_stock)}只 · 居前 {names}{gap}"})
+     return out
+
+--- a/app/macro/store.py
++++ b/app/macro/store.py
+@@ -14,6 +14,7 @@
+ from __future__ import annotations
+
+ import logging
++import re
+ import sqlite3
+ from contextlib import contextmanager
+ from pathlib import Path
+@@ -439,7 +440,9 @@
+            "expected, actual, note, is_manual) VALUES (?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(event_date, event_type, title) DO UPDATE SET "
+            "importance=excluded.importance, region=excluded.region, "
+-           "expected=excluded.expected, actual=excluded.actual, note=excluded.note")
++           "expected=excluded.expected, actual=excluded.actual, note=excluded.note, "
++           "is_manual=excluded.is_manual "
++           "WHERE macro_calendar.is_manual=0 OR excluded.is_manual=1")
+     payload = [(r["event_date"], r["event_type"], r["title"], int(r.get("importance", 2)),
+                 r.get("region", ""), r.get("expected", ""), r.get("actual", ""),
+                 r.get("note", ""), int(r.get("is_manual", 0))) for r in rows]
+@@ -448,11 +451,36 @@
+     return len(payload)
+
+
++def _calendar_for_display(rows: list[dict]) -> list[dict]:
++    """仅折叠自动生成的境内单日解禁汇总。旧表无修改时间，不能用 id 推断估价日。"""
++    picked: dict[str, dict] = {}
++    other = []
++    for item in rows:
++        title = item["title"]
++        if not (item["event_type"] == "float_release" and item["region"] == "CN"
++                and not item["is_manual"]
++                and (title == "大额解禁" or re.fullmatch(r"大额解禁≈[0-9]+亿", title))):
++            other.append(item)
++            continue
++        day = item["event_date"]
++        if title == "大额解禁":
++            picked[day] = item
++        elif day not in picked:
++            # 只剩无时间戳的历史估算时，不把最大值或最后插入的记录当最新。
++            picked[day] = {**item, "note": "历史估算，计价日未记录 · " + item["note"]}
++        elif picked[day]["title"] != "大额解禁":
++            picked[day] = {**item, "title": "大额解禁（历史估算）",
++                           "note": "存在多次估算，无法确认最新金额，已合并展示"}
++    return sorted(other + list(picked.values()),
++                  key=lambda x: (x["event_date"], -x["importance"], x["id"]))
++
++
+ def read_calendar(start_date: str, end_date: str) -> list[dict]:
+     with _conn() as con:
+-        return [dict(r) for r in con.execute(
++        rows = [dict(r) for r in con.execute(
+             "SELECT * FROM macro_calendar WHERE event_date BETWEEN ? AND ? "
+-            "ORDER BY event_date, importance DESC", (start_date, end_date))]
++            "ORDER BY event_date, importance DESC, id", (start_date, end_date))]
++    return _calendar_for_display(rows)
+
+
+ def upsert_summary(trade_date: str, liquidity: str, flow: str, external: str, model: str) -> None:

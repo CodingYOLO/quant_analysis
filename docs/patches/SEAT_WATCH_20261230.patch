@@ -1,0 +1,210 @@
+--- a/app/strategy/lhb_inst.py
++++ b/app/strategy/lhb_inst.py
+@@ -146,5 +146,13 @@
+             except Exception:
+                 pass
++    # 独立于机构榜前 N，复用本次披露和名称映射，不再逐股查询。
++    try:
++        from app.strategy.seat_watch import seat_watch
++        watch = seat_watch(df, trade_date, name_m, ind_m,
++                           lambda code: not tech_only or _is_tech(l1_m.get(code, "")))
++    except Exception:
++        watch = {"available": False, "why": "席位观察不可用，仍可查看机构榜"}
+     return {
++        "seat_watch": watch,
+         "date": trade_date, "tech_only": tech_only, "n_total": len(flows),
+         "buys": [f.to_dict() for f in buys],
+--- a/app/web/templates/lhb_inst.html
++++ b/app/web/templates/lhb_inst.html
+@@ -52,15 +52,52 @@
+ .ndbox .ndac { font-size:12.5px; color:#9fb0d8; line-height:1.6; margin-top:3px; }
+ .exportbtn { background:transparent; color:#7c9ef8; border:1px solid #3358e0; border-radius:8px; padding:7px 14px; font-size:13px; cursor:pointer; }
+ .exportbtn:disabled { opacity:.6; cursor:wait; }
++/* 日期、赛道继承上方筛选；席位筛选和排除规则仅限本卡。 */
++#sw[hidden], #sw [hidden] {display:none!important}
++#sw {margin:12px 0 20px; padding:18px; background:#141925; border:1px solid #303c54; border-radius:14px;color:#e6ecfa;line-height:1.55; font-size:13px}
++#sw * {box-sizing:border-box}
++#sw .sw-head,#sw .sw-row,#sw .sw-filters,#sw .sw-stats {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
++#sw .sw-head,#sw .sw-row {justify-content:space-between}
++#sw h2 {font-size:17px;margin:0;letter-spacing:.02em}
++#sw .sw-sub,#sw small {font-size:12px;color:#aab9cf}
++#sw .sw-sub {margin:5px 0 10px}
++#sw input,#sw button,#sw select {background:#101622;color:#dce6fa;border:1px solid #36425a;font:inherit;border-radius:8px;padding:7px 10px;max-width:100%;min-width:0}
++#sw button {cursor:pointer}
++#sw .sw-filters>* {flex:1 1 125px}
++#sw .sw-stats {margin:12px 0}
++#sw .sw-stats button {flex:1 1 90px;text-align:left;font-size:12px;color:#b3c2d8}
++#sw .sw-stats b {display:block;font-size:20px;font-variant-numeric:tabular-nums;color:#edf3fc}
++#sw .sw-stats button[aria-pressed=true] {background:#203155;border-color:#6693f7;color:white}
++#sw .sw-cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px}
++#sw .sw-item {padding:13px;background:#1c2332;border-radius:10px;border:1px solid #2b364b;overflow-wrap:anywhere;min-width:0}
++#sw .sw-veto {border-color:#dd7788;background:#2c1e29}
++#sw .sw-veto .sw-flag {color:#ff9da8}
++#sw .sw-flag {font-size:12px;color:#efc37a}
++#sw .sw-item b {font-size:15px}
++#sw details summary {color:#a8c2ff;cursor:pointer;padding:5px 0}
++#sw .sw-legs {display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:10px 0;font-variant-numeric:tabular-nums}
++#sw .sw-legs small,#sw .sw-legs strong {display:block}
++#sw .sw-legs strong {font-size:16px}
++#sw .sw-office {border-top:1px solid #36425a;padding:7px 0}
++#sw .sw-tip {margin:6px 0;color:#b9c9e7}
++#sw-more {display:block;margin:12px auto 0}
++#sw-limit {width:110px}
++#sw .up {color:#ff8791} #sw .down {color:#57ddae}
++@media(max-width:600px){
++  #sw {padding:12px}
++  #sw .sw-stats {display:grid; grid-template-columns:1fr 1fr}
++  #sw .sw-stats button{display:flex;justify-content:space-between;align-items:center}
++  #sw .sw-stats b {font-size:16px}
++  #sw .sw-cards {grid-template-columns:minmax(0,1fr)}
++  #sw .sw-filters input {flex-basis:100%}
++}
+ {% endblock %}
+
+ {% block content %}
+ <h1>🏛️ 龙虎榜机构动向</h1>
+ <div class="note">
+-  龙虎榜「<b>机构专用</b>」席位是 A股<b>仅存的个股级真实机构买卖披露</b>（2024-08 个股北向停披露后，
+-  其余资金口径多为估算，唯机构席位是<b>真金白银</b>）。下面是当日机构<b>真买 / 真卖</b>的票。
+-  ⚠️ 仅覆盖<b>当日异动上榜股</b>（非全市场）；机构净买<b>≠</b>后续必涨，龙虎榜含次日博弈与对倒，
+-  需结合基本面 / 板块 / 估值同看。不构成投资建议。
++  仅覆盖披露的异动上榜证券。<b>机构专用</b>为匿名席位，净额仅反映榜内买卖差额。
++  区分单日榜和多日累计榜，不能据此确认机构持仓变化或后续涨跌。
+ </div>
+
+ <div class="toolbar">
+@@ -73,14 +110,36 @@
+
+ <div id="loading" class="neu2" style="padding:14px">⏳ 加载龙虎榜机构动向…</div>
+ <div id="empty" class="neu2" style="display:none;padding:12px"></div>
++<section id="sw" hidden aria-labelledby="sw-title">
++  <div class="sw-head"><h2 id="sw-title">活跃营业部与游资线索</h2><small id="sw-day"></small></div>
++  <div class="sw-sub" id="sw-meta" role="status"></div>
++  <div id="sw-controls">
++    <div class="sw-filters">
++      <select id="sw-period" aria-label="披露周期"><option value="day">单日榜</option><option value="window">多日累计榜</option><option value="unknown">周期待核实</option></select>
++      <select id="sw-group" aria-label="营业部线索"></select>
++      <input id="sw-text" type="search" autocomplete="off" placeholder="股票、代码或营业部" aria-label="筛选股票、代码或营业部">
++    </div>
++    <details id="sw-rule">
++      <summary>一票否决规则 · <span id="sw-state">未启用</span></summary>
++      <label>单日机构席位合计净卖出达到 <input type="number" id="sw-limit" min="0.01" step="0.01" placeholder="自行填写" aria-label="机构净卖出阈值，万元"> 万元</label>
++      <button type="button" id="sw-apply">启用</button> <button type="button" id="sw-clear">清除</button>
++      <p class="sw-sub">只在本页标记，不隐藏股票。切换交易日、赛道或刷新后自动清除。仅适用可核实的单日净额，未披露、金额冲突或累计榜不触发。</p>
++    </details>
++    <div id="sw-stats" class="sw-stats" aria-label="按状态筛选"></div>
++    <div id="sw-info" class="sw-sub" role="status"></div>
++    <div class="sw-cards" id="sw-list"></div>
++    <button id="sw-more" type="button" hidden>查看更多</button>
++  </div>
++  <div class="sw-sub" style="margin-bottom:0">来源为 TuShare 龙虎榜 top_inst，按营业部名称关键词近似分类。仅看披露席位，不推断具体游资身份、持仓或交易意图。筛选只改变显示范围，金额保留该股本期全部匹配席位口径。</div>
++</section>
+ <div id="board" class="cols" style="display:none">
+   <div class="col">
+-    <h2 class="buyh">🔴 机构净买榜（真金白银流入）</h2>
++    <h2 class="buyh">🔴 机构净买榜 · 原披露汇总</h2>
+     <table><thead><tr><th>个股</th><th>机构净买</th><th>行业</th><th>席位</th><th>上榜原因</th></tr></thead>
+       <tbody id="buys"></tbody></table>
+   </div>
+   <div class="col">
+-    <h2 class="sellh">🟢 机构净卖榜（机构出货·警示）</h2>
++    <h2 class="sellh">🟢 机构净卖榜 · 原披露汇总</h2>
+     <table><thead><tr><th>个股</th><th>机构净卖</th><th>行业</th><th>席位</th><th>上榜原因</th></tr></thead>
+       <tbody id="sells"></tbody></table>
+   </div>
+@@ -176,11 +235,85 @@
+
+ function isoToYmd(v){ return (v||'').replace(/-/g,''); }       // 2026-06-18 → 20260618
+ function ymdToIso(v){ return (v||'').replace(/(\d{4})(\d{2})(\d{2})/,'$1-$2-$3'); }
++// 新增观察区不发请求，跟随同一次机构榜返回。
++const swPanel=(()=>{
++  let data=null, rule=null, category='all', limit=6;
++  const filters=[['all','全部记录'],['split','方向分歧'],['risk','一票否决'],['gap','待核实']];
++  const num=v=>typeof v==='number' && Number.isFinite(v);
++  const signed=v=>!num(v)?'未披露': Math.abs(v)>0&&Math.abs(v)<100 ? (v<0?'−':'＋')+'不足0.01万'
++    : (v>0?'+':'')+(v/10000).toLocaleString('zh-CN',{maximumFractionDigits:2})+'万';
++  const color=v=>!num(v)||v===0?'':v>0?'up':'down';
++  function classify(x){
++    const known=!x.conflict&&num(x.inst)&&num(x.hot.net)&&x.period!=='unknown';
++    const veto=known&&x.period==='day'&&rule!==null&&x.inst<=-rule;
++    const split=known&&x.inst*x.hot.net<0;
++    const label=x.conflict?'金额冲突，暂停判定':!known?'资料不足':split?'方向分歧':
++      x.inst*x.hot.net===0?'一侧净额为零':x.inst>0?'两类席位均净买':'两类席位均净卖';
++    return {all:true,split,risk:veto,gap:!known,label};
++  }
++  function card(x, flags){
++    const office=x.offices.map(r=>'<div class="sw-office">'+esc(r.office)+'<br><small>买入 '+signed(r.buy)+' · 卖出 '+signed(r.sell)+' · 净额 '+signed(r.net)+'</small></div>').join('');
++    const tags=[...new Set(x.offices.map(r=>r.group))].map(esc).join(' / ');
++    const inst=x.conflict?'暂不合计':!x.inst_count?'未见席位':signed(x.inst);
++    const why=flags.risk?'<div class="sw-tip">机构净卖出达到 '+(rule/10000)+' 万元，已触发本页规则。清除规则或切换日期后解除。</div>':'';
++    return '<article class="sw-item '+(flags.risk?'sw-veto':'')+'"><div class="sw-row"><b>'+esc(x.name)+'</b><span class="sw-flag">'+(flags.risk?'一票否决 · ':'')+flags.label+'</span></div>'
++      +'<small>'+esc(x.code)+' · '+esc(x.industry||'行业待核实')+'</small>'
++      +'<div class="sw-legs"><div><small>活跃营业部净额</small><strong class="'+color(x.hot.net)+'">'+(x.conflict?'暂不合计':signed(x.hot.net))+'</strong></div>'
++      +'<div><small>机构席位净额</small><strong class="'+color(x.inst)+'">'+inst+'</strong></div></div>'
++      +'<div>'+tags+'</div><small>'+esc(x.reasons.join(' / ')||'原因待核实')+'</small>'+why
++      +'<details><summary>查看 '+x.offices.length+' 条营业部记录</summary>'+office+'</details></article>';
++  }
++  function paint(){
++    const period=$('sw-period').value, nick=$('sw-group').value, q=$('sw-text').value.trim().toLowerCase();
++    const items=data.items.filter(x=>x.period===period&&(!nick||x.offices.some(r=>r.group===nick))&&
++      [x.name,x.code,x.industry,...x.offices.map(r=>r.office)].join(' ').toLowerCase().includes(q)).map(x=>[x,classify(x)]);
++    $('sw-stats').innerHTML=filters.map(([k,label])=>'<button type="button" aria-pressed="'+(category===k)+'" data-sw="'+k+'">'+label+'<b>'+items.filter(([,f])=>f[k]).length+'</b></button>').join('');
++    const view=items.filter(([,f])=>f[category]);
++    view.sort((a,b)=>Number(b[1].risk)-Number(a[1].risk));
++    $('sw-state').textContent=rule===null?'未启用':period==='day'?'单日机构净卖出 ≥ '+(rule/10000)+'万元':'本周期不适用';
++    $('sw-info').textContent=(view.length?'显示 '+Math.min(view.length,limit)+' / '+view.length+' 条':'当前筛选没有匹配记录')+
++      (period==='day'?' · 分歧与否决可重叠':' · 不同披露区间逐笔展示，不合计为当日流量');
++    $('sw-list').innerHTML=view.slice(0,limit).map(([x,f])=>card(x,f)).join('');
++    $('sw-more').hidden=view.length<=limit;
++  }
++  function refresh(){category='all';limit=6;paint();}
++  function clear(){rule=null;$('sw-limit').value='';$('sw-limit').setCustomValidity('');}
++  $('sw-apply').onclick=()=>{
++    const el=$('sw-limit'), v=el.valueAsNumber;
++    if(!el.checkValidity()||!num(v)||v<=0||!Number.isSafeInteger(Math.round(v*10000))){
++      el.setCustomValidity('请填写正数，最多保留两位小数');el.reportValidity();return;
++    }
++    rule=Math.round(v*10000);$('sw-period').value='day';refresh();
++  };
++  $('sw-limit').oninput=()=>$('sw-limit').setCustomValidity('');
++  $('sw-clear').onclick=()=>{clear();refresh();};
++  $('sw-stats').onclick=e=>{const btn=e.target.closest('[data-sw]');if(btn){category=btn.dataset.sw;limit=6;paint();}};
++  $('sw-more').onclick=()=>{limit+=6;paint();};
++  $('sw-period').onchange=$('sw-group').onchange=$('sw-text').oninput=refresh;
++  return {
++    reset(){ $('sw').hidden=true;clear();data=null;$('sw-list').replaceChildren(); },
++    show(j){
++      data=j.seat_watch;
++      $('sw').hidden=false;$('sw-day').textContent=ymdToIso(j.date);
++      const ok=data&&data.available&&data.date===j.date&&Array.isArray(data.items);
++      $('sw-controls').hidden=!ok;
++      if(!ok){$('sw-meta').textContent=(data&&data.why)||'未取得对应日期的营业部披露';return;}
++      $('sw-meta').textContent=(j.tech_only?'科技赛道':'全部赛道')+' · 匹配 '+data.stocks+' 只 · 全部披露周期 · 按营业部净额绝对值排序';
++      const tags=[...new Set(data.items.flatMap(x=>x.offices.map(r=>r.group)))].sort();
++      $('sw-group').replaceChildren(new Option('全部营业部线索',''),...tags.map(t=>new Option(t,t)));
++      $('sw-period').value='day';$('sw-text').value='';$('sw-rule').open=false;refresh();
++    }
++  };
++})();
++let swLoad=0;
+ async function load(){
++  const loadId=++swLoad;
++  swPanel.reset();
+   $('loading').style.display='block'; $('board').style.display='none'; $('empty').style.display='none';
+   const d=isoToYmd($('date').value); const q='?date='+encodeURIComponent(d)+'&tech='+(techOnly?1:0)+'&top=30';
+   try{
+     const j=await (await fetch('/api/lhb/inst'+q)).json();
++    if(loadId!==swLoad) return;
+     if(!j.ok){ $('loading').style.display='none'; $('empty').style.display='block'; $('empty').textContent='❌ '+(j.msg||'失败'); return; }
+     if(j.trading===false){          // 选到周末/节假日：明确提示 + 一键跳最近交易日
+       $('loading').style.display='none'; $('board').style.display='none'; $('meta').textContent='';
+@@ -197,7 +330,8 @@
+     $('buys').innerHTML = j.buys.length ? j.buys.map(f=>rowHtml(f,'up')).join('') : '<tr><td colspan="5" class="neu2">当日无机构净买'+(techOnly?'的科技股':'')+'</td></tr>';
+     $('sells').innerHTML= j.sells.length? j.sells.map(f=>rowHtml(f,'down')).join('') : '<tr><td colspan="5" class="neu2">当日无机构净卖'+(techOnly?'的科技股':'')+'</td></tr>';
+     $('loading').style.display='none'; $('board').style.display='flex';
+-  }catch(e){ $('loading').style.display='none'; $('empty').style.display='block'; $('empty').textContent='❌ '+e; }
++    try { swPanel.show(j); } catch(e) { swPanel.reset(); }
++  }catch(e){ if(loadId!==swLoad)return; $('loading').style.display='none'; $('empty').style.display='block'; $('empty').textContent='❌ '+e; }
+ }
+
+ $('techToggle').onclick=()=>{ techOnly=!techOnly; $('techToggle').classList.toggle('on',techOnly); load(); };
