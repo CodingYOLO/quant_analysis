@@ -1,0 +1,405 @@
+{# Personal /realtime only. Use the existing response and keep unrelated modules independent. #}
+<section id="intradayDesk" aria-label="盘中观察">
+  <div class="dk-line dk-head">
+    <h2>盘中观察</h2>
+    <span id="dkStamp" role="status">正在核对全推样本</span>
+    <button id="dkToggle" aria-controls="dkBody" aria-expanded="true" hidden>收起</button>
+  </div>
+  <div id="dkBody" hidden>
+    <div id="dkOverview"></div>
+    <div class="dk-panes">
+      <section>
+        <div class="dk-line">
+          <h3>板块轮动</h3>
+          <select id="dkSet" aria-label="板块范围"><option value="sector">行业</option><option value="theme">细分题材</option></select>
+          <select id="dkSort" aria-label="板块排序"><option value="breadth">5 分扩散</option><option value="fall">5 分收缩</option><option value="avg">均涨幅</option><option value="up">上涨占比</option></select>
+        </div>
+        <div id="dkHeat"></div>
+        <div id="dkCompare" class="dk-detail"></div>
+      </section>
+      <section>
+        <div class="dk-line" id="dkTabs">
+          <button data-tab="watch" aria-pressed="true">自选与持仓</button>
+          <button data-tab="candidates" aria-pressed="false">回踩</button>
+          <button data-tab="shortlist" aria-pressed="false">尾盘</button>
+          <button data-tab="prior" aria-pressed="false">昨尾盘</button>
+          <select id="dkOrder" aria-label="自选排序"><option value="risk">风险优先</option><option value="support">距支撑</option><option value="industry">同业超额</option><option value="move">5 分变化</option></select>
+        </div>
+        <div id="dkStocks"></div>
+        <div id="dkStock" class="dk-detail"></div>
+      </section>
+    </div>
+    <div class="dk-line dk-foot"><h3>刚刚发生</h3>
+      <select id="dkMinutes" aria-label="事件时间范围"><option value="5">近 5 分</option><option value="15">近 15 分</option><option value="30">近 30 分</option><option value="0">本次连续观察</option></select>
+      <label><input type="checkbox" id="dkPersonal"> 只看自选和持仓</label>
+      <span id="dkSince"></span>
+    </div>
+    <div id="dkEvents"></div>
+    <details><summary>怎么看这些变化</summary>
+      <p>红涨绿跌。广度为上涨家数占有效样本的比例。各窗口独立比较同一批可比股票，端点变化不证明连续走强。行业用前收分类，题材可重叠。去前三均涨非正时提示集中。近 5 分均涨上升、广度下降标记为价升面窄，反向为价弱面宽。均涨走高、去前三仍正且广度增加至少 5 个百分点标为扩散。</p>
+      <p>自选、回踩和次日比较仅用采样时最近 15 秒内的个股。回踩沿用前收站上上行 MA20、RPS120 ≥ 70、日低距该线 −2% 至 +1%、现价高于该线且不超过 3%、较低点回升至少 0.5% 的规则。日低不能定位触线时间。自选连续观察两个完整 5 分钟窗口，后窗从线上实际触及并收回、采样不低于昨线 98%、成交速度低于前窗 70%，才提示缩量收回。仅作盘中观察，未确认收盘支撑。</p>
+      <p>推进效率为 5 分钟有向净位移除以采样路径总长。绝对效率达到 40% 标为单向占优，前段反向时提示转强或转弱。成交速度比达到 1.3 且绝对效率低于 15% 标为放量折返。这些阈值用于提示观察，不代表实际买卖方身份或收益概率。价差用卖一与买一之差除以中价，万分之一记 1 BP。两者均不能认定交易者身份。成交速度只比较同股累计量增量与时间。量能、触板情绪沿用原看板，样本可能与有效广度不同。历史同桶比较与线性估算分开显示。盘中资金换算待核，不参与本区判断。指数来自原独立报价，源时间未核，不参与排序。</p>
+      <p>昨尾盘按最近完整交易日归档基准至收盘涨幅由高到低，选有成交且上涨的非 ST、非退市标记股票前 12 名，同分按代码。今天无新报价或除权等原因导致昨收不匹配时保留空行，不换股。回吐比较的是价格，按已舍入的归档涨幅估算。前收档逐股来源未核。与当天下午盘中回踩池独立。</p>
+      <p>本页不另取数，轨迹与事件仅在当前标签页内存中保留。离线、换日、午休、名单或输入版本变化后重新积累。个股关键位变化即时记录，板块阶段与推进方向等需连续两次独立采样同向。只记录本页看到的变化，缺报价、掉出榜单不判定为结构失效。页面关闭后不补记，不发送手机提醒。</p>
+    </details>
+  </div>
+</section>
+<style>
+#intradayDesk{--line:#2b3448;--ink:#e4eaf5;--muted:#a1afc5;--rise:#ff8589;--fall:#55d4b3;--gold:#f4c784;--blue:#93b7ff;
+ font:13px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;
+ background:#151b28;color:var(--ink);border:1px solid var(--line);border-radius:15px;overflow:hidden;margin:0 0 18px;scroll-margin-top:60px}
+#intradayDesk [hidden]{display:none!important}
+#intradayDesk h2,#intradayDesk h3{margin:0;font-size:15px;color:var(--ink);font-weight:650}
+#intradayDesk h2{font-size:17px}
+#intradayDesk .dk-line{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#intradayDesk .dk-head{padding:12px 17px;background:linear-gradient(105deg,#202f49,#151b28);gap:12px}
+#intradayDesk .dk-head h2:before{content:'';display:inline-block;width:4px;height:15px;background:#7ba6ff;border-radius:4px;margin-right:9px;vertical-align:-1px}
+#intradayDesk button,#intradayDesk select{font:inherit;color:#c8d5ea;cursor:pointer;background:#101725;border:1px solid #34405a;border-radius:6px;padding:3px 8px;min-height:28px}
+#intradayDesk button:hover,#intradayDesk button[aria-pressed=true]{color:#eef5ff;background:#263f69;border-color:#4568a9}
+#intradayDesk button:focus-visible,#intradayDesk select:focus-visible{outline:2px solid var(--blue)}
+#intradayDesk small,#dkSince,#dkStamp,#intradayDesk summary{color:var(--muted);font-size:12px}
+#dkStamp{flex:1;min-width:160px}
+#intradayDesk .dk-pos{color:var(--rise)}#intradayDesk .dk-neg{color:var(--fall)}#intradayDesk .dk-warn{color:var(--gold)}
+#dkOverview{padding:12px 16px;border-bottom:1px solid var(--line)}
+.dk-kpis{display:grid;grid-template-columns:1.42fr 1fr 1.1fr 1fr;gap:14px}
+.dk-kpis>div+div{border-left:1px solid var(--line);padding-left:16px}
+.dk-kpis b{font-size:23px;font-weight:600;display:block;letter-spacing:-.4px}
+.dk-bar{display:flex;height:5px;gap:1px;border-radius:4px;overflow:hidden;margin:4px 0}
+.dk-panes{display:grid;grid-template-columns:1fr 1fr}
+.dk-panes>section{min-width:0;padding:14px 16px}
+.dk-panes>section+section{border-left:1px solid var(--line)}
+.dk-panes .dk-line{margin-bottom:8px}#intradayDesk .dk-detail .dk-line{margin-top:4px;margin-bottom:4px}
+.dk-panes select:first-of-type{margin-left:auto}
+#intradayDesk .dk-grid{display:grid;grid-template-columns:1.66fr 1fr repeat(3,1fr);width:100%;gap:4px;align-items:center;text-align:right;background:none;border:0;padding:3px 0;border-radius:4px;min-height:31px}
+#intradayDesk .dk-grid.dk-row{grid-template-columns:1.4fr .9fr 1fr 1.1fr 1.55fr}
+#intradayDesk .dk-grid>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#intradayDesk .dk-grid>span:first-child{text-align:left;padding-left:3px}
+#intradayDesk .dk-grid .dk-cell{padding:3px 5px;border-radius:4px}
+#intradayDesk button.dk-grid:hover,#intradayDesk button.dk-grid[aria-pressed=true]{background:#233452;box-shadow:inset 2px 0 var(--blue)}
+#intradayDesk .dk-label{color:var(--muted);font-size:12px}
+.dk-list{max-height:222px;overflow:auto;scrollbar-width:thin;scrollbar-color:#465571 transparent}
+.dk-detail{background:#101622;margin-top:8px;border-radius:7px;padding:9px 11px;min-height:76px;overflow-wrap:anywhere}
+#intradayDesk a{color:var(--blue);text-decoration:none}
+#intradayDesk .dk-foot{padding:11px 16px 4px;border-top:1px solid var(--line)}
+#dkEvents{margin:3px 16px 12px;max-height:130px;overflow:auto}
+#dkEvents time{color:var(--blue);margin-right:10px}
+#intradayDesk details{padding:9px 16px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+#intradayDesk summary{cursor:pointer}
+#intradayDesk details p{margin-top:7px}
+.dk-chart{display:block;width:100%;height:38px;margin-top:5px}
+@media(max-width:950px){
+ .dk-panes{grid-template-columns:1fr}.dk-panes>section+section{border:0;border-top:1px solid var(--line)}
+ .dk-kpis{grid-template-columns:1fr 1fr}.dk-kpis>div:nth-child(3){border:0;padding:0}
+}
+@media(max-width:560px){
+ #intradayDesk{margin-inline:-9px;font-size:12px}
+ #intradayDesk .dk-head,#dkOverview,.dk-panes>section{padding:10px}
+ .dk-kpis{gap:8px}.dk-kpis b{font-size:20px}
+ .dk-kpis>div+div{padding-left:8px}
+ #intradayDesk .dk-grid{gap:2px}#intradayDesk .dk-grid .dk-cell{padding:4px 2px}
+ #intradayDesk .dk-grid.dk-row{grid-template-columns:1.32fr .92fr 1fr 1.08fr 1.38fr}
+ #intradayDesk .dk-line{gap:5px}
+ #intradayDesk button,#intradayDesk select{min-height:32px;padding-inline:5px}
+ #intradayDesk .dk-grid.dk-row>span:last-child{white-space:normal}
+}
+</style>
+{% include "_desk_state.html" %}
+<script>
+(()=>{
+  const engine=window.makeDesk(), $=id=>document.getElementById('dk'+id);
+  const num=Number.isFinite, txt=(n,d=2,u='',signed=false)=>!num(n)?'—':(signed&&n>0?'+':'')+n.toFixed(d)+u;
+  const pct=n=>txt(n,2,'%',true), pp=n=>txt(n,1,'',true);
+  const tone=n=>n>0?'dk-pos':n<0?'dk-neg':'';
+  const delta=(price,base)=>num(price)&&base>0 ? 100*(price/base-1):null;
+  const by=(f,desc=true)=>(a,b)=>{
+    const x=f(a),y=f(b);
+    return num(x)&&num(y)?(desc?y-x:x-y):num(x)?-1:num(y)?1:0;
+  };
+  function add(el,tag,text='',cls=''){
+    const c=document.createElement(tag);c.textContent=text;c.className=cls;el.append(c);return c;
+  }
+  function spark(el,points,label,color){
+    if(points.length<2 || points.some(p=>!num(p[1])))return;
+    const lo=Math.min(...points.map(p=>p[1])),hi=Math.max(...points.map(p=>p[1]));
+    const left=points[0][0],dt=points.at(-1)[0]-left;
+    if(dt<=0)return;
+    const make=t=>document.createElementNS('http://www.w3.org/2000/svg',t);
+    const svg=make('svg'),poly=make('polyline'),title=make('title');
+    svg.setAttribute('class','dk-chart');svg.setAttribute('viewBox','0 0 200 40');
+    svg.setAttribute('preserveAspectRatio','none');svg.setAttribute('role','img');
+    title.textContent=label+' · '+engine.clock(left)+'–'+engine.clock(left+dt)+' · '+txt(lo)+' 至 '+txt(hi);
+    svg.setAttribute('aria-label',title.textContent);
+    poly.setAttribute('points',points.map(([t,y])=>[(t-left)/dt*200,hi===lo?20:37-34*(y-lo)/(hi-lo)].join(',')).join(' '));
+    poly.setAttribute('stroke',color);poly.setAttribute('stroke-width','1.8');
+    poly.setAttribute('fill','none');poly.setAttribute('vector-effect','non-scaling-stroke');
+    svg.append(title,poly);el.append(svg);
+    const legend=add(el,'small','');
+    const unit=label.includes('元）')?(label.includes('亿')?' 亿':' 元'):'%';
+    const dot=make('circle');dot.setAttribute('r','2.4');dot.setAttribute('fill',color);svg.append(dot);
+    let pos=points.length-1;
+    const peek=i=>{
+      pos=Math.max(0,Math.min(points.length-1,i));
+      const [t,n]=points[pos];
+      dot.setAttribute('cx',Math.max(2,Math.min(198,(t-left)/dt*200)));
+      dot.setAttribute('cy',hi===lo?20:37-34*(n-lo)/(hi-lo));
+      legend.textContent=engine.clock(t)+' · '+txt(n,2,unit)+
+        (label.includes('占比')?' · '+(traceCount(t)||'—')+' 家':'');
+    };
+    const traceCount=t=>last.trace.find(p=>p.at===t)?.n;
+    const restore=()=>{
+      legend.textContent=engine.clock(left)+'–'+engine.clock(left+dt)+' · '+txt(lo)+'–'+txt(hi,2,unit);
+      dot.setAttribute('visibility','hidden');
+    };
+    const select=i=>{dot.setAttribute('visibility','visible');peek(i);};
+    svg.setAttribute('tabindex','0');svg.style.cursor='crosshair';
+    svg.onpointermove=svg.onpointerdown=e=>{
+      const rect=svg.getBoundingClientRect(),t=left+(e.clientX-rect.left)/rect.width*dt;
+      select(points.reduce((best,p,i)=>Math.abs(p[0]-t)<Math.abs(points[best][0]-t)?i:best,0));
+    };
+    svg.onpointerleave=e=>{if(e.pointerType!=='touch')restore();};
+    svg.onfocus=()=>select(pos);svg.onblur=restore;
+    svg.onkeydown=e=>{
+      if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();select(pos+(e.key==='ArrowRight'?1:-1));}
+    };
+    restore();
+  }
+  let last=null, tab='watch', picked='', sel='', pin='', collapsed=false, autoTail=false;
+  function overview(){
+    const {m,market,d,amount,trace,v}=last;
+    const box=$('Overview');box.replaceChildren();
+    const grid=add(box,'div','','dk-kpis');
+    function block(label,value,cls,desc){
+      const el=add(grid,'div');add(el,'small',label);add(el,'b',value,cls);add(el,'small',desc);return el;
+    }
+    const ratio=engine.rates(m), net=m.up-m.down;
+    const a=block('上涨占比  ·  '+market,txt(ratio,1,'%'),tone(ratio-50),
+      '涨 '+m.up+'　平 '+m.flat+'　跌 '+m.down);
+    const bar=add(a,'div','','dk-bar');
+    for(const [count,col] of [[m.up,'var(--rise)'],[m.flat,'#8390a8'],[m.down,'var(--fall)']]){
+      if(count>0){const x=add(bar,'i');x.style.flex=String(count);x.style.background=col;}
+    }
+    add(a,'small','净上涨 '+txt(net,0,' 家',true)+' · 样本 '+m.n+'/'+(m.snapshot??'—'));
+    const b=block('涨幅中位数',pct(m.median),tone(m.median),'等权均涨 '+pct(m.avg));
+    const w=m.windows||{};
+    add(b,'div','5 分广度 '+pp(w['5']?.breadth)+' 个百分点',tone(w['5']?.breadth));
+    add(b,'small','15 / 30 分　'+pp(w['15']?.breadth)+' / '+pp(w['30']?.breadth));
+    const mv=d.market_volume;
+    const c=block('原看板累计成交额',txt(amount,0,' 亿'),'',
+      amount!==null ? (num(mv.vol_ratio)?(mv.approx?'线性估算 ':'历史同桶 ')+txt(mv.vol_ratio,2,' 倍'):'缺历史对照'):'缺同段数据');
+    const s=last.summaryOK?d.sentiment:null;
+    add(c,'div',s?.touched ? '触板回落 '+txt(s.bao_rate,1,'%'):'触板数据不足');
+    add(c,'small',s?.touched ? '短线情绪 · '+(s.state||'—'):'成交额取自原量能模块');
+    const plot=add(grid,'div');
+    const toggle=add(plot,'button',plotAmount?'成交额走势 ↔':'广度走势 ↔');
+    toggle.title='切换广度与累计成交额'; toggle.onclick=()=>{plotAmount=!plotAmount;overview();};
+    // Never draw through an invalid amount or a backwards cumulative print.
+    const cut=plotAmount?trace.findLastIndex((t,i)=>!num(t.amount)||i>0&&num(trace[i-1].amount)&&t.amount<trace[i-1].amount):-1;
+    const raw=trace.slice(cut<0?0:cut+Number(!num(trace[cut].amount))).map(t=>[t.at,plotAmount?t.amount:t.rate]);
+    if(raw.length<2 || raw.some(p=>!num(p[1]))) add(plot,'div','等待连续观测','dk-label');
+    else spark(plot,raw,plotAmount?'看板成交额（亿元）':'有效样本上涨占比（%）','#91b4ff');
+    const strip=add(box,'div','','dk-line');strip.style.marginTop='7px';
+    add(strip,'small','独立指数快照 · 源时刻未核');
+    for(const q of (d.indices||[]).slice(0,5)){
+      if(num(q.price)&&q.price>0&&num(q.pct_chg))add(strip,'span',q.name+' '+pct(q.pct_chg),tone(q.pct_chg));
+    }
+    if(last.summaryOK)add(strip,'small','量能与情绪 '+d.as_of);
+    if(m.avg>0&&m.median<0) add(strip,'span','均涨为正，中位数为负','dk-warn');
+    if(!last.adequate) add(strip,'span','样本覆盖待核，限已见样本','dk-warn');
+    add(strip,'small','L1 有效报价最老 '+Math.ceil(v.stamp-v.oldest)+' 秒');
+  }
+  let plotAmount=false;
+  function gridBox(id,cols,kind){
+    const el=$(id), y=el.querySelector('.dk-list')?.scrollTop||0;
+    const focus=el.contains(document.activeElement)?document.activeElement.dataset.id:null;
+    el.replaceChildren();
+    const head=add(el,'div','','dk-grid dk-label '+kind);
+    for(const col of cols)add(head,'span',col);
+    const list=add(el,'div','','dk-list');
+    return {list,finish(){
+      list.scrollTop=y;
+      if(focus)Array.from(list.children).find(c=>c.dataset.id===focus)?.focus({preventScroll:true});
+    }};
+  }
+  function choose(list,id,is,label,fn,kind=''){
+    const btn=add(list,'button','','dk-grid '+kind);btn.dataset.id=id;
+    btn.setAttribute('aria-pressed',String(is));btn.onclick=fn;
+    add(btn,'span',label);btn.title=label;return btn;
+  }
+  function rotation(){
+    const v=last.v, theme=$('Set').value==='theme', sort=$('Sort').value;
+    const rows=[...(theme?v.rows:v.sectors)];
+    const score=r=>sort==='avg'?r.avg:sort==='up'?engine.rates(r):r.windows?.['5']?.breadth;
+    rows.sort(by(score,sort!=='fall'));
+    const name=r=>r.name||r.theme, chosen=rows.find(r=>name(r)===sel)||rows[0];
+    const {list,finish}=gridBox('Heat',[theme?'题材':'行业','上涨比','5 分','15 分','30 分'],'');
+    for(const r of rows){
+      const b=choose(list,name(r),r===chosen,name(r),()=>{sel=name(r);rotation();});
+      add(b,'span',txt(engine.rates(r),0,'%'));
+      for(const m of ['5','15','30']){
+        const w=r.windows?.[m], val=w?.breadth;
+        const c=add(b,'span',pp(val),'dk-cell '+tone(val));
+        if(num(val)){
+          c.style.background='rgba('+(val>0?'249,92,106':val<0?'40,190,155':'130,144,168')+','+(.07+Math.min(Math.abs(val)/60,.29))+')';
+          c.title=w.n+' 家 · '+w.seconds+' 秒 · 广度变化（百分点）';
+        }
+      }
+    }
+    finish();
+    const el=$('Compare');el.replaceChildren();
+    if(!chosen){add(el,'span',theme&&v.price_only?v.reason:'暂缺合格映射或覆盖不足');return;}
+    const r=chosen;
+    add(el,'b',name(r)+'　'+engine.phase(r)+'　'+r.up+'/'+r.n+' 家上涨');
+    add(el,'div','均涨 '+pct(r.avg)+'　中位 '+pct(r.median)+'　去前三 '+pct(r.rest));
+    add(el,'small','5 分均涨变化 '+pp(r.windows?.['5']?.change)+' 个百分点 · 有效 '+r.n+'/'+r.mapped);
+    add(el,'div',rows.length+(theme?' 个入围题材':' 个有效行业')+' · 热力色块为广度变化（百分点）','dk-label');
+    const w=r.windows?.['5'];
+    if(w)add(el,'small','可比 '+w.n+' 家 · 间隔 '+w.seconds+' 秒');
+    if(!theme){
+      const mine=last.watch.filter(s=>s.sector===name(r));
+      if(mine.length){
+        const line=add(el,'div','','dk-line');add(line,'small','同业自选');
+        for(const x of mine) add(line,'button',x.name+' '+pct(x.pct)).onclick=()=>{
+          picked=x.code;tab='watch';autoTail=true;stocks();
+          $('Stock').scrollIntoView({block:'nearest'});
+        };
+      }
+    }
+  }
+  function stocks(){
+    const v=last.v, mine=tab==='watch', tail=tab==='shortlist';
+    const prior=tab==='prior', rows=[...last[tab]];
+    const pref=$('Order').value;
+    const priority=pref==='risk'?(a,b)=>a.risk-b.risk||Number(b.held)-Number(a.held):
+      pref==='support'?by(r=>r.support?Math.abs(delta(r.price,r.support)):null,false):
+        by(r=>pref==='industry'?r.relative:r.moves?.['5']);
+    if(mine)rows.sort((a,b)=>Number(b.code===pin)-Number(a.code===pin)||priority(a,b));
+    $('Order').hidden=!mine;
+    for(const b of $('Tabs').querySelectorAll('button')){
+      b.setAttribute('aria-pressed',String(b.dataset.tab===tab));
+      if(b.dataset.tab==='shortlist') b.textContent='尾盘'+(last.tail?' '+last.shortlist.length:'');
+    }
+    const active=rows.find(r=>r.code===picked)||rows[0];
+    const {list,finish}=gridBox('Stocks',['股票','现价','涨幅',mine?'行业差':prior?'昨尾涨':'距昨线','观察状态'],'dk-row');
+    for(const r of rows){
+      const title=(mine&&r.code===pin?'★ ':'')+r.name;
+      const b=choose(list,r.code,r===active,title,()=>{picked=r.code;stocks();},'dk-row');
+      add(b,'span',txt(r.price));add(b,'span',pct(r.pct),tone(r.pct));
+      const gap=mine?r.relative:prior?r.tail_pct:delta(r.price,r.ma);
+      add(b,'span',mine?pp(gap):pct(gap),tone(gap));
+      add(b,'span',r.state,r.risk===0?'dk-warn':'');
+    }
+    finish();
+    const el=$('Stock');el.replaceChildren();
+    if(prior){
+      const pool=v.desk?.prior;
+      if(!pool){add(el,'div','上一交易日尾盘归档或覆盖未通过核对，暂停次日比较');return;}
+      const paired=rows.filter(r=>num(r.pct));
+      add(el,'small',pool.day+' '+pool.start+'–'+pool.end+' · 合格 '+pool.n+'/'+pool.total+
+        ' 家 · 尾盘上涨 '+pool.positives+' 家 · 取前 12');
+      add(el,'div','今天可比 '+paired.length+'/'+rows.length+' 家，继续上涨 '+paired.filter(r=>r.pct>0).length+
+        ' 家 · 独立收盘归档，回吐指价格','dk-label');
+    }else if(!mine){
+      const pool=v.desk;
+      add(el,'small',pool?'近 15 秒 '+pool.recent+' 家 · 前收对齐 '+pool.aligned+' 家 · 回踩 '+pool.total+' 家 · 取 RPS 前 12':'回踩样本未通过核验');
+      if(tail && !last.adequate) add(el,'div','快照覆盖不足，暂停尾盘筛选','dk-warn');
+      if(tail) add(el,'div','14:30 起在前 12 内观察同业超额为正、5/15 分均未走弱、行业多数上涨且去前三仍涨。','dk-label');
+    }
+    if(!active){
+      add(el,'div',mine?'暂无自选，或个人快照未就绪':tail&&!last.tail?'尚未进入尾盘':'当前范围暂无符合项或证据不足');
+      return;
+    }
+    const r=active;
+    const title=add(el,'div','','dk-line');
+    const link=add(title,'a',r.name+' '+r.code);link.href='/stock?code='+encodeURIComponent(r.code);
+    if(mine){
+      add(title,'small',r.held?'持仓':'自选');
+      add(title,'button',pin===r.code?'取消置顶':'置顶').onclick=()=>{
+        pin=pin===r.code?'':r.code;picked=r.code;stocks();$('Stocks').querySelector('.dk-list').scrollTop=0;
+      };
+    }
+    if(prior){
+      add(el,'div','昨收 '+txt(r.base)+' 元 · 昨尾盘 '+pct(r.tail_pct)+' · 今日 '+pct(r.pct)+
+        (num(r.ts)?' · '+engine.clock(r.ts):' · '+r.state));
+      return;
+    }
+    if(!num(r.price)){add(el,'div','超出 A 股范围或缺最近 15 秒全推报价，已暂停判断');return;}
+    add(title,'small',engine.clock(r.ts));
+    if(r.sector && v.sectors.some(s=>s.name===r.sector)){
+      add(title,'button',r.sector+' ↗').onclick=()=>{
+        $('Set').value='sector';sel=r.sector;rotation();
+        $('Compare').scrollIntoView({block:'nearest'});
+      };
+    }else add(title,'small',r.sector||'缺行业');
+    add(el,'div','昨 MA20 '+txt(r.ma)+'　RPS120 '+txt(r.rps,1)+'　日低 '+txt(r.low));
+    add(el,'div','5 / 15 / 30 分涨幅变化　'+['5','15','30'].map(k=>pp(r.moves[k])).join(' / ')+' 个百分点');
+    if(mine){
+      const level=k=>num(r[k])?txt(r[k])+'（'+pct(delta(r.price,r[k]))+'）':'—';
+      add(el,'div','前支撑 '+level('support')+'　前压力 '+level('resistance'));
+      if(r.risk===0)add(el,'div',r.state==='失守前支撑'?'已低于前支撑，观察能否重新站回':
+        (num(r.support)&&r.price>=r.support?'已低于昨 MA20，仍守住前支撑':'已低于昨 MA20，等待站回'),'dk-warn');
+      else if(r.rejected)add(el,'div','近 5 分采样曾触及前压力，当前已回落至其下','dk-warn');
+      else if(r.reclaim)add(el,'div',r.reclaim+' · 跌回昨 MA20 下方撤销','dk-warn');
+      add(el,'div','5 分推进效率 '+pct(r.eff)+'　成交速度比 '+txt(r.volumeRate,2,'×'));
+      add(el,'div',(r.bias||'等候两个连续 5 分钟窗口')+' · 全推量比 '+txt(r.vr,2,'×'),'dk-label');
+      add(el,'small','买卖价差 '+txt(r.spread_bp,1,' BP')+' · 5 分变化 '+txt(r.spreadChange,1,' BP',true)+' · 行业差为百分点');
+      const tape=last.tapes.get(r.code)||[];
+      if(tape.length>=2) spark(el,tape.map(x=>[x.ts,x.price]),'本页价格采样（元）','#f0c780');
+    }else{
+      add(el,'div','行业差 '+pp(r.relative)+' 个百分点 · 跌回昨线下方则撤销回踩观察','dk-label');
+      add(el,'small','仅凭日低筛选，未验证缩量。名单变化不代表条件失效。');
+    }
+  }
+  function events(){
+    const since=last.started;
+    const size=Number($('Minutes').value);
+    const rows=last.events.filter(e=>(!$('Personal').checked||e.personal)&&(size===0||last.at-e.at<=60*size));
+    $('Since').textContent=engine.clock(since)+' 起 · 本页内存最近 120 条 · '+rows.length+' 条变化';
+    const el=$('Events');el.replaceChildren();
+    if(!rows.length)add(el,'small','暂无状态变化 · 首次看到的状态只作起点');
+    for(const r of rows){
+      const line=add(el,'div');add(line,'time',engine.clock(r.at));
+      add(line,'span',r.title+'　'+r.from+' → '+r.to,r.personal?'dk-warn':'');
+    }
+  }
+  function draw(){
+    $('Body').hidden=!last||collapsed;
+    if(!last||collapsed)return;
+    overview();rotation();stocks();events();
+  }
+  function pause(reason){
+    engine.reset();last=null;pin='';sel='';picked='';autoTail=false;
+    $('Stamp').textContent=reason;$('Body').hidden=true;$('Toggle').hidden=true;
+    for(const key of ['Overview','Heat','Compare','Stocks','Stock','Events','Since']) $(key).replaceChildren();
+  }
+  $('Toggle').onclick=()=>{
+    collapsed=!collapsed;$('Toggle').textContent=collapsed?'展开':'收起';
+    $('Toggle').setAttribute('aria-expanded',String(!collapsed));draw();
+  };
+  for(const b of $('Tabs').querySelectorAll('button'))b.onclick=()=>{
+    if(!last)return;autoTail=true;tab=b.dataset.tab;picked='';stocks();
+  };
+  for(const k of ['Set','Sort'])$(k).onchange=()=>{sel='';if(last)rotation();};
+  $('Order').onchange=()=>{picked='';if(last)stocks();};
+  $('Personal').onchange=$('Minutes').onchange=()=>{if(last)events();};
+  window.renderIntradayDesk=d=>{
+    try{
+      const view=engine.update(d,Date.now()/1000);
+      if(view.reason){pause(view.reason);return;}
+      if(view===last)return;
+      last=view;
+      if(last.tail&&!autoTail){autoTail=true;if(last.shortlist.length&&!picked&&!pin&&tab==='watch')tab='shortlist';}
+      $('Toggle').hidden=false;
+      $('Stamp').textContent=d.today+' · 北京 '+last.v.as_of+' · 前收 '+(last.v.factor_day||'待核')+
+        ' · 盘中暂态，资金留存待单位核验';
+      draw();
+    }catch(_){pause('观察面板暂不可用，原看板独立运行');}
+  };
+  function expire(){
+    if(!last)return;
+    const reason=engine.quality(last.d,Date.now()/1000);
+    if(reason)pause(reason);
+  }
+  setInterval(expire,1000);
+  document.addEventListener('visibilitychange',expire);
+})();
+</script>

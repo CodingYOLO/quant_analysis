@@ -1,0 +1,62 @@
+--- a/app/web/main.py
++++ b/app/web/main.py
+@@ -2786,5 +2786,5 @@
+         try:
+             from app.strategy.theme_focus_live import board_focus
+-            focus = await run_in_threadpool(board_focus)
++            focus = await run_in_threadpool(board_focus, board.get("watch", ()))
+         except Exception:
+             logger.debug("细分题材不可用", exc_info=True)
+--- a/app/web/templates/_realtime_content.html
++++ b/app/web/templates/_realtime_content.html
+@@ -2,5 +2,5 @@
+ <div class="rt-status" id="rtStatus"><span class="rt-dot rt-off"></span> 连接中…</div>
+
+-{% if not share_mode %}{% include "_theme_focus.html" %}{% endif %}
++{% if not share_mode %}{% include "_realtime_desk.html" %}{% include "_theme_focus.html" %}{% endif %}
+
+ <!-- 🌐 大盘指数一览 + K线(日/周/月·实时) -->
+@@ -28,5 +28,5 @@
+
+ <div class="card" id="rtRadarCard" style="display:none;border-left:3px solid #f6465d">
+-  <h2>📡 机会雷达 · 个股异动 × 板块共振<span class="rt-tag">急拉/抢筹/放量 聚合 · 板块共振=真机会(孤立信号多诱多) · 强度排序 · 描述非荐股</span></h2>
++  <h2>📡 机会雷达 · 个股异动 × 板块共振<span class="rt-tag">急拉/抢筹/放量 聚合 · 对照板块强弱，孤立异动需复核 · 强度排序 · 描述非荐股</span></h2>
+   <table><thead><tr><th>股票</th><th>涨幅</th><th>信号</th><th>板块共振</th><th>强度</th></tr></thead>
+   <tbody id="rtRadar"></tbody></table>
+@@ -111,5 +111,5 @@
+ <!-- 集合竞价(9:15-9:30) 全市场·价格+盘口口径·仅竞价时段显示 -->
+ <div class="card" id="rtAucCard" style="display:none;border:1px solid #3358e0">
+-  <h2>🔔 集合竞价 · 全市场<span class="rt-tag" id="rtAucPhase">竞价方向第一手·委比=资金承接/抛压</span></h2>
++  <h2>🔔 集合竞价 · 全市场<span class="rt-tag" id="rtAucPhase">竞价方向第一手·委比为挂单，非成交</span></h2>
+   <div id="rtAucSenti" style="font-size:15px;margin-bottom:12px"></div>
+   <div class="rt-2col">
+@@ -166,5 +166,5 @@
+
+ <div class="card" id="rtTailCard" style="display:none">
+-  <h2>🕒 尾盘异动 · 定明天<span class="rt-tag">相对14:30 · 主力抢筹(机会)/出货(风险)</span></h2>
++  <h2>🕒 尾盘异动 · 次日观察<span class="rt-tag">相对14:30 · 主动净额估算 · 单位待核</span></h2>
+   <div id="rtTail"></div>
+ </div>
+--- a/app/web/templates/_realtime_qnav.html
++++ b/app/web/templates/_realtime_qnav.html
+@@ -38,5 +38,5 @@
+ <div class="qnav-wrap">
+ <div class="qnav" role="navigation" aria-label="页面快捷跳转">
+-  {% if not share_mode %}<a class="key" href="#themeFocus">细分题材</a>{% endif %}
++  {% if not share_mode %}<a class="key" href="#intradayDesk">盘中观察</a><a class="key" href="#themeFocus">细分题材</a>{% endif %}
+   <a class="key" href="#rtRotCard">💰 资金流向</a>
+   {% if share_mode %}<a href="#rtFeedCard">📢 播报</a>{% endif %}
+--- a/app/web/templates/_realtime_script.html
++++ b/app/web/templates/_realtime_script.html
+@@ -547,4 +547,5 @@
+ }
+ function clearThemeSnapshot(){
++  window.renderIntradayDesk?.(null);
+   window.renderThemeFocus?.(null);
+   if(SHARE_MODE || !_lastBoard?.theme_focus) return;
+@@ -566,4 +567,5 @@
+     if(seq<_tickShown) return;
+     _lastBoard=d;
++    window.renderIntradayDesk?.(d);
+     window.renderThemeFocus?.(d);
+     renderStatus(d); renderIndex(d); renderMarketVol(d); renderBattle(d); renderOpenBoard(d); renderAuction(d); renderPulse(d.pulse); renderRace(d); renderBrief(d.brief); renderMainline(d.mainline_live); renderOppRadar(d.opp_radar); renderAmbush(d.ambush_live); renderPicks(d.flow_picks); renderSurgeRadar(d.surge_radar); renderFollow(d.follow_radar); renderDivRadar(d.div_radar); renderPierce(d.pierce_radar); renderBreadth(d.breadth, d.breadth_trend); renderSenti(d.sentiment); renderRotOv(d.sectors, d.sectors_out); renderSectors(d.sectors); renderThemes(d.themes);

@@ -1,6 +1,7 @@
 """Price-only Web adapter. The existing scanner is the sole writer to the in-memory tape."""
 from collections import defaultdict, deque
 from datetime import datetime
+from hashlib import sha256
 import logging
 import math
 import threading
@@ -33,7 +34,7 @@ def _versions(root, week, day):
     return tuple(result)
 
 
-def _read_maps(versions, now):
+def _read_maps(versions, now, *, allow_empty=False):
     import pyarrow as pa
     import pyarrow.parquet as pq
     from app.factors.theme_wide import _is_junk_concept
@@ -78,7 +79,7 @@ def _read_maps(versions, now):
                 groups.update(accepted)
         except (KeyError, OSError, ValueError, TypeError):
             continue
-    wire.require(groups and len(groups) <= 5000 and sum(map(len, groups.values())) <= 450000)
+    wire.require((groups or allow_empty) and len(groups) <= 5000 and sum(map(len, groups.values())) <= 450000)
     return groups, stamps
 
 
@@ -120,14 +121,15 @@ def _context(now):
     return root, now.strftime("%GW%V"), day, phase
 
 
-def _input(now, context):
+def _input(now, context, *, allow_empty=False):
     global _inputs
     root, week, day, _ = context
     versions = _versions(root, week, day)
     key = (context, versions)
     if _inputs is not None and _inputs[0] == key:
+        wire.require(allow_empty or _inputs[1])
         return _inputs
-    groups, stamps = _read_maps(versions, now)
+    groups, stamps = _read_maps(versions, now, allow_empty=allow_empty)
     factors, at = _read_factors(root, versions, now, day)
     wire.require(versions == _versions(root, week, day))
     _inputs = (key, groups, stamps, factors, at)
@@ -243,9 +245,9 @@ def calculate(args, prices, groups, factors, windows, *, page=False):
     return result
 
 
-def _build(args, page):
+def _build(args, page, desk_input=None):
     ctx = _context(datetime.now(SHANGHAI))
-    key, groups, stamps, factors, at = _input(datetime.now(SHANGHAI), ctx)
+    key, groups, stamps, factors, at = _input(datetime.now(SHANGHAI), ctx, allow_empty=page and desk_input is not None)
     now, prices, body = _sample()
     wire.require(_context(now) == ctx)
     windows = calc.intervals(_frames, now.timestamp(), key)
@@ -253,6 +255,19 @@ def _build(args, page):
     if page and result["market"]:
         total = body.get("coverage", {}).get("snapshot_a_shares")
         result["market"]["snapshot"] = total if type(total) is int and total >= len(prices) else None
+    if page and desk_input is not None:
+        try:
+            from app.strategy import intraday_desk as desk
+            codes, version, tail = desk_input
+            stable = desk.levels_at(version, ctx[2], now)
+            view = desk.project(prices, factors, windows, result, codes, stable, now.timestamp())
+            view["prior"] = desk.follow_prior(ctx[0], ctx[2], tail, prices, now.timestamp())
+            # An in-place replacement must end browser observation even when mtime is preserved.
+            tokens = [token for _, token in key[1]] + [version[1] if version else None, tail]
+            view["revision"] = sha256(repr(tokens).encode()).hexdigest()[:16]
+            result["desk"] = view
+        except Exception:
+            log.debug("个人盯盘层暂不可用", exc_info=True)
     after = datetime.now(SHANGHAI)
     wire.require(_context(after) == ctx and _versions(*ctx[:3]) == key[1]
                  and 0 <= (after-now).total_seconds() <= 5)
@@ -268,7 +283,7 @@ def research(args):
         return _build(wire.selection(args), False)
 
 
-def board_focus():
+def board_focus(watch=None):
     """Never attach to the shared TTL dict, replay files or the family board."""
     global _page
     try:
@@ -282,16 +297,28 @@ def board_focus():
             wire.require(state["freshness"] == "live" and state["source"] == "全推"
                          and state["market_state"] in _PHASES and state["trade_day_confirmed"] is True)
             ctx = _context(now)
-            if _page and _page[0] == (ctx, _versions(*ctx[:3])):
+            extra = None
+            if watch is not None:
+                try:
+                    from app.strategy import intraday_desk as desk
+                    codes = desk.scope(watch)
+                    extra = (codes, desk.levels_version(ctx[0],ctx[2]) if codes else None,
+                             desk.prior_version(ctx[0],ctx[2]))
+                except Exception:
+                    log.debug("个人盯盘输入暂不可用", exc_info=True)
+            if _page and _page[0] == ((ctx, _versions(*ctx[:3])), extra):
                 cached = _page[1]
                 if (0 <= now.timestamp()-cached["stamp"] < 8 and now.timestamp()-cached["newest"] <= 15
                         and now.timestamp()-cached["oldest"] <= 300):
                     return cached
-            body = _build(wire.selection({}), True)
+            body = _build(wire.selection({}), True, extra)
             stamp = body["sample_at_epoch"]
             result = dict(body["focus"], available=True, stamp=stamp,
                           as_of=datetime.fromtimestamp(stamp, SHANGHAI).strftime("%H:%M:%S"))
-            _page = (_inputs[0], result)
+            if not result["total"]:
+                # The old theme widget must not interpret missing membership as an empty ranking.
+                result.update(available=False, price_only=True, reason="本周题材成分未核实，暂停题材排名")
+            _page = ((_inputs[0], extra), result)
             return result
     except Exception:
         _page = None

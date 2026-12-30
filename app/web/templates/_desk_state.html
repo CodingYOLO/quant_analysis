@@ -1,0 +1,170 @@
+<script>
+/* Personal view only. All traces die with this tab. No storage, transport or alerts. */
+window.makeDesk = function(){
+  const finite = Number.isFinite;
+  const dayTime = epoch => new Date((epoch + 8*3600)*1000).toISOString();
+  const clock = epoch => dayTime(epoch).slice(11,19);
+  const day = epoch => dayTime(epoch).slice(0,10).replaceAll('-','');
+  const part = epoch => {
+    const t = clock(epoch);
+    return t >= '09:30' && t < '11:30' ? 'am' : t >= '13:00' && t < '14:57' ? 'pm' : '';
+  };
+  const rates = row => 100 * row.up / row.n;
+  function phase(row){
+    const w = row.windows?.['5'];
+    if(row.avg > 0 && finite(row.rest) && row.rest <= 0) return '前三集中';
+    if(w && w.change > 0 && w.breadth < 0) return '价升面窄';
+    if(w && w.change < 0 && w.breadth > 0) return '价弱面宽';
+    if(row.avg > 0 && row.up*2 < row.n) return '少数上涨';
+    if(!w) return '待积累';
+    if(w.breadth >= 5 && w.change > 0 && row.rest > 0) return '扩散';
+    if(w.breadth <= -5 && w.change < 0) return '收缩';
+    return '观察';
+  }
+  function quality(d, now){
+    if(!d?.ok) return '行情读取中断，暂停判断';
+    if(d._replay_date) return '收盘回放 · 不生成盘中观察信号';
+    if(d.lunch) return '午间休市 · 午后重新积累';
+    if(d.session!=='continuous') return '连续交易时段开启 · 竞价和收盘沿用原看板';
+    if(!d.live || d.status?.live!==true || !d.status.running || d.status.source!=='全推')
+      return '全推不可用或正在补价，暂停判断';
+    const v=d.theme_focus, m=v?.market;
+    if(!v?.available && v?.price_only!==true) return v?.reason || '等待已核验的市场样本';
+    if(!finite(now)||!finite(v.stamp)||!finite(v.newest)||!finite(v.oldest)||now<v.stamp-2||
+       now-v.stamp>15||now-v.newest>15||now-v.oldest>300||v.newest>v.stamp||
+       v.oldest>v.newest || !part(now)||part(now)!==part(v.stamp)||day(now)!==d.today||
+       day(v.stamp)!==d.today) return '样本过期、时钟或时段不一致，暂停判断';
+    if(!m || ![m.up,m.down,m.flat,m.n].every(x=>Number.isInteger(x)&&x>=0) ||
+       m.n<5 || m.up+m.down+m.flat!==m.n || !finite(m.avg) || !finite(m.median)) return '市场样本不完整';
+    return '';
+  }
+  function pressure(row){
+    const p = row.price;
+    return row.support && p < row.support || row.ma && p < row.ma ? 0 :
+           row.resistance && p >= .99*row.resistance ? 1 :
+           row.state.startsWith('接近') || row.state.includes('触线') ? 2 : 3;
+  }
+  // Non-overlapping intervals with a shared boundary, measured on quote timestamps.
+  // Price efficiency is signed net movement / total sampled path, not order flow.
+  function metrics(samples, row){
+    const last=samples.at(-1);
+    const i=samples.findLastIndex(s=>s.ts<=last.ts-300);
+    if(i<0 || last.ts-samples[i].ts>325) return {};
+    let path=0;
+    for(let k=i+1;k<samples.length;k++) path+=Math.abs(samples[k].price-samples[k-1].price);
+    const a=samples[i], dt=last.ts-a.ts, vol=last.volume-a.volume;
+    const out={seconds:dt,eff:path>0 && vol>0 ? (last.price-a.price)/path*100:null,
+               spreadChange:finite(last.spread)&&finite(a.spread)?last.spread-a.spread:null};
+    const r=row.resistance;
+    if(finite(r) && r>0 && vol>0 && last.price<r && samples.slice(i,-1).some(s=>s.price>=r))
+      out.rejected=true;
+    const j=samples.findLastIndex(s=>s.ts<=a.ts-300);
+    if(j<0 || a.ts-samples[j].ts>325 || vol<=0) return out;
+    const b=samples[j], before=a.volume-b.volume;
+    if(before<=0) return out;
+    out.volumeRate=vol/dt/(before/(a.ts-b.ts));
+    const prior=a.price-b.price, latest=last.price-a.price;
+    // Price/volume evidence only. Never classify orders or use unverified money units.
+    if(finite(out.eff)){
+      if(out.eff>=40)out.bias=prior<0?'下行转强':'上行占优';
+      else if(out.eff<=-40)out.bias=prior>0?'上行转弱':'下行占优';
+      else if(out.volumeRate>=1.3 && Math.abs(out.eff)<15)out.bias='放量折返';
+      else if(latest<0 && out.volumeRate<.7)out.bias='缩量回落';
+      else out.bias='双向拉锯';
+    }
+    const ma=row.ma;
+    if(!finite(ma) || ma<=0) return out;
+    const lows=samples.slice(i+1,-1).map(s=>s.price);
+    const trough=Math.min(...lows);
+    if(a.price>ma && trough<=ma && last.price>ma){
+      out.reclaim = trough<.98*ma ? '深穿后收回' :
+        out.volumeRate<.7 ? '缩量收回昨线' : '触线收回';
+    }
+    return out;
+  }
+  let stamp=0, started=0, key='', last=null, active=new Map();
+  const tapes=new Map(), pending=new Map(), events=[], trace=[];
+  function reset(){
+    stamp=0; started=0; key=''; last=null; tapes.clear(); active.clear(); pending.clear(); events.length=0; trace.length=0;
+  }
+  function mark(id,title,state,observed,at){
+    observed.set(id,state);
+    if(!active.has(id)||active.get(id)===state){pending.delete(id);return;}
+    // Require a second distinct frame for noisy phase changes. Price alerts are immediate.
+    if(!id.startsWith('w:') && !id.startsWith('r:') && pending.get(id)!==state){
+      pending.set(id,state);observed.set(id,active.get(id));return;
+    }
+    pending.delete(id);
+    events.unshift({at,title,from:active.get(id),to:state,personal:id.startsWith('w:')||id.startsWith('p:')});
+    if(events.length>120) events.pop();
+  }
+  function update(d,now){
+    const reason=quality(d,now);
+    if(reason){reset();return {reason};}
+    const v=d.theme_focus, m=v.market, extra=v.desk||{}, at=v.stamp;
+    const byCode=new Map();
+    for(const s of d.watch||[]){
+      if(!s?.ts_code || (byCode.has(s.ts_code)&&!s.is_holding)) continue;
+      byCode.set(s.ts_code,s);
+    }
+    const version=JSON.stringify([d.today,part(at),v.factor_at,v.maps,extra.revision,
+                                 Array.from(byCode,([c,s])=>[c,!!s.is_holding]).sort()]);
+    if(version!==key || at<stamp || at-stamp>25) reset();
+    if(at===stamp && last) return last;
+    if(!started)started=at;
+    const observed=new Map(), watch=[];
+    const adequate=finite(m.snapshot)&&m.snapshot>=m.n&&m.n>=.7*m.snapshot;
+    const market=adequate ? phase(m) : '覆盖待核';
+    if(adequate) mark('market','市场',market,observed,at);
+    for(const s of v.sectors || []) mark('s:'+s.name,s.name,phase(s),observed,at);
+    for(const r of v.rows || []) mark('t:'+r.theme,'题材 · '+r.theme,phase(r),observed,at);
+    for(const [code,s] of byCode){
+      const base={code,name:s.name||code,held:!!s.is_holding};
+      const r=extra.watch?.[code];
+      if(!r || !finite(r.ts)||r.ts>at||at-r.ts>15 || !finite(r.volume)||r.volume<=0||
+          !finite(r.price)||r.price<=0 || !finite(r.pct)){
+        tapes.delete(code);
+        watch.push({...base,state:'无新报价',risk:4});continue;
+      }
+      const tape=tapes.get(code)||[], prev=tape.at(-1);
+      if(prev && (r.ts<prev.ts || r.ts-prev.ts>25 || r.volume<prev.volume ||
+         (r.ts===prev.ts && (r.volume!==prev.volume || r.price!==prev.price)))){
+        tape.length=0;
+        active.delete('w:'+code);active.delete('p:'+code);
+      }
+      if(!tape.length || r.ts>tape.at(-1).ts)
+        tape.push({ts:r.ts,price:r.price,volume:r.volume,spread:r.spread_bp});
+      while(tape.length && (tape[0].ts<r.ts-660 || tape.length>128)) tape.shift();
+      tapes.set(code,tape);
+      const info=metrics(tape,r);
+      const state=pressure(r)===0 ? r.state : info.rejected ? '冲压回落' :
+        pressure(r)===1 ? r.state : (info.reclaim || r.state);
+      watch.push({...base,...r,...info,state,risk:info.rejected?Math.min(1,pressure(r)):pressure(r)});
+      mark('w:'+code,base.name,state,observed,at);
+      if(info.bias) mark('p:'+code,base.name,info.bias,observed,at);
+    }
+    const candidates=extra.candidates||[];
+    for(const r of candidates) mark('r:'+r.code,r.name,r.state,observed,at);
+    // A stock dropping out of a truncated list is not a failed trade.
+    const prior=extra.prior?.rows || [];
+    for(const r of prior)if(finite(r.pct))mark('y:'+r.code,'昨尾盘 · '+r.name,r.state,observed,at);
+    for(const id of pending.keys())if(!observed.has(id))pending.delete(id);
+    const summaryTime=d.as_of;
+    const origin=typeof summaryTime==='string' && /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(summaryTime)
+      ?Date.parse(dayTime(at).slice(0,10)+'T'+summaryTime+'+08:00')/1000:null;
+    const summaryOK=finite(origin)&&part(origin)===part(at)&&Math.abs(at-origin)<=15&&now-origin<=15&&origin<=now+2;
+    const volume=summaryOK?d.market_volume:null;
+    const amount=volume?.live && finite(volume.today_yi)&&volume.today_yi>0 ? volume.today_yi:null;
+    trace.push({at,rate:rates(m),n:m.n,amount});
+    if(trace.length>240) trace.shift();
+    const tail=clock(at)>='14:30';
+    const shortlist=tail && adequate ? candidates.filter(r=>r.relative>0 && r.moves?.['15']>=0 &&
+      r.moves?.['5']>=0 && r.low>=.98*r.ma && r.price>r.ma &&
+      v.sectors.some(s=>s.name===r.sector && s.up*2>s.n && s.rest>0)) : [];
+    stamp=at; key=version; active=observed;
+    last={started,d,v,m,market,adequate,amount,summaryOK,watch,candidates,tail,prior,shortlist,at,events,trace,tapes};
+    return last;
+  }
+  return {update,reset,quality,phase,clock,metrics,rates};
+};
+</script>
