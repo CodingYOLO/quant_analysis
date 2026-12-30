@@ -1,0 +1,152 @@
+--- a/app/state.py
++++ b/app/state.py
+@@ -21,5 +21,6 @@
+     hs300_above_ma5: bool = False      # 沪深300是否站上MA5
+     hs300_above_ma20: bool = False     # 沪深300是否站上MA20
+-    north_net_million: float = 0.0    # 北向资金净买入（万元）
++    north_net_million: float | None = None       # 可核实的历史净买入，百万元
++    north_turnover_million: float | None = None  # 成交总额，百万元，仅表征活跃度
+     reason: str = ""                   # 判断理由
+     # O4: 新增字段
+--- a/app/nodes/a_market_gate.py
++++ b/app/nodes/a_market_gate.py
+@@ -76,5 +76,5 @@
+
+     # ---- 5. 北向资金 ----
+-    north_net = _get_north_net(trade_date, provider)
++    north_net, north_turnover = _north_amounts(trade_date, provider)
+
+     # ---- 6. 综合判断 ----
+@@ -119,4 +119,5 @@
+         hs300_above_ma20=hs300_above_ma20,
+         north_net_million=north_net,
++        north_turnover_million=north_turnover,
+         reason=reason,
+         confidence=confidence,
+@@ -133,5 +134,5 @@
+     hs300_above_ma5: bool,
+     hs300_above_ma20: bool,
+-    north_net: float,
++    north_net: float | None,
+ ) -> tuple[str, bool, float, str]:
+     """
+@@ -161,5 +162,5 @@
+     # ---- 主升（最强势）----
+     if (pct_above_ma5 > 0.70 and limit_up >= 120
+-            and limit_down < 10 and north_net > 0):
++            and limit_down < 10 and north_net is not None and north_net > 0):
+         return "主升", True, 0.6, (
+             f"站上MA5 {pct_above_ma5:.1%}，涨停{limit_up}家，"
+@@ -234,14 +235,11 @@
+
+
+-def _get_north_net(trade_date: str, provider: CompositeProvider) -> float:
+-    """获取北向资金净买入额（万元），正值=净流入。"""
+-    try:
+-        df = provider.get_north_flow(trade_date)
+-        if df is None or df.empty:
+-            return 0.0
+-        return float(df["north_money"].iloc[0])
+-    except Exception as e:
+-        logger.warning("获取北向资金失败: %s", e)
+-        return 0.0
++def _north_amounts(trade_date: str, provider: CompositeProvider):
++    from app.data.northbound import daily_amounts
++    try:
++        return daily_amounts(provider.get_north_flow(trade_date), trade_date)
++    except Exception as exc:
++        logger.warning("北向数据不可用 (%s)", type(exc).__name__)
++        return None, None
+
+
+@@ -318,5 +316,5 @@
+     pct_above_ma5: float,
+     consecutive_high: int,
+-    north_net: float,
++    north_net: float | None,
+ ) -> float:
+     """
+@@ -332,7 +330,4 @@
+     # 连板高度（10板以上=满分）
+     consec_score = min(consecutive_high / 10, 1.0) * 100
+-
+-    # 北向资金（净流入>50亿万元=满分，净流出=0分）
+-    north_score = max(0, min(north_net / 500000, 1.0)) * 100
+
+     # 跌停惩罚（0家=满分，50家以上=0分）
+@@ -343,8 +338,11 @@
+         + ma5_score * 0.30
+         + consec_score * 0.20
+-        + north_score * 0.10
+         + down_penalty * 0.10
+     )
+-    return round(score, 1)
++    if north_net is None:
++        # 没有可用净额时仅按四项原权重折算。成交额不代理净买入。
++        return round(score / 0.90, 1)
++    # 历史净买入按百万元，原规则的50亿元对应5000百万元。
++    return round(score + max(0, min(north_net / 5000, 1.0)) * 10, 1)
+
+
+--- a/app/nodes/e_report.py
++++ b/app/nodes/e_report.py
+@@ -146,4 +146,7 @@
+     }.get(regime.label, "❓")
+
++    from app.data.northbound import describe
++    value, meaning = describe(regime.north_net_million, regime.north_turnover_million)
++    coverage = "（缺北向净额，按其余四项原权重折算）" if regime.north_net_million is None else ""
+     # 情绪分颜色
+     emo = regime.emotion_score
+@@ -158,5 +161,5 @@
+         f"置信度 {regime.confidence:.0%}",
+         "",
+-        f"> {emo_emoji} **市场情绪综合分：{emo:.0f}/100**（{emo_label}）",
++        f"> {emo_emoji} **市场情绪综合分：{emo:.0f}/100**（{emo_label}）{coverage}",
+         "",
+         "| 指标 | 数值 | 信号 |",
+@@ -174,6 +177,5 @@
+         f"| 沪深300站MA5 | {'✅ 是' if regime.hs300_above_ma5 else '❌ 否'} | — |",
+         f"| 沪深300站MA20 | {'✅ 是' if regime.hs300_above_ma20 else '❌ 否'} | — |",
+-        f"| 北向资金 | {regime.north_net_million:+.0f} 万元 | "
+-        f"{'✅ 净流入' if regime.north_net_million > 0 else '⚠️ 净流出'} |",
++        f"| 北向资金 | {value} | {meaning} |",
+         "",
+         f"> **判断依据**：{regime.reason}",
+--- a/app/notify/summary.py
++++ b/app/notify/summary.py
+@@ -13,4 +13,5 @@
+
+ from app.state import PipelineState
++from app.data.northbound import describe
+
+
+@@ -39,8 +40,6 @@
+         f"MA5占比{regime.pct_above_ma5:.0%}"
+     )
+-    north = regime.north_net_million
+-    if north is not None:
+-        sign = "+" if north >= 0 else ""
+-        lines.append(f"🌊 北向资金 {sign}{north/10000:.1f}亿 {'净流入' if north >= 0 else '净流出'}")
++    value, meaning = describe(regime.north_net_million, regime.north_turnover_million)
++    lines.append(f"🌊 北向 {value} · {meaning}")
+     lines.append("")
+
+@@ -93,8 +92,6 @@
+         f"下跌{regime.down_count}家"
+     )
+-    north = regime.north_net_million
+-    if north is not None:
+-        sign = "+" if north >= 0 else ""
+-        lines.append(f"🌊 北向 {sign}{north/10000:.1f}亿")
++    value, meaning = describe(regime.north_net_million, regime.north_turnover_million)
++    lines.append(f"🌊 北向 {value} · {meaning}")
+     lines.append("")
+
+@@ -167,5 +164,5 @@
+     elif regime.limit_down_count >= 50 or regime.down_count > 3000:
+         return "情绪偏弱"
+-    elif regime.north_net_million and regime.north_net_million > 50000:
++    elif regime.north_net_million and regime.north_net_million > 500:
+         return "北向大幅流入"
+     else:
