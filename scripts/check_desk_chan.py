@@ -17,6 +17,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from app.strategy.desk_chan import analyze, review_updates
+from app.strategy.desk_chan_quality import ObservationBook, replay
 from app.strategy.desk_structure import Structure, daily_replay, index_replay
 from app.strategy.mcp_p1_local import _qfq_or_error, _validated_daily
 from mcp_server.p0_preview import SHANGHAI
@@ -77,28 +78,98 @@ def _verify_prefixes(result, state, frame):
     # Only the price basis is held constant. The incremental pass has no
     # access to a future high, low, pivot, signal or indicator.
     growing = Structure(state.ends, state.basis)
+    journal = ObservationBook(growing)
+    events = []
     for t, row in zip(state.ends, frame.itertuples(index=False), strict=True):
         growing.feed(t, as_of=t, basis=state.basis, high=row.high, low=row.low,
-                     open_=row.open, close=row.close)
+                     open_=row.open, close=row.close, volume=float(row.vol),
+                     volume_basis=state.volume_basis[growing.count])
+        events.extend(journal.on_bar())
         prefix = analyze(growing)
         for scale, data in result.items():
             for key, rows in data.items():
                 stamp = "observed" if key == "notices" else "known"
                 if prefix[scale][key] != [r for r in rows if getattr(r, stamp) <= t]:
                     raise AssertionError(f"historical revision in {scale}/{key}")
+    if events != replay(state):
+        raise AssertionError("first-visible evidence differs from replay")
+    locked = Counter((e.label, e.at, e.observed, e.guard) for e in events if e.state == "已锁定")
+    reference = review_updates(("stroke", n) for n in result["stroke"]["notices"])
+    expected = Counter((n.label, n.at, n.observed, n.guard) for _, n in reference if n.stage == "结构候选")
+    if locked != expected:
+        raise AssertionError("provisional lifecycle changed confirmed candidates")
+    return events
 
 
-def _stocks(days, size):
-    if not 1 <= size <= 100:
-        raise ValueError("use 1-100 samples")
+def _quality(events, state, counts, by_label, timing):
+    """Measure after publication. A changed endpoint is not retrospectively renamed.
+
+    This audit is deliberately outside the signal module and cannot feed it.
+    """
+    index = {t:i for i,t in enumerate(state.ends)}
+    live, seen, priority_keys = {}, set(), set()
+    for event in events:
+        status, key = event.state, event.key
+        j = index[event.observed]
+        kinds = by_label.setdefault(event.label, Counter())
+        if status == "形成中":
+            if key in seen:
+                raise AssertionError("duplicate watch")
+            seen.add(key)
+            if event.priority == "重点观察":
+                priority_keys.add(key)
+            live[key] = status
+            timing["visible"].append(j-index[event.at])
+            counts[event.priority] += 1
+            counts[event.quality.assessment] += 1
+            outcome = "形成中"
+        elif status == "已锁定":
+            if live[key] != "形成中":
+                raise AssertionError("unexpected lock")
+            live[key] = status
+            timing["lead"].append(j-index[event.visible])
+            outcome = status
+        else:
+            before = live.pop(key)
+            outcome = ("锁定前" if before == "形成中" else "锁定后") + status
+        counts[outcome] += 1
+        kinds[outcome] += 1
+        if key in priority_keys:
+            counts["重点_"+outcome] += 1
+        if status not in ("形成中", "已锁定"):
+            continue
+        # Independent three-bar observation. No same-bar return and no
+        # extrapolation where the sample ends during the follow-up period.
+        groups = [status]
+        if event.priority == "重点观察":
+            groups.append("重点")
+        for group in groups:
+            if j+3 >= state.count:
+                counts[group+"_缺后续三根"] += 1
+                continue
+            counts[group+"_可观察三根"] += 1
+            if (state.closes[j+3]-state.closes[j])*event.side > 0:
+                counts[group+"_第三根同向"] += 1
+            if any((state.lows[k] <= event.guard if event.side > 0 else state.highs[k] >= event.guard)
+                   for k in range(j+1, j+4)):
+                counts[group+"_三根内触界"] += 1
+    counts["末端待定"] += sum(x == "形成中" for x in live.values())
+    counts["重点_末端待定"] += sum(live.get(k) == "形成中" for k in priority_keys)
+
+
+def _stocks(days, size, panel=0):
+    if not 1 <= size <= 100 or panel not in range(5):
+        raise ValueError("use 1-100 samples, panel 0-4")
     names = _read("tushare_daily", days[0]+".parquet", ["ts_code", "trade_date"])
     if not names.trade_date.astype(str).eq(days[0]).all():
         raise ValueError("sample basis differs from first day")
     universe = sorted({x for x in names.ts_code if isinstance(x,str)
                        and re.fullmatch(r"(?:[03][0-9]{5}\.SZ|6[0-9]{5}\.SH)", x)})
-    if len(universe) < size:
+    if len(universe) < size * (5 if panel else 1):
         raise ValueError("insufficient first-day sample")
-    chosen = [universe[i*len(universe)//size] for i in range(size)]
+    # Panel zero is the original sample. An equally spaced interleave gives
+    # four disjoint cross-checks for the same first day and fixed size.
+    chosen = [universe[(5*i+panel)*len(universe)//(size*5)] for i in range(size)]
     raw = _partitions("tushare_daily", days, chosen, ["high", "low", "open", "close", "vol"])
     adj = _partitions("tushare_adj_factor", days, chosen, ["adj_factor"])
     for name in chosen:
@@ -115,13 +186,17 @@ def _indexes(start, end):
         yield symbol, _read(folder.name, p.name, columns), None
 
 
-def verify(start, end, size, indices=False):
+def verify(start, end, size, indices=False, panel=0):
+    if indices and panel:
+        raise ValueError("index samples have no panels")
     days, calendars = _calendar(start, end)
     now = datetime.now(SHANGHAI)
     if days[-1]+"150000" > now.strftime("%Y%m%d%H%M%S"):
         raise ValueError("window includes an open or future day")
-    source = _indexes(start,end) if indices else _stocks(days, size)
+    source = _indexes(start,end) if indices else _stocks(days, size, panel)
     totals, delays = {}, {}
+    counts_by_stage, counts_by_label = Counter(), {}
+    timing = {"visible": [], "lead": []}
     valid = n_seen = 0
     for name, x, y in source:
         n_seen += 1
@@ -135,7 +210,8 @@ def verify(start, end, size, indices=False):
         except ValueError:
             continue
         result = analyze(state)
-        _verify_prefixes(result, state, frame)
+        events = _verify_prefixes(result, state, frame)
+        _quality(events, state, counts_by_stage, counts_by_label, timing)
         valid += 1
         for scale, data in result.items():
             counts = totals.setdefault(scale, Counter())
@@ -150,9 +226,14 @@ def verify(start, end, size, indices=False):
                     delays.setdefault(scale, []).append(n.delay_bars)
     if not valid:
         raise ValueError("no complete instruments")
+    if counts_by_stage["形成中"] != sum(counts_by_stage[k] for k in
+                                      ("已锁定","锁定前已替换","锁定前失效","末端待定")):
+        raise AssertionError("watch accounting incomplete")
     return dict(first=days[0], last=days[-1], calendars=calendars, sessions=len(days),
                 sample=n_seen, complete=valid, excluded=n_seen-valid, prefixes=valid*len(days),
-                basis="index_points" if indices else "fixed_qfq",
+                basis="index_points" if indices else "fixed_qfq", panel=None if indices else panel,
+                observation_counts=counts_by_stage, by_label=counts_by_label,
+                median_bars={k:median(xs) for k,xs in timing.items() if xs},
                 counts=totals, median_delay={k: median(xs) for k, xs in delays.items()})
 
 
@@ -161,6 +242,8 @@ if __name__ == "__main__":
     cli.add_argument("start")
     cli.add_argument("end")
     cli.add_argument("--size", type=int, default=10)
+    cli.add_argument("--panel", type=int, choices=range(5), default=0)
     cli.add_argument("--indices", action="store_true", help="exact-range cached index files only")
     args = cli.parse_args()
-    print(json.dumps(verify(args.start, args.end, args.size, args.indices), ensure_ascii=False, indent=2))
+    print(json.dumps(verify(args.start, args.end, args.size, args.indices, args.panel),
+                     ensure_ascii=False, indent=2))

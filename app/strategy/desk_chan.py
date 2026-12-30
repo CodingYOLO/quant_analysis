@@ -494,7 +494,8 @@ class ClosedBarMonitor:
             self.broken=True
             raise ValueError("gap, revision, or out of order")
         self.state.feed(end,as_of=now,basis=basis,open_=bar['open'],close=bar['close'],
-                        high=bar['high'],low=bar['low'])
+                        high=bar['high'],low=bar['low'],volume=bar['volume'],
+                        volume_basis=bar['basis_id'])
         self.last_end,self.previous=end,value
         self.last_clock=now
         self.last_report=None

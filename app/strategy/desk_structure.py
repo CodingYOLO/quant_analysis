@@ -47,19 +47,27 @@ class Structure:
         self.basis = basis
         self.count = 0
         self.closes, self.lows, self.highs = [], [], []
+        self.opens, self.volumes, self.volume_basis = [], [], []
         self.ranges = []
         self.pending = None
         self.origin = None
         self.fractals = []
         self.strokes = []
 
-    def feed(self, end, *, as_of, basis, high, low, open_, close):
+    def feed(self, end, *, as_of, basis, high, low, open_, close,
+             volume=None, volume_basis=None):
         if (self.count == len(self.ends) or type(end) is not int or end != self.ends[self.count]
                 or type(as_of) is not int or as_of < end or basis != self.basis
                 or not all(type(v) in (int,float) and isfinite(v) for v in (high,low,open_,close))
                 or not 0 < low <= min(open_,close) <= max(open_,close) <= high):
             raise ValueError("missing, open, mixed or malformed bar")
+        if volume is not None and (type(volume) not in (int, float)
+                                   or not isfinite(volume) or volume <= 0):
+            raise ValueError("invalid non-cumulative bar volume")
         self.count += 1
+        self.opens.append(open_)
+        self.volumes.append(volume)
+        self.volume_basis.append(volume_basis)
         self.closes.append(close)
         self.lows.append(low)
         self.highs.append(high)
@@ -110,7 +118,8 @@ def daily_replay(raw, factors, days, *, as_of):
         raise ValueError("require uninterrupted traded days")
     frame = _validated_daily(_qfq_or_error(daily, factors))
     basis=(next(iter(symbol)), "daily", "qfq", days[-1])
-    return _replay_frame(frame,days,as_of,basis)
+    lookup = dict(zip(factors.trade_date.astype(str), factors.adj_factor))
+    return _replay_frame(frame,days,as_of,basis,[float(lookup[d]) for d in days])
 
 
 def index_replay(raw, days, symbol, *, as_of):
@@ -123,15 +132,16 @@ def index_replay(raw, days, symbol, *, as_of):
     frame = _validated_daily(raw)
     if frame["trade_date"].tolist()!=list(days) or any(frame["vol"]<=0):
         raise ValueError("incomplete index series")
-    return _replay_frame(frame,days,as_of,(symbol,"daily","index_points"))
+    return _replay_frame(frame,days,as_of,(symbol,"daily","index_points"),[symbol]*len(days))
 
 
-def _replay_frame(frame,days,as_of,basis):
+def _replay_frame(frame,days,as_of,basis,regimes):
     from mcp_server.p0_preview import SHANGHAI
     times = [int(datetime.strptime(day,"%Y%m%d").replace(tzinfo=SHANGHAI,hour=15).timestamp())
              for day in days]
     state=Structure(times,basis)
-    for ts,r in zip(times,frame.itertuples(index=False)):
+    for ts,r,regime in zip(times,frame.itertuples(index=False),regimes,strict=True):
         state.feed(ts,as_of=int(as_of.timestamp()),basis=basis,
-                   high=r.high,low=r.low,open_=r.open,close=r.close)
+                   high=r.high,low=r.low,open_=r.open,close=r.close,
+                   volume=float(r.vol),volume_basis=regime)
     return state
