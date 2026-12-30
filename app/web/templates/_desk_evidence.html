@@ -1,0 +1,191 @@
+<style>
+#dkEvidence:not(:empty){border-top:1px solid var(--line);padding:14px 16px;font-variant-numeric:tabular-nums}
+#dkEvidence .de-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#dkEvidence .de-card{border:1px solid #2b384f;border-radius:8px;padding:10px 12px;background:#101826;line-height:1.65;overflow-wrap:anywhere}
+#dkEvidence .de-cap{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:4px}
+#dkEvidence .de-cap strong{font-size:13px;color:#ebf1fd}
+#dkEvidence .de-cap b{font-size:12px;font-weight:500;color:#adc2da}
+#dkEvidence .de-flag{font-size:12px;padding:0 7px;border-radius:5px;background:#273245;color:#c0cbe0;margin-left:auto}
+#dkEvidence .de-yes{background:#113337;color:#79e0ce}
+#dkEvidence .de-no{background:#412831;color:#ffb6a6}
+#dkEvidence .de-wait{background:#342e21;color:#f1cf8f}
+#dkEvidence .de-note{display:block;font-size:12px;color:#a6b7d0}
+#dkEvidence .de-stop{margin-top:8px;border-left:2px solid #dfad63;padding:4px 10px;color:#efd3a1;background:#231f1e;font-size:12px;overflow-wrap:anywhere}
+#dkEvidence .de-range{height:4px;border-radius:2px;background:#28354a;margin:6px 0 4px}
+#dkEvidence .de-range i{display:block;border-radius:2px;height:100%;background:#80aafa}
+@media(max-width:820px){ #dkEvidence .de-grid{grid-template-columns:1fr}#dkEvidence:not(:empty){padding:12px 9px}}
+</style>
+<script>
+window.makeDeskEvidence=function(add,clock){
+  const num=Number.isFinite,fmt=(v,n=2)=>num(v)?v.toFixed(n):'—';
+  const signed=v=>num(v)?(v>0?'+':'')+fmt(v):'—';
+  const ratio=v=>num(v)?fmt(v)+'×':'缺对照';
+  const names={average:'平均成本',P50:'成本中位',P85:'成本 P85',P95:'成本 P95',high20:'20 日高',high60:'60 日高',resistance:'前压力'};
+  // Reuse only the live in-memory series. Reject discontinuities even in a replay.
+  function path(tape,r){
+    if(!tape)return {note:'未跟踪逐次报价，仅自选与持仓积累路径'};
+    const z=tape.at(-1);
+    const waiting={note:'等待两个连续 5 分钟窗口'};
+    if(!z||z.ts!==r.ts||z.price!==r.price)return waiting;
+    const m=tape.findLastIndex(s=>s.ts<=z.ts-300);
+    if(m<1||z.ts-tape[m].ts>325)return waiting;
+    const mid=tape[m],a=tape.findLastIndex(s=>s.ts<=mid.ts-300);
+    if(a<0||mid.ts-tape[a].ts>325)return waiting;
+    const start=tape[a], step=Math.max(.01,Math.round(start.price*.5)/100),bins=new Map(),hits=new Map();
+    let low=m;
+    for(let j=a;j<tape.length;j++){
+      const s=tape[j],prev=tape[j-1];
+      if(![s.ts,s.volume,s.price].every(num)||s.price<=0||s.volume<=0)return waiting;
+      if(j===a)continue;
+      if(s.ts<=prev.ts||s.ts-prev.ts>25||s.volume<prev.volume)return waiting;
+      if(j>m&&s.price<=tape[low].price)low=j;
+      const key=Math.floor((s.price+1e-8)/step),d=s.volume-prev.volume;
+      if(d>0){
+        bins.set(key,(bins.get(key)||0)+d);
+        hits.set(key,(hits.get(key)||0)+1);
+      }
+    }
+    const total=z.volume-start.volume, out={note:'缺少前窗成交基准'};
+    const above=[...bins].filter(([k])=>k*step>z.price+1e-8&&hits.get(k)>=2).sort(([x,b],[y,c])=>c-b||x-y);
+    if(above.length){
+      const [k,v]=above[0];out.band={lo:k*step,hi:(k+1)*step,share:100*v/total};
+    }
+    out.covered=total>0;
+    const speed=(u,v)=>(v.volume-u.volume)/(v.ts-u.ts);
+    const base=speed(start,mid), recent=speed(mid,z), p=tape[low];
+    if(base<=0||recent<=0)return out;
+    const levels=[r.ma,r.support].filter(v=>num(v)&&v>0);
+    const lost=levels.some(v=>z.price<v);
+    const tested=levels.filter(v=>mid.price>v&&p.price<=v&&z.price>v);
+    out.low=p.price;out.when=p.ts;out.recent=recent/base;
+    if(p.price<mid.price&&z.price<=p.price){
+      out.state='no';out.note=recent<.7*base?'缩量仍创新低，承接未现':'仍在低点，未见收回';return out;
+    }
+    if(lost){out.note='仍低于前收参考位';out.state='no';return out;}
+    if(p.price>=mid.price||p.ts-mid.ts<60||z.ts-p.ts<60){
+      out.note='低点前后不足以比较';out.state='wait';return out;
+    }
+    let distance=0;
+    for(let j=low+1;j<tape.length;j++)distance+=Math.abs(tape[j].price-tape[j-1].price);
+    out.eff=distance?(z.price-p.price)/distance:0;
+    out.down=speed(mid,p)/base;out.up=speed(p,z)/base;
+    out.state='wait';
+    if(!levels.length){out.note='前收参考位缺失，无法核对触碰与收回';delete out.state;}
+    else if(start.price<=mid.price)out.note='前窗未回落，缺少连续回踩';
+    else if(!tested.length)out.note='未见从上方触测并收回参考位';
+    else if(p.price<.98*Math.max(...tested))out.note='曾深穿参考位超过 2%，等待二次回测';
+    else if(out.down<=0)out.note='试低段没有可比成交';
+    else if(out.down>=.7)out.note='已收回，试低段未明显缩量';
+    else if(out.up<1||out.eff<.4)out.note='缩量收回，反弹量能或效率不足';
+    else {
+      out.state='yes';out.guard=Math.max(...tested);
+      out.note='缩量试低后放量收回 '+fmt(out.guard)+'，出现承接迹象';
+    }
+    return out;
+  }
+
+  // Combine nearby reference families, not the number of overlapping quantiles.
+  function ceiling(price,h,band){
+    const pool=Object.entries(h?.markers||{}).filter(([,v])=>num(v)&&v>=price)
+      .map(([key,v])=>({lo:v,hi:v,kind:key.startsWith('high')?'前高':key==='resistance'?'前压力':'筹码'}));
+    if(band?.lo>price)pool.push({lo:band.lo,hi:band.hi,kind:'采样量带'});
+    if(!pool.length)return null;
+    const low=Math.min(...pool.map(x=>x.lo));
+    const near=pool.filter(x=>x.lo<=low*1.005);
+    const high=Math.max(...near.map(x=>x.hi));
+    const types=[...new Set(near.map(x=>x.kind))];
+    return {low,high,types,gap:100*(low/price-1)};
+  }
+
+  function sector(p){
+    const ind=p?.industry;
+    if(!ind||ind.strong===null||!p.checked)return ['missing','缺对照','行业或题材缺少可比窗口'];
+    if(ind.strong&&p.strong)return ['yes','满足','行业与 '+p.strong+' 个题材同步走强'];
+    if(ind.stage==='回落'||ind.stage==='分歧')return ['no','反证','行业'+ind.stage+'，暂不认定共振'];
+    return ['wait','待确认',ind.strong?'行业转强，题材未跟上':p.strong?'题材活跃，行业未跟上':'尚未见同步走强'];
+  }
+  function describe(b){
+    if(!b)return '样本或映射不足';
+    const w=b.windows?.['5'];
+    return b.name+' · '+b.stage+' · '+b.up+'/'+b.n+' 涨'+
+      (w?' · 5 分 '+signed(w.change)+' 个百分点（'+w.n+' 家）':' · 缺 5 分对照');
+  }
+  function cycles(e){
+    const d=e.daily,x=e.periods||{},s=x.structure,u=x.turn,g=s?.signal;
+    if(s&&u&&x.compatible===false)return ['no','有冲突','分钟来源、基准或同刻收盘价不一致'];
+    if(s?.counter?.intact&&g?.intact)return ['no','有冲突','30 分买卖结构同时存在，暂停共振判断'];
+    if(d&&!d.holds)return ['no','反证','当前未守住前收 MA20'];
+    if(s?.direction===-1)return ['no','反证','30 分高低点同步下移'];
+    if(g&&!g.intact)return ['no','已触界','原结构已触及失效位'];
+    if(g?.side<0)return ['no','有冲突','30 分存在反方向结构'];
+    if(!d||!s||!u||!x.compatible||s.direction===null||u.confirmed===null)
+      return ['missing','缺数据','暂不能确认三周期共振'];
+    if(g?.state==='已锁定'&&g.side>0&&g.intact&&d.supportive&&s.direction===1&&u.confirmed)
+      return ['yes','满足','日线支持，30 分结构与 5 分承接一致'];
+    return ['wait','待确认','方向或二三买结构尚未同时满足'];
+  }
+  function draw(el,r,tape){
+    const e=r.evidence;
+    if(!e){add(el,'small','本次缺少交叉核对数据，保留上方单项观察');return;}
+    const a=path(tape,r),p=e.peers,h=e.pressure,d=e.daily,x=e.periods||{},s=x.structure,u=x.turn,g=s?.signal;
+    const lead=add(el,'div','','dk-line');
+    add(lead,'h3',r.name+' · 回踩观察');
+    add(lead,'small','北京 '+clock(r.ts)+' · 前收 '+(e.day||'未对齐')+' · 不计总分');
+    const grid=add(el,'div','','de-grid');
+    function card(title,[kind,tag,message]){
+      const box=add(grid,'div','','de-card'),cap=add(box,'div','','de-cap');
+      add(cap,'strong',title);add(cap,'span',tag,'de-flag de-'+kind);add(box,'div',message);
+      return text=>add(box,'div',text,'de-note');
+    }
+    const one=card('板块共振',sector(p));
+    const buy=[g,s?.counter].find(v=>v?.side===1);
+    if(buy)one(buy.label+' · '+(buy.intact?buy.state:'已触界')+
+        (buy.contemporaneous?' · 同步核对窗口':' · 仅比较当前，未回填信号时点'));
+    one('剔除本股 · '+describe(p?.industry));
+    if(p?.mapped){
+      one('关联 '+p.mapped+' 个 · 样本达标 '+p.qualified+' 个 · 可比 '+p.checked+' 个'+(p.checked?' · 走强 '+p.strong+' 个':' · 强弱待核'));
+      if(p.best)one((p.checked?'靠前　':'样本　')+describe(p.best));
+      if(p.worst&&p.checked)one('靠后　'+describe(p.worst));
+    }else one('缺少本周有效题材映射');
+    const two=card('卖压与承接',[a.state||'missing',({yes:'有迹象',no:'反证',wait:'待确认'})[a.state]||'缺数据',a.note]);
+    if(num(a.low))two('采样低点 '+fmt(a.low)+' · '+clock(a.when)+' · 两窗成交速度比 '+ratio(a.recent));
+    if(num(a.down))two('相对前窗　试低 '+ratio(a.down)+' / 反弹 '+ratio(a.up)+' · 上行效率 '+fmt(a.eff*100,0)+'%');
+    two('仅用本页量价路径，不能识别买卖方身份');
+    const near=ceiling(r.price,h,a.band),tight=near&&near.gap<=1;
+    const three=card('上方抛压',[tight?'no':near?'wait':'missing',tight?'距参考 ≤ 1%':near?'有参考':'缺上沿',
+      near?near.types.join('、')+' '+fmt(near.low)+(near.high>near.low?'–'+fmt(near.high):'')+
+      ' 元 · 距下沿 '+fmt(near.gap)+'%':'未发现可比上沿，不能认定没有抛压']);
+    if(h){
+      const c=h.costs,b=h.markers;
+      three('前高　20 日 '+fmt(b.high20)+' / 60 日 '+fmt(b.high60)+' · 前压力 '+fmt(b.resistance));
+      three(c?'前收平均成本 '+fmt(b.average)+' · P50 / P85 / P95　'+[c.p50,c.p85,c.p95].map(v=>fmt(v)).join(' / ')+' · 未获利约 '+fmt(c.nonwinner,1)+'%':'缺前收筹码分位');
+      if(near&&num(h.nearest))three('静态最近参照　'+h.sources.map(k=>names[k]).join('、')+' '+fmt(h.nearest)+' 元');
+    }else three('前收基准未对齐，缺筹码与前高');
+    if(a.band){
+      three('近 10 分上方采样最集中的区间 ['+fmt(a.band.lo)+', '+fmt(a.band.hi)+') · 约占全窗增量 '+fmt(a.band.share,1)+'%');
+      const track=add(grid.lastChild,'div','','de-range');add(track,'i').style.width=a.band.share+'%';
+      three('按区间末价估算，不能替代逐笔成交分布');
+    }else three(a.covered?'上方未见独立采样带，当前价所在带不计':'上方采样量分布待积累');
+    const four=card('多周期共振',cycles(e));
+    four('日线　'+(d?(d.supportive?'背景支持':!d.holds?'未守住昨 MA20':'背景未齐')+
+      ' · 昨 MA20 '+fmt(d.ma20)+(d.rising?' 向上':' 未上行')+' / MA60 '+fmt(d.ma60):'前收均线或报价未对齐'));
+    four('30 分　'+(s?clock(s.end)+' · '+({1:'高低点抬升',0:'方向分化','-1':'高低点下移',null:'同半场不足两根'})[s.direction]:'缺已闭合标准 K 线'));
+    if(g)four(g.label+' · '+(g.intact?g.state:'已触失效界')+' · '+new Date((g.observed+28800)*1000).toISOString().slice(5,16).replace('T',' '));
+    else if(s)four('未检测到有效二三类结构');
+    if(s?.counter)four('相反结构　'+s.counter.label+' · '+(s.counter.intact?s.counter.state:'已触界'));
+    four('5 分　'+(u?clock(u.end)+' · '+u.status:'缺已闭合标准 K 线'));
+    if(num(u?.barrier))four('低点与反弹同刻量比　'+ratio(u.pivot_ratio)+' / '+ratio(u.recovery_ratio));
+    if(!s||!u)four('全推采样只作旁证，不推定二买或三买');
+    const limits=[];
+    if(num(a.guard))limits.push('回落至 '+fmt(a.guard)+' 或以下撤销承接');
+    else if(num(r.ma))limits.push(r.price>r.ma?'跌回昨 MA20 '+fmt(r.ma)+' 或以下撤销站回判断':'尚未站回昨 MA20 '+fmt(r.ma));
+    for(const v of [g,s?.counter])if(v)limits.push(v.label+(v.side>0?'跌至':'升至')+fmt(v.guard)+' 失效');
+    if(num(u?.low))limits.push('5 分再触 '+fmt(u.low)+' 撤销转向');
+    if(num(r.support))limits.push(r.price<r.support?'已跌破前支撑 '+fmt(r.support):'跌破 '+fmt(r.support)+' 则前支撑失守');
+    if(near)limits.push('站上 '+fmt(near.high)+' 后重估上方空间');
+    limits.push('行业或全部可比题材不再走强时，共振解除。缺样本时暂停判断');
+    add(el,'div','失效与复核　'+limits.join(' · '),'de-stop');
+  }
+  return {path,sector,cycles,ceiling,draw};
+};
+</script>

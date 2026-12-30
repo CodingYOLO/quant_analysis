@@ -153,6 +153,15 @@ def _sample():
     return now, prices, body
 
 
+class _Changes(dict):
+    """Keep the historical ranking input intact and flag older prints for personal comparisons."""
+    __slots__ = ("stale",)
+
+    def __init__(self, prices, stamp):
+        super().__init__((c, q["pct_chg"]) for c, q in prices.items())
+        self.stale = frozenset(c for c, q in prices.items() if not 0 <= stamp-q["ts"] <= 15)
+
+
 def record():
     """Scanner only. Failed reads invalidate continuity, including before the next session."""
     with _lock:
@@ -167,7 +176,7 @@ def record():
             wire.require(_context(at) == context and _versions(*context[:3]) == key[1])
             if _frames and (_frames[-1][1] != key or not 0 < at.timestamp()-_frames[-1][0] <= calc.MAX_GAP):
                 _frames.clear()
-            _frames.append((at.timestamp(), key, {c: q["pct_chg"] for c,q in prices.items()}))
+            _frames.append((at.timestamp(), key, _Changes(prices, at.timestamp())))
         except Exception:
             _frames.clear()
             log.debug("题材连续样本不可用", exc_info=True)
@@ -258,7 +267,7 @@ def _build(args, page, desk_input=None):
     if page and desk_input is not None:
         try:
             from app.strategy import intraday_desk as desk
-            codes, version, tail = desk_input
+            codes, version, tail = desk_input[:3]
             stable = desk.levels_at(version, ctx[2], now)
             view = desk.project(prices, factors, windows, result, codes, stable, now.timestamp())
             view["prior"] = desk.follow_prior(ctx[0], ctx[2], tail, prices, now.timestamp())
@@ -266,6 +275,18 @@ def _build(args, page, desk_input=None):
             tokens = [token for _, token in key[1]] + [version[1] if version else None, tail]
             view["revision"] = sha256(repr(tokens).encode()).hexdigest()[:16]
             result["desk"] = view
+            if len(desk_input) > 3:
+                try:
+                    from app.strategy import desk_evidence
+                    versions = desk_input[3]
+                    if desk_evidence.versions(ctx[0], ctx[2]) == versions:
+                        desk_evidence.enrich(view, prices, factors, groups, windows, ctx[2] if at else None,
+                                             now, versions)
+                        if desk_evidence.versions(ctx[0], ctx[2]) != versions:
+                            for row in [*view["watch"].values(), *view["candidates"]]:
+                                row.pop("evidence", None)
+                except Exception:
+                    log.debug("个人观察证据暂不可用", exc_info=True)
         except Exception:
             log.debug("个人盯盘层暂不可用", exc_info=True)
     after = datetime.now(SHANGHAI)
@@ -306,6 +327,12 @@ def board_focus(watch=None):
                              desk.prior_version(ctx[0],ctx[2]))
                 except Exception:
                     log.debug("个人盯盘输入暂不可用", exc_info=True)
+                if extra:
+                    try:
+                        from app.strategy import desk_evidence
+                        extra += (desk_evidence.versions(ctx[0], ctx[2]),)
+                    except Exception:
+                        log.debug("个人观察证据版本暂不可用", exc_info=True)
             if _page and _page[0] == ((ctx, _versions(*ctx[:3])), extra):
                 cached = _page[1]
                 if (0 <= now.timestamp()-cached["stamp"] < 8 and now.timestamp()-cached["newest"] <= 15
