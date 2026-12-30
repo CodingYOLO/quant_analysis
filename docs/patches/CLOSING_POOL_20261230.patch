@@ -1,0 +1,324 @@
+--- a/app/strategy/stock_pool.py
++++ b/app/strategy/stock_pool.py
+@@ -42,7 +42,7 @@
+
+
+ def build_stock_pool(trade_date: str, provider: CompositeProvider | None = None,
+-                     market_label: str = "震荡", persist: bool = True) -> list[dict]:
++                     market_label: str = "震荡", persist: bool = True, *, closing=None) -> list[dict]:
+     """
+     生成指定交易日的选股池（推荐池）。
+
+@@ -55,6 +55,12 @@
+     """
+     provider = provider or CompositeProvider()
+     sig = build_signal_table(trade_date, provider)
++    if closing is not None:
++        from app.strategy.closing_pool import Pending
++        if closing.day != trade_date:
++            raise Pending("信号日期不匹配")
++        closing.check_signals(sig)
++        closing.stats.update(signals=len(sig), label=market_label)
+     if sig.empty:
+         logger.warning("[选股池] %s 信号表为空", trade_date)
+         return []
+@@ -72,13 +78,18 @@
+         records.append(rec)
+
+     # 风控：单主题上限 + 涨停溢价预警 + 大盘
++    if closing is not None:
++        records = closing.enrich(records)
+     records = _apply_risk(records, market_label, zhaban_warn)
+     # 风险评分附加数据：批量取筹码获利盘 + 近10日大宗折价（出货/抛压信号）
+     _load_risk_extras(records, trade_date, provider)
+     # 真钱印证：近5日龙虎榜机构净买（A股仅存的个股级真机构钱）→ 供重点分加分
+     _load_inst_real_money(records, trade_date, provider)
+     # 因子归因补充：从已缓存因子表补 ROE/资金持续/游资接力（稳健因子入评分 + 游资标短打）
+-    _enrich_from_factor_table(records, trade_date)
++    if closing is None:
++        _enrich_from_factor_table(records, trade_date)
++    else:
++        records.sort(key=lambda r: r["ts_code"])  # stable ties before assigning stars
+     # 重点分(强度−风险+真钱) + 星标本池最强 Top5（始终标，供观察名单）
+     _compute_focus_scores(records, market_label)
+     # 质量门槛收紧：只留重点分≥阈值的强票（宁缺毋滥·对标吴川的精选感）
+@@ -86,6 +97,9 @@
+     records = [r for r in records if r["focus_score"] >= _POOL_MIN_FOCUS]
+     # 排序：星标优先 → 重点分；普涨强势日再封顶 _POOL_MAX，避免爆量
+     records.sort(key=lambda x: (x["star"], x["focus_score"]), reverse=True)
++    if closing is not None:
++        closing.stats["qualified"] = len(records)
++        closing.check()
+     records = records[:_POOL_MAX]
+     logger.info("[选股池] %s 候选 %d→精选 %d 只（门槛%.0f·封顶%d｜星标 %d / 最关注 %d）", trade_date,
+                 n_all, len(records), _POOL_MIN_FOCUS, _POOL_MAX,
+@@ -93,6 +107,8 @@
+
+     if persist:
+         _persist(trade_date, records, market_label)
++        if closing is not None:
++            closing.store(records)
+     return records
+
+
+--- a/app/state.py
++++ b/app/state.py
+@@ -141,6 +141,7 @@
+     themes: list[Theme] = Field(default_factory=list)
+     sector_stats: list[SectorStat] = Field(default_factory=list)   # Phase 2 板块热度
+     candidates: list[Candidate] = Field(default_factory=list)
++    closing: dict[str, Any] = Field(default_factory=dict)  # opt-in verified close only
+     debate: dict[str, Any] = Field(default_factory=dict)
+     report_md: str = ""
+     meta: RunMeta = Field(default_factory=RunMeta)
+--- a/app/nodes/c_stock_selection.py
++++ b/app/nodes/c_stock_selection.py
+@@ -44,27 +44,38 @@
+     market_label = regime.label if regime else "震荡"
+     can_open = regime.can_open if regime else True
+
+-    # S1: 数据新鲜度校验——绝不用半截数据
+-    ok, msg = _data_ready(td, provider)
+-    if not ok:
+-        logger.warning("[节点C] 当天数据未就绪，跳过选股: %s", msg)
+-        if state.meta:
+-            state.meta.errors.append(f"选股跳过（数据未就绪）：{msg}")
+-        state.candidates = []
+-        return state
+-    _ensure_wide(td, provider)   # 主题热度/板块全景宽表就绪（theme_pick 依赖），缺则现算
+-
+-    # 统一选股逻辑：调用选股池引擎
+-    from app.strategy.stock_pool import build_stock_pool
+-    pool = build_stock_pool(td, provider, market_label=market_label, persist=True)
+-    if not pool:
+-        state.candidates = []
+-        logger.info("[节点C] 选股池为空")
+-        return state
+-
+-    # 可开仓→取最关注；不可开仓(弱势)→全池按置信度作观察候选
+-    picks = [r for r in pool if r["is_focus"]] if can_open else pool
+-    picks = sorted(picks, key=lambda r: r["confidence"], reverse=True)[:settings.max_candidates]
++    if state.closing:
++        from app.strategy.closing_pool import ClosingPool, Pending
++        if regime is None or market_label == "数据缺失":
++            raise Pending("市场状态不可用，不推送")
++        snapshot = ClosingPool.load(settings.cache_dir, td)
++        pool, meta = snapshot.verified(state.closing["batch"])
++        picks = snapshot.select(pool, meta, state.closing, can_open, settings.max_candidates)
++        if not picks:
++            state.candidates = []
++            return state
++    else:
++        # S1: 数据新鲜度校验——绝不用半截数据
++        ok, msg = _data_ready(td, provider)
++        if not ok:
++            logger.warning("[节点C] 当天数据未就绪，跳过选股: %s", msg)
++            if state.meta:
++                state.meta.errors.append(f"选股跳过（数据未就绪）：{msg}")
++            state.candidates = []
++            return state
++        _ensure_wide(td, provider)   # 主题热度/板块全景宽表就绪（theme_pick 依赖），缺则现算
++
++        # 统一选股逻辑：调用选股池引擎
++        from app.strategy.stock_pool import build_stock_pool
++        pool = build_stock_pool(td, provider, market_label=market_label, persist=True)
++        if not pool:
++            state.candidates = []
++            logger.info("[节点C] 选股池为空")
++            return state
++
++        # 可开仓→取最关注；不可开仓(弱势)→全池按置信度作观察候选
++        picks = [r for r in pool if r["is_focus"]] if can_open else pool
++        picks = sorted(picks, key=lambda r: r["confidence"], reverse=True)[:settings.max_candidates]
+
+     # S2: 个股避雷（结构化减持/立案 + 博查最新负面）→ 降级"仅观察"
+     guard = _news_guard_map(td, provider, picks)
+--- a/app/nodes/d_risk_debate.py
++++ b/app/nodes/d_risk_debate.py
+@@ -65,6 +65,10 @@
+             candidate, decay_industries, provider=provider
+         )
+
++        if state.closing and (not any(p.strip() for p in bear_points)
++                              or not any(p.strip() for p in bull_points)):
++            candidate.trade_plan.position_pct = 0.0
++            candidate.risk_flags.append("多空证据未齐，仅观察")
+         candidate.risk_flags.extend(bear_points)
+         if candidate.debate is None:
+             candidate.debate = Debate()
+@@ -104,6 +108,8 @@
+         "vetoed": len(vetoed),
+         "vetoed_names": [c.name for c in vetoed],
+     }
++    if state.closing:
++        state.debate["rejections"] = [f"{c.name} · {c.risk_flags[-1]}" for c in vetoed]
+     return state
+
+
+--- a/app/nodes/e_report.py
++++ b/app/nodes/e_report.py
+@@ -24,8 +24,9 @@
+
+     report = _build_report(state)
+     state.report_md = report
+-    _save_report(state.trade_date, report)
+-    _track_candidates(state)
++    if not state.closing:
++        _save_report(state.trade_date, report)
++        _track_candidates(state)  # verified pool already recorded its candidates
+     return state
+
+
+@@ -57,6 +58,11 @@
+
+
+ def _build_report(state: PipelineState) -> str:
++    if state.closing:
++        from app.nodes.closing_review import build_review
++        lines = [build_review(state)]
++        _append_tracking_section(lines, state)
++        return "\n".join(lines)
+     now = datetime.now().strftime("%Y-%m-%d %H:%M")
+     regime = state.market_regime
+     meta = state.meta
+--- a/app/nodes/a_market_gate.py
++++ b/app/nodes/a_market_gate.py
+@@ -27,7 +27,8 @@
+ def node_market_gate(state: PipelineState) -> PipelineState:
+     """市场择时：根据全市场当日行情判断大盘状态与仓位上限。"""
+     provider = CompositeProvider()
+-    regime = _calc_market_regime(state.trade_date, provider)
++    verified = {"breadth": state.closing["meta"]} if state.closing else {}
++    regime = _calc_market_regime(state.trade_date, provider, **verified)
+     state.market_regime = regime
+
+     logger.info(
+@@ -38,7 +39,7 @@
+     return state
+
+
+-def _calc_market_regime(trade_date: str, provider: CompositeProvider) -> MarketRegime:
++def _calc_market_regime(trade_date: str, provider: CompositeProvider, *, breadth=None) -> MarketRegime:
+     """核心计算：拉取当日全市场数据，输出市场状态。"""
+     daily = provider.get_daily(trade_date)
+     if daily is None or daily.empty:
+@@ -68,8 +69,12 @@
+
+     # ---- 3. 大盘股站上 MA5 的占比 ----
+     daily_basic = provider.get_daily_basic(trade_date)
+-    pct_above_ma5 = _calc_pct_above_ma(trade_date, provider, n=5)
+-    pct_above_ma20 = _calc_pct_above_ma(trade_date, provider, n=20)
++    if breadth is not None:
++        pct_above_ma5 = breadth["ma5"]["above"] / breadth["ma5"]["n"]
++        pct_above_ma20 = breadth["ma20"]["above"] / breadth["ma20"]["n"]
++    else:
++        pct_above_ma5 = _calc_pct_above_ma(trade_date, provider, n=5)
++        pct_above_ma20 = _calc_pct_above_ma(trade_date, provider, n=20)
+
+     # ---- 4. 指数 MA 状态（沪深300） ----
+     hs300_above_ma5, hs300_above_ma20 = _calc_index_ma_status(trade_date, provider)
+--- a/app/run.py
++++ b/app/run.py
+@@ -146,5 +146,6 @@
+               help="运行日期：YYYYMMDD / today / yesterday / last（默认：自动取最近交易日）")
+ @click.option("--no-notify", is_flag=True, default=False, help="跳过推送，只生成本地报告")
+-def run_pipeline(trade_date: str, no_notify: bool) -> None:
++@click.option("--verified-close", is_flag=True, help="只消费当日核验通过的晚间选股池")
++def run_pipeline(trade_date: str, no_notify: bool, verified_close: bool = False) -> None:
+     """运行完整的选股流水线。"""
+     settings = get_settings()
+@@ -155,9 +156,18 @@
+     console.print(f"   推送渠道: {'禁用' if no_notify else settings.notify_channel}\n")
+
++    verified = {}
++    if verified_close:
++        from app.strategy.closing_pool import ClosingPool, Pending, digest
++        try:
++            _, meta = ClosingPool.load(settings.cache_dir, trade_date).verified()
++        except Pending as exc:
++            raise click.ClickException(f"待补数据，未启动报告或推送。{exc}") from exc
++        verified = {"batch": digest(meta), "meta": meta}
++
+     # 前向追踪回填（用今日及历史价格，回填未完成的 T+1/T+3/T+5）
+     _backfill_forward_tracking(trade_date)
+
+     # 初始化状态
+-    initial_state = PipelineState(trade_date=trade_date)
++    initial_state = PipelineState(trade_date=trade_date, closing=verified)
+
+     # 构建图
+@@ -183,5 +193,17 @@
+     final_state.meta.total_tokens = cost_summary["input_tokens"] + cost_summary["output_tokens"]
+     final_state.meta.estimated_cost_cny = cost_summary["estimated_cost_cny"]
+-    _rewrite_run_info(settings, trade_date, final_state)
++    if verified_close:
++        if not final_state.closing or final_state.closing.get("batch") != verified["batch"]:
++            raise click.ClickException("报告批次遗失，停止写入和推送")
++        if final_state.report_md:
++            from app.nodes.e_report import _save_report
++            ClosingPool.load(settings.cache_dir, trade_date).verified(verified["batch"])
++            final_state.report_md += (
++                f"\n\n## 运行信息\n耗时 {elapsed:.1f} 秒。模型当日累计用量 {final_state.meta.total_tokens} Token，"
++                f"当日累计费用估算 {final_state.meta.estimated_cost_cny:.4f} 元。\n"
++            )
++            _save_report(trade_date, final_state.report_md)
++    else:
++        _rewrite_run_info(settings, trade_date, final_state)
+
+     console.print(f"\n[bold green]✅ 流水线完成[/bold green]")
+@@ -199,4 +221,6 @@
+         md, dd = trade_date[4:6], trade_date[6:]
+         title = f"【盘后选股】{md}/{dd} {regime_label} | 候选{n_cand}只"
++        if verified_close:
++            title = f"【盘后选股】{md}/{dd} {regime_label} | {final_state.closing['headline']}"
+         # 邮件/微信均发完整报告全文（之前只发简报，用户要看完整版）
+         ok = notifier.send(title, final_state.report_md)
+@@ -442,5 +466,6 @@
+ @click.option("--skip-if-fresh", is_flag=True, default=False,
+               help="若该交易日选股池已生成则直接跳过（兜底重跑用，避免重复花LLM费用）")
+-def stock_pool_cmd(trade_date: str, no_reason: bool, skip_if_fresh: bool) -> None:
++@click.option("--verified-close", is_flag=True, help="同日因子评分及晚间批次核验")
++def stock_pool_cmd(trade_date: str, no_reason: bool, skip_if_fresh: bool, verified_close: bool = False) -> None:
+     """运行内置策略选股池（5策略+多路置信度+风控），落库并生成理由（盘后cron）。"""
+     from app.strategy.stock_pool import build_stock_pool, infer_market_label, generate_reasons
+@@ -450,5 +475,20 @@
+     td = _resolve_date(trade_date)
+     # 兜底重跑：18:45 若已成功生成，则跳过，避免重复计算与重复 LLM 费用
+-    if skip_if_fresh:
++    closing = None
++    if verified_close:
++        from app.strategy.closing_pool import ClosingPool, Pending
++        try:
++            closing = ClosingPool.load(get_settings().cache_dir, td)
++        except Pending as exc:
++            raise click.ClickException(f"待补数据，不写选股池。{exc}") from exc
++        if skip_if_fresh:
++            try:
++                closing.verified()
++            except Pending:
++                console.print("未发现同一批完整结果，按已核验因子计算")
++            else:
++                console.print("已核验同批结果，跳过计算和模型调用")
++                return
++    elif skip_if_fresh:
+         from app.strategy.db import pool_dates
+         if td in pool_dates():
+@@ -458,4 +498,6 @@
+     ok, msg = _data_ready(td, CompositeProvider())
+     if not ok:
++        if verified_close:
++            raise click.ClickException("基础行情复核失败，未更新晚间池")
+         console.print(f"[red]⛔ {td} 数据未就绪，跳过选股池（不写库，保留上一交易日结果）：{msg}[/red]")
+         console.print("[yellow]   稍后数据入库后重跑：python -m app.run stock-pool[/yellow]\n")
+@@ -463,8 +505,9 @@
+     label = infer_market_label(td)
+     console.print(f"\n[bold cyan]🎯 选股池[/bold cyan]  {td}  大盘={label}\n")
+-    pool = build_stock_pool(td, market_label=label, persist=True)
++    kwargs = {"closing": closing} if verified_close else {}
++    pool = build_stock_pool(td, market_label=label, persist=True, **kwargs)
+     focus = sum(1 for r in pool if r["is_focus"])
+     console.print(f"[green]✅ 候选 {len(pool)} 只，最关注 {focus} 只 → strategy.db[/green]")
+-    if not no_reason:
++    if not no_reason and (pool or not verified_close):
+         n = generate_reasons(td)
+         console.print(f"[green]✅ 生成 {n} 条分析理由[/green]\n")
