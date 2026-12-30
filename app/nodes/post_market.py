@@ -3,7 +3,7 @@
 
 职责：
   - 今日全市场板块涨跌榜（Top5涨 / Top5跌）
-  - 今日北向资金净流入
+  - 今日大盘北向（区分成交额与历史净额）
   - 今日主力资金净流向（全市场汇总）
   - 观察池个股今日实际表现（T+1回填）
   - 输出 Markdown 字符串，追加到主报告末尾
@@ -14,11 +14,13 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 
 import pandas as pd
 
 from app.data.composite_provider import CompositeProvider
+from app.data.northbound import daily_amounts, describe
 from app.state import PipelineState
 
 logger = logging.getLogger(__name__)
@@ -94,15 +96,12 @@ def _append_market_summary(
     limit_down = regime.limit_down_count or 0
 
     # 北向资金
-    north_text = "数据缺失"
     try:
-        df_north = provider.get_north_flow(trade_date)
-        if df_north is not None and not df_north.empty:
-            north_val = float(df_north["north_money"].iloc[0])
-            sign = "+" if north_val >= 0 else ""
-            north_text = f"{sign}{north_val / 10000:.1f}亿元 {'🔴净流入' if north_val >= 0 else '🟢净流出'}"
+        amounts = daily_amounts(provider.get_north_flow(trade_date), trade_date)
     except Exception as e:
-        logger.debug("获取北向资金失败: %s", e)
+        logger.debug("获取北向资金失败: %s", type(e).__name__)
+        amounts = None, None
+    north_text = " · ".join(describe(*amounts))
 
     # 主力资金净流向（超大单+大单净·东财口径·非 Tushare net_mf_amount）
     mf_text = "数据缺失"
@@ -110,10 +109,13 @@ def _append_market_summary(
         from app.data.moneyflow import main_net_wan
         df_mf = provider.get_money_flow(trade_date)
         _mn = main_net_wan(df_mf)
-        if not _mn.empty:
-            total_net = _mn.sum() / 10000  # 转亿元
-            sign = "+" if total_net >= 0 else ""
-            mf_text = f"{sign}{total_net:.0f}亿元 {'🔴流入' if total_net >= 0 else '🟢流出'}"
+        if (not _mn.empty and _mn.index.is_unique and df_mf.trade_date.notna().all()
+                and df_mf.trade_date.eq(trade_date).all() and df_mf.ts_code.notna().all()):
+            valid = _mn[_mn.notna() & _mn.abs().lt(math.inf)]
+            if not valid.empty:
+                total_net = math.fsum(valid) / 10000
+                direction = "净流入" if total_net > 0 else "净流出" if total_net < 0 else "净额为零"
+                mf_text = f"{total_net:+.2f} 亿元 · {direction} · 有效 {len(valid)}/{len(_mn)}"
     except Exception as e:
         logger.debug("获取主力资金失败: %s", e)
 
@@ -124,7 +126,7 @@ def _append_market_summary(
     lines.append(f"| 跌停家数 | {limit_down} 家 |")
     lines.append(f"| 全市场下跌家数 | {down_count_total} 家 |")
     lines.append(f"| 北向资金 | {north_text} |")
-    lines.append(f"| 全市场主力资金 | {mf_text} |")
+    lines.append(f"| 大单及超大单净额估算 | {mf_text} |")
     lines.append("")
 
 

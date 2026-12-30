@@ -166,21 +166,24 @@ def test_build_triangle_confirm_and_no_trace() -> None:
     inst_df = _lhb_inst_df([
         {"ts_code": "603986.SH", "exalter": "机构专用", "net_buy": 5e8},   # 5亿真买
     ])
-    prov = _FakeProvider(inst_df, north_money="429343.56")   # 万元 → 42.93亿
+    prov = _FakeProvider(inst_df, north_money="429343.56")   # 百万元，断点后为成交额
     main_flow = {"603986.SH": 8.0, "300308.SZ": 3.0}         # 两只主力均流入
     res = FT.build_fund_triangle(prov, "20260618", main_flow, lookback=3)
 
     # 603986 有机构真买 → 真钱印证 + 一致性进共振档 + 1 个吸筹日
     a = res["603986.SH"]
     assert a.label == FT._L_CONFIRM and a.on_lhb and round(a.inst_net_yi, 2) == 5.0
-    assert a.consistency >= FT._TH_RESONANCE and a.consistency_label == "三源共振·偏多"
+    assert a.consistency == 93 and a.consistency_label == "估算与机构席位同向·偏多"
     assert a.inst_buy_days == 1
     # 300308 主力流入但无机构足迹 → 机构无足迹 + 偏多但未达共振(无真钱印证)
     b = res["300308.SZ"]
     assert b.label == FT._L_NO_TRACE and not b.on_lhb
     assert FT._TH_BULLISH <= b.consistency < FT._TH_RESONANCE and b.inst_buy_days == 0
     # 大盘北向环境背景两只共享
-    assert a.north_market_yi == b.north_market_yi == round(429343.56 / 1e4, 2)
+    assert a.north_market_yi is b.north_market_yi is None
+    assert a.north_turnover_yi == b.north_turnover_yi == 429343.56 / 100
+    assert "成交额 4,293.44 亿元" in a.north_description
+    assert b.consistency == 65  # 成交额不加 3 分
 
 
 def test_build_triangle_diverge() -> None:

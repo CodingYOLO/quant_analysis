@@ -126,7 +126,7 @@ table.mini td { padding:6px 8px; border-bottom:1px solid #1e2138; }
     </div>
     <div id="v-kline" style="height:300px"></div><div id="v-prof" class="loading">⏳ 加载股性…</div></div>
   <div class="sec"><h2>🎯 关键位 · 入局区间 <span class="neu2" style="font-size:11px">（支撑/压力自算·每档带依据·仅标位置不构成买卖建议）</span></h2><div id="v-levels" class="loading">⏳ 计算关键位…</div></div>
-  <div class="sec"><h2>💰 资金（主力估算 + 龙虎榜机构真钱 + 大盘北向）</h2><div id="v-fund" class="loading">⏳ 加载资金…</div></div>
+  <div class="sec"><h2>💰 资金（大单估算 + 龙虎榜机构席位 + 北向市场背景）</h2><div id="v-fund" class="loading">⏳ 加载资金…</div></div>
   <div class="sec"><h2>🔺 融资盘 / 杠杆拥挤度 <span class="neu2" style="font-size:11px">（杀融资盘=回调触发强平的放大器·T+1数据·看趋势非绝对值）</span></h2><div id="v-margin" class="loading">⏳ 加载融资盘…</div></div>
   <div class="sec"><h2>🏛️ 龙虎榜复盘（近6月·历史规律）</h2><div id="v-lhb" class="loading">⏳ 复盘龙虎榜…</div></div>
   <div class="sec"><h2>🔥 板块情况</h2><div id="v-sector" class="loading">⏳ 加载板块…</div></div>
@@ -317,19 +317,19 @@ function renderFund(d,facts){
   const t=d.fund_triangle, cls={strong:'ft-strong',warn:'ft-warn',weak:'ft-weak',neutral:'ft-neu'}[t.level]||'ft-neu';
   const score=(t.consistency==null?50:t.consistency), slabel=t.consistency_label||'';
   const sColor=score>=75?'#f6c343':(score>=58?'#f0a020':(score<=35?'#2ebd85':'#9ca3af'));
-  const instDays=(t.on_lhb&&t.inst_buy_days)?('·近期 '+t.inst_buy_days+' 个吸筹日'):'';
+  const instDays=(t.on_lhb&&t.inst_buy_days)?('·近期 '+t.inst_buy_days+' 个席位净买日'):'';
   $('v-fund').className='';
   $('v-fund').innerHTML=dt('数据日 <b>'+fmtD(d.date)+'</b> · 主力估算=近3日累计 · 北向=当日 · 龙虎榜=近5日(见下方复盘) · Tushare 盘后(收盘后)更新')
     +'<span class="ftb '+cls+'">'+esc(t.label)+'</span>'
-    +'<span style="margin-left:10px;font-size:12.5px">🎯 三源一致性 <b style="color:'+sColor+'">'+score+'</b><span class="neu2">/100</span> · <span style="color:'+sColor+'">'+esc(slabel)+'</span></span>'
+    +'<span style="margin-left:10px;font-size:12.5px">🎯 资金一致性 <b style="color:'+sColor+'">'+score+'</b><span class="neu2">/100</span> · <span style="color:'+sColor+'">'+esc(slabel)+'</span></span>'
     +'<div class="vd-scorebar" style="margin-top:7px;max-width:280px"><div class="vd-scorefill" style="width:'+score+'%;background:'+sColor+'"></div></div>'
     +'<div style="margin-top:8px;font-size:13px;line-height:1.9">'
     +'主力估算近3日 <b class="'+(t.main_flow_yi>=0?'up':'down')+'">'+(t.main_flow_yi>=0?'+':'')+t.main_flow_yi+'亿</b>（代理口径）<br>'
-    +'龙虎榜机构 '+(t.on_lhb?('<b>'+(t.inst_net_yi>=0?'+':'')+t.inst_net_yi+'亿</b>（真金白银'+instDays+'）'):'<span class="neu2">无机构席位足迹</span>')+'<br>'
-    +'大盘北向当日 '+(t.north_market_yi>=0?'+':'')+t.north_market_yi+'亿（环境背景）</div>'
+    +'龙虎榜机构 '+(t.on_lhb?('<b>'+(t.inst_net_yi>=0?'+':'')+t.inst_net_yi+'亿</b>（已披露席位'+instDays+'）'):'<span class="neu2">无机构席位足迹</span>')+'<br>'
+    +'大盘北向当日 '+esc(t.north_description||'口径未核实')+'</div>'
     +'<div class="neu2" style="font-size:11.5px;margin-top:6px">'+esc(t.detail)+'</div>'
-    +'<div class="neu2" style="font-size:10.5px;margin-top:3px">🎯 一致性=三路资金方向一致度(真钱为锚)·非涨跌预测；仅机构真买才进"共振"档</div>';
-  facts['资金']='三源一致性'+score+'/100('+slabel+')；'+t.label+'：'+t.detail+(instDays?('（'+instDays.replace('·','')+'）'):'');
+    +'<div class="neu2" style="font-size:10.5px;margin-top:3px">评分参考大单估算和已披露席位，仅历史净额可作环境微调。缺席不代表没有交易，分数不代表胜率。</div>';
+  facts['资金']='资金一致性'+score+'/100('+slabel+')；'+t.label+'：'+t.detail+(instDays?('（'+instDays.replace('·','')+'）'):'');
 }
 function renderSector(d,facts){
   const industry=(d&&d._industry)||'';

@@ -1,10 +1,10 @@
-"""资金三角：把"主力估算"升级为多源印证的真机构钱信号。
+"""资金三角：将分档估算和已披露的机构专用席位交叉核对。
 
 A 股个股北向持股自 2024-08 起被交易所停止披露，已无法获取个股级北向。
 本模块改用真实可得的三路口径交叉印证：
   1. 主力资金 —— moneyflow（逐笔分档估算·代理·全市场覆盖）
   2. 龙虎榜机构 —— top_inst 机构专用席位净买（真金白银·上榜才有·稀疏但高信号）
-  3. 大盘北向 —— moneyflow_hsgt 当日净额（真钱·仅大盘级·作环境背景，非个股腿）
+  3. 大盘北向 —— 沿用宏观页口径，历史净额可微调，成交额只展示活跃度。
 
 核心价值：把"只有估算"升级为"真钱印证/背离警示"——
   · 估算净流入 + 龙虎榜机构真买  → 真钱印证（高置信）
@@ -21,6 +21,7 @@ from dataclasses import asdict, dataclass
 import pandas as pd
 
 from app.data.composite_provider import CompositeProvider
+from app.data.northbound import daily_amounts, describe
 from app.factors.breadth_qfq import _recent_trade_dates
 
 # —— 配置化阈值（避免硬编码·可后续按回测校准）——
@@ -29,7 +30,7 @@ _FLOW_EPS_YI = 0.2      # 主力净流入"近似零"带宽（亿元）·消噪
 _INST_EPS_YI = 0.05     # 机构净买"近似零"带宽（亿元）
 
 # —— 三源一致性打分权重（配置化·可后续回测校准）——
-# 打的是『主力估算/龙虎榜机构真钱/北向 三路方向是否一致』,不预测涨跌、不等于胜率。
+# 北向仅在确有历史净额时参与方向评分。分数不代表胜率。
 _SCORE_BASE = 50        # 中性基线
 _W_INST_BUY = 25        # 龙虎榜机构真买基础分（真钱·权重最高·唯一能触发"共振"档）
 _W_INST_DAY = 3         # 每多一日机构净买的持续性加成（持续吸筹置信更高）
@@ -58,13 +59,15 @@ class FundTriangle:
     main_flow_yi: float      # 主力估算·近3日净流入（代理口径·全覆盖）
     inst_net_yi: float       # 龙虎榜机构·近N日净买（真钱·上榜才有）
     on_lhb: bool             # 近N日是否有机构席位足迹
-    north_market_yi: float   # 大盘北向当日净额（环境背景·非个股）
+    north_market_yi: float | None   # 只允许历史净额，缺失不能填零或成交额
     label: str               # 共振标签：真钱印证/背离警示/机构无足迹/资金流出/资金中性
     level: str               # strong / warn / neutral / weak
     detail: str              # 一句话透明说明（可直接展示）
     inst_buy_days: int = 0       # 近N日机构净买天数（持续吸筹·真钱持续性·上榜稀疏故常为0~3）
-    consistency: int = 50        # 三源一致性打分0-100（信号方向一致度·非涨跌预测）
-    consistency_label: str = ""  # 一致性标签：三源共振·偏多 / 资金偏多 / 资金中性 / 资金偏空·背离
+    consistency: int = 50        # 资金一致性打分0-100（信号方向一致度·非涨跌预测）
+    consistency_label: str = ""  # 标签区分两路同向和三路共振
+    north_turnover_yi: float | None = None
+    north_description: str = "未核实，不计分"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -109,14 +112,13 @@ def _consistency(
     main_flow_yi: float,
     inst_net_yi: float,
     on_lhb: bool,
-    north_market_yi: float,
+    north_market_yi: float | None,
     inst_buy_days: int = 0,
 ) -> tuple[int, str]:
-    """三源一致性打分(0-100) + 标签（纯函数·零依赖·可单测）。
+    """资金一致性打分(0-100) + 标签（纯函数）。
 
-    以龙虎榜机构『真钱』为锚、主力估算为辅、北向为环境微调。打的是『三路资金信号
-    方向是否一致』的一致度，**不预测涨跌、不等于胜率**。只有出现机构真买（真钱印证）
-    才可能进入"三源共振"档——无真钱印证时分数封在偏多以下，诚实反映置信边界。
+    以龙虎榜机构专用席位为锚、大单估算为辅。只有历史北向净额可微调。
+    一致性分不预测涨跌，不代表胜率。无第三路方向证据时不标三源共振。
 
     Args:
         main_flow_yi: 主力估算近3日净流入（亿元）。
@@ -126,7 +128,7 @@ def _consistency(
         inst_buy_days: 近N日机构净买天数（持续性加成）。
 
     Returns:
-        (score, label) —— score 为 0~100 整数，label 为四档中文标签。
+        (score, label) —— score 为 0~100 整数，label 为对应证据标签。
     """
     mf = float(main_flow_yi or 0.0)
     inst = float(inst_net_yi or 0.0)
@@ -143,14 +145,19 @@ def _consistency(
         score -= _W_MAIN
     if on_lhb and mf > _FLOW_EPS_YI and inst < -_INST_EPS_YI:   # 真钱与估算背离·额外惩罚
         score -= _W_DIVERGE_PEN
-    if north_market_yi > 0:                              # 北向环境微调
+    if north_market_yi is not None and north_market_yi > 0:
         score += _W_NORTH
-    elif north_market_yi < 0:
+    elif north_market_yi is not None and north_market_yi < 0:
         score -= _W_NORTH
 
     s = max(0, min(100, int(round(score))))
     if s >= _TH_RESONANCE:
-        label = "三源共振·偏多"
+        if mf <= _FLOW_EPS_YI:
+            label = "机构席位偏多"
+        elif north_market_yi is not None and north_market_yi > 0:
+            label = "三源共振·偏多"
+        else:
+            label = "估算与机构席位同向·偏多"
     elif s >= _TH_BULLISH:
         label = "资金偏多"
     elif s <= _TH_BEARISH:
@@ -191,16 +198,16 @@ def _inst_net_map(provider: CompositeProvider, dates: list[str]) -> dict[str, tu
     return {ts: (net[ts], days.get(ts, 0)) for ts in net}
 
 
-def _north_market_yi(provider: CompositeProvider, trade_date: str) -> float:
-    """大盘北向当日净额（亿元）·环境背景。取数失败返回 0.0。"""
+def _north_context(provider: CompositeProvider, trade_date: str):
+    """同日只读一次，保留原始精度供评分，展示转亿元。"""
     try:
-        nf = provider.get_north_flow(trade_date)
+        net, turnover = daily_amounts(provider.get_north_flow(trade_date), trade_date)
     except Exception:
-        return 0.0
-    if nf is None or nf.empty or "north_money" not in nf.columns:
-        return 0.0
-    v = pd.to_numeric(nf["north_money"], errors="coerce").iloc[0]
-    return round(float(v) / 1e4, 2) if pd.notna(v) else 0.0    # 万元 → 亿
+        net, turnover = None, None
+    value, meaning = describe(net, turnover)
+    return (None if net is None else net / 100,
+            None if turnover is None else turnover / 100,
+            f"{value}（{meaning}{'，不计分' if net is None else ''}）")
 
 
 def build_fund_triangle(
@@ -229,7 +236,7 @@ def build_fund_triangle(
     except Exception:
         dates = [trade_date]
     inst_map = _inst_net_map(provider, dates)
-    north = _north_market_yi(provider, trade_date)
+    north, turnover, north_text = _north_context(provider, trade_date)
 
     out: dict[str, FundTriangle] = {}
     for ts in codes:
@@ -244,6 +251,8 @@ def build_fund_triangle(
             inst_net_yi=round(float(inst_val), 2),
             on_lhb=on_lhb,
             north_market_yi=north,
+            north_turnover_yi=turnover,
+            north_description=north_text,
             label=label,
             level=level,
             detail=detail,

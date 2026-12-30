@@ -429,12 +429,12 @@ function detail(r){
       +(r.block_discount!=null&&r.block_discount<-1?' ｜ 🔻大宗折价 <span class="down">'+r.block_discount+'%</span>(出货)':'')
       +'<br>';
   }
-  h+='<b>量化因子</b>：RPS50 '+r.rps50+' ｜ 今日主力 '+(r.main_flow_1d==null?'—':r.main_flow_1d+'亿')+' ｜ 3日主力 '+r.main_flow_3d+'亿 ｜ 均线 '+ma+' ｜ 7日涨幅 '+r.change_7d+'% ｜ 换手 '+r.turnover+'% ｜ 量比 '+r.vol_ratio+' ｜ 当日 '+r.pct_chg+'% ｜ 市值 '+r.circ_mv_yi+'亿<br>';
+  h+='<b>量化因子</b>：RPS50 '+r.rps50+' ｜ 今日主力 '+(r.main_flow_1d==null?'—':r.main_flow_1d+'亿')+' ｜ 3日主力 '+(r.main_flow_3d==null?'—':r.main_flow_3d+'亿')+' ｜ 均线 '+ma+' ｜ 7日涨幅 '+r.change_7d+'% ｜ 换手 '+r.turnover+'% ｜ 量比 '+r.vol_ratio+' ｜ 当日 '+r.pct_chg+'% ｜ 市值 '+(r.circ_mv_yi==null?'—':r.circ_mv_yi+'亿')+'<br>';
   if(r.fund_triangle){ const t=r.fund_triangle;
     h+='<b>💰 资金三角</b>：主力估算 <span class="'+(t.main_flow_yi>=0?'up':'down')+'">'+(t.main_flow_yi>=0?'+':'')+t.main_flow_yi+'亿</span>(代理)'
       +' ｜ 龙虎榜机构 '+(t.on_lhb?('<b>'+(t.inst_net_yi>=0?'+':'')+t.inst_net_yi+'亿</b>(真钱)'):'<span class="neu2">无足迹</span>')
-      +' ｜ 大盘北向 '+(t.north_market_yi>=0?'+':'')+t.north_market_yi+'亿(环境) → <b>'+t.label+'</b>'
-      +'<br><span class="neu2" style="font-size:11px">'+t.detail+'。注：个股北向已停披露·此处北向为大盘环境背景；龙头闷涨多不上龙虎榜→「无足迹」非利空。</span><br>';
+      +' ｜ 大盘北向 '+(t.north_description||'口径未核实').replace(/</g,'&lt;')+' → <b>'+t.label+'</b>'
+      +'<br><span class="neu2" style="font-size:11px">'+t.detail+'。北向为市场背景，无法据此判断个股资金方向。席位未披露不代表没有交易。</span><br>';
   }
   h+='<b>交易计划</b>：买点 '+(r.buy_low||'-')+'~'+(r.buy_high||'-')+' ｜ 🛑止损 '+(r.stop_loss||'-')+' ｜ 🎯止盈 '+(r.take_profit_1||'-')+'/'+(r.take_profit_2||'-')+' ｜ 建议仓位 '+(r.position_pct?(r.position_pct*100).toFixed(0)+'%':'—')+'<br>';
   if(r.reason) h+='<b>分析理由</b>：'+r.reason+'<br>';
