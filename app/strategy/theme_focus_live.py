@@ -17,13 +17,15 @@ _lock = threading.Lock()
 _frames = deque(maxlen=72)
 _inputs = None
 _page = None
+_watch_labels = None
 _PHASES = ("continuous_am", "continuous_pm")
 
 
 def _versions(root, week, day):
     paths = [(root / key / (week+".parquet"), 2 << 20) for key in MAPS]
-    paths += [(root/"factor_table"/(day+"_v45.parquet"), 32 << 20),
-              (root/"tushare_daily"/(day+".parquet"), 4 << 20)]
+    if day:
+        paths += [(root/"factor_table"/(day+"_v45.parquet"), 32 << 20),
+                  (root/"tushare_daily"/(day+".parquet"), 4 << 20)]
     result = []
     for path, size in paths:
         try:
@@ -130,10 +132,59 @@ def _input(now, context, *, allow_empty=False):
         wire.require(allow_empty or _inputs[1])
         return _inputs
     groups, stamps = _read_maps(versions, now, allow_empty=allow_empty)
-    factors, at = _read_factors(root, versions, now, day)
+    factors, at = _read_factors(root, versions, now, day) if day else ({}, None)
     wire.require(versions == _versions(root, week, day))
     _inputs = (key, groups, stamps, factors, at)
     return _inputs
+
+
+def _classify(codes, groups, factors):
+    """Static memberships, independent of quote coverage, gain and flow ranks."""
+    labels = {code: [] for code in codes}
+    wanted = set(codes)
+    for name, members in groups.items():
+        for code in wanted.intersection(members):
+            labels[code].append((len(members), name))
+    return {c: (factors.get(c, {}).get("industry"), tuple(n for _, n in sorted(labels[c])))
+            for c in codes}
+
+
+def personal_watch(board):
+    """Copy only the owner's rows. Never change the shared TTL board or saved replay."""
+    global _watch_labels
+    try:
+        from app.config import get_settings
+        from app.strategy.intraday_desk import scope
+        from app.web.mcp_readonly import _cache_dir, _session
+
+        rows = board.get("watch")
+        codes = scope(rows)
+        if not codes or get_settings().fullpush_demo:
+            return board
+        with _lock:
+            now = datetime.now(SHANGHAI)
+            today = now.strftime("%Y%m%d")
+            if board.get("today", today) != today:
+                return board
+            # Keep the same pre-open industry baseline through lunch and close replay.
+            active, day = _session(now.replace(hour=9, minute=0, second=0, microsecond=0))
+            root = _cache_dir()
+            wire.require(not root.is_symlink() and (not day or day < today))
+            week = now.strftime("%GW%V")
+            ctx = root, week, day, market_state(now, active)["market_state"]
+            key, groups, stamps, factors, at = _input(now, ctx, allow_empty=True)
+            if not _watch_labels or _watch_labels[0] != (key, codes):
+                _watch_labels = ((key, codes), _classify(codes, groups, factors))
+            labels = _watch_labels[1]
+        watch = []
+        for row in rows:
+            industry, concepts = labels.get(row.get("ts_code"), (None, ()))
+            watch.append(dict(row, industry=industry, concepts=list(concepts),
+                              industry_day=day if at else None, concept_week=week if stamps else None))
+        return dict(board, watch=watch)
+    except Exception:
+        log.debug("自选行业及概念暂不可用", exc_info=True)
+        return board
 
 
 def _sample():

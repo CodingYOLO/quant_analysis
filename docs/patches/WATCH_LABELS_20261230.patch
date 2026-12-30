@@ -1,0 +1,182 @@
+--- a/app/web/main.py
++++ b/app/web/main.py
+@@ -2790,4 +2790,9 @@
+             logger.debug("细分题材不可用", exc_info=True)
+             focus = {"available": False, "reason": "细分题材暂不可用"}
++        try:
++            from app.strategy.theme_focus_live import personal_watch
++            board = await run_in_threadpool(personal_watch, board)
++        except Exception:
++            logger.debug("自选分类暂不可用", exc_info=True)
+         return {**board, "status": status(), "theme_focus": focus}
+     except Exception as e:
+@@ -2837,5 +2842,13 @@
+     """
+     from app.strategy.tail_archive import load_replay
+-    return load_replay()
++    from fastapi.concurrency import run_in_threadpool
++    replay = await run_in_threadpool(load_replay)
++    if replay.get("ok") and replay.get("is_today") and replay.get("board"):
++        try:
++            from app.strategy.theme_focus_live import personal_watch
++            return {**replay, "board": await run_in_threadpool(personal_watch, replay["board"])}
++        except Exception:
++            logger.debug("收盘自选分类暂不可用", exc_info=True)
++    return replay
+
+
+--- a/app/web/templates/_realtime_content.html
++++ b/app/web/templates/_realtime_content.html
+@@ -187,6 +187,51 @@
+ {% if not share_mode %}
+ {# 个人数据：持仓与止损，分享页必须隐藏 #}
+-<div class="card" id="rtHoldCard"><h2>👀 自选 / 持仓 · 实时盯盘<span class="rt-tag">自选优先 · 持仓带止损体检</span></h2>
+-  <table><thead><tr><th>股票</th><th>涨幅</th><th>量比</th><th>主动买卖</th><th>体检</th></tr></thead>
++<style>
++  #rtHoldCard .wh-head {display:flex;align-items:baseline;justify-content:space-between;gap:6px 14px;flex-wrap:wrap;margin-bottom:12px}
++  #rtHoldCard h2 {margin:0}
++  #rtHoldCard .wh-note {font-size:12px;color:#a4acc4}
++  #rtHoldCard .wh-stock,#rtHoldCard th {white-space:nowrap}
++  #rtHoldCard .wh-concepts {width:31%}
++  #rtHoldCard .wh-tags {display:flex;gap:4px;flex-wrap:wrap;align-items:center}
++  #rtHoldCard button {font:inherit;font-size:12px;line-height:1.45;padding:2px 7px;border-radius:5px;cursor:pointer;
++    background:#212d4b;color:#a9caff;border:1px solid #324772;max-width:100%;overflow-wrap:anywhere}
++  #rtHoldCard .wh-concept {color:#c8bcff;background:#2a2543;border-color:#403661}
++  #rtHoldCard .wh-more {background:none;color:#aeb9d5;border-color:#414965}
++  #rtHoldCard button:is(:hover,:focus-visible,[aria-pressed=true]) {background:#374d84;color:white;border-color:#8eafff}
++  #rtHoldCard .wh-count {margin-left:6px;font-size:12px;color:#adb7ce;font-weight:400}
++  #rtHoldCard .wh-reset {margin:0 0 10px}
++  #rtHoldCard .wh-kind {font-size:10px;margin-left:5px;background:#262a3e;color:#adb5ce}
++  #rtHoldCard .wh-hold {background:#1a2a48;color:#a9caff}
++  #rtHoldCard .wh-reason {font-size:11px;margin-left:5px}
++  #rtHoldCard .wh-price {font-variant-numeric:tabular-nums;white-space:nowrap}
++  @media(min-width:901px) and (max-width:1100px){
++    #rtHoldCard :is(th,td){padding:8px 5px}
++  }
++  @media(max-width:900px){
++    #rtHoldCard {padding:15px 12px}
++    #rtHoldCard :is(table,tbody){display:block;overflow:visible}
++    #rtHoldCard thead {position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
++    #rtHoldCard tr {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:7px 8px;align-items:center;
++      padding:12px 0;border-top:1px solid #313651}
++    #rtHoldCard td {min-width:0;padding:0;border:0;overflow-wrap:anywhere}
++    #rtHoldCard tr:hover td {background:transparent}
++    #rtHoldCard .wh-stock {grid-area:1/1;white-space:normal;font-weight:600}
++    #rtHoldCard .wh-price {grid-area:1/2;font-weight:600}
++    #rtHoldCard .wh-vol {grid-area:1/3}
++    #rtHoldCard .wh-vol::before {content:"量比 ";color:#98a1bc;font-size:11px}
++    #rtHoldCard .wh-sector {grid-area:2/1}
++    #rtHoldCard .wh-concepts {grid-area:3/1/4/-1;width:auto}
++    #rtHoldCard .wh-action {grid-area:2/2/3/-1;text-align:right}
++    #rtHoldCard .wh-health,#rtHoldCard .rt-empty {grid-column:1/-1}
++    #rtHoldCard button {min-height:27px}
++  }
++</style>
++<div class="card" id="rtHoldCard">
++  <div class="wh-head">
++    <h2>👀 自选 / 持仓 · 实时盯盘<span id="rtWatchCount" class="wh-count"></span></h2>
++    <span class="wh-note">点击标签筛选同类股票 · 概念按成分数量从少到多排列</span>
++  </div>
++  <button type="button" class="wh-reset" id="rtWatchReset" hidden></button>
++  <table><thead><tr><th>股票</th><th>行业板块</th><th>关联概念</th><th>涨幅</th><th>量比</th><th>主动买卖</th><th>体检</th></tr></thead>
+   <tbody id="rtHold"></tbody></table></div>
+ {% endif %}
+--- a/app/web/templates/_realtime_script.html
++++ b/app/web/templates/_realtime_script.html
+@@ -449,23 +449,79 @@
+       <td>${activeTag(op)}</td></tr>`;}).join('');
+ }
++{% if not share_mode %}
++let watchFilter=null, watchRows=[];
++const watchOpen=new Set();
++function watchText(v){
++  return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
++}
++function watchLabel(kind,name){
++  const on=watchFilter?.kind===kind && watchFilter.name===name;
++  return `<button type="button" class="wh-${kind}" data-group="${kind}" aria-pressed="${on}">${watchText(name)}</button>`;
++}
++function watchConcepts(row){
++  const names=Array.isArray(row.concepts)?row.concepts:[];
++  if(!names.length) return '<span class="neu">概念待补</span>';
++  const open=watchOpen.has(row.ts_code);
++  const visible=open?names:names.slice(0,2);
++  if(!open && watchFilter?.kind==='concept' && !visible.includes(watchFilter.name)) visible[1]=watchFilter.name;
++  const more=names.length>2?`<button type="button" class="wh-more" data-expand="${watchText(row.ts_code)}"
++    aria-expanded="${open}" aria-label="${watchText(row.name)}${open?'收起':'展开全部'}概念">${open?'收起':'+'+(names.length-2)}</button>`:'';
++  return '<div class="wh-tags">'+visible.map(n=>watchLabel('concept',n)).join('')+more+'</div>';
++}
+ function renderWatch(rows){
+-  // 分享页(share_mode)不渲染自选/持仓，对应DOM不存在 → 直接返回。
+-  // 不加这道保护会抛 TypeError，**渲染链在这里断掉、后面所有区块都不更新**。
+-  if(!$('rtHold')) return;
+-  if(!rows||!rows.length){ $('rtHold').innerHTML='<tr><td colspan="5" class="rt-empty">还没有自选（在「自选盯盘」加入后，盘中实时显示）</td></tr>'; return; }
++  const body=$('rtHold'), reset=$('rtWatchReset');
++  if(!body || !reset) return;
++  watchRows=Array.isArray(rows)?rows:[];
++  const codes=new Set(watchRows.map(r=>r.ts_code));
++  for(const c of watchOpen) if(!codes.has(c)) watchOpen.delete(c);
++  let shown=watchRows;
++  if(watchFilter){
++    shown=watchRows.filter(r=>watchFilter.kind==='industry'?r.industry===watchFilter.name:
++      Array.isArray(r.concepts)&&r.concepts.includes(watchFilter.name));
++    if(!shown.length){watchFilter=null;shown=watchRows;}
++  }
++  reset.hidden=!watchFilter;
++  reset.textContent=watchFilter?(watchFilter.kind==='industry'?'行业 · ':'概念 · ')+watchFilter.name+'　× 显示全部':'';
++  $('rtWatchCount').textContent=(watchFilter?shown.length+' / ':'')+watchRows.length+' 只';
+   const bd={'健康':'badge-green','中性':'badge-blue','留意':'badge-yellow','风险':'badge-red'};
+-  $('rtHold').innerHTML=rows.map(r=>{
+-    const tag=r.is_holding?'<span class="badge badge-blue" style="font-size:10px;margin-left:4px">持仓</span>'
+-                          :'<span class="badge" style="font-size:10px;margin-left:4px;background:#262a3e;color:#9ca3af">自选</span>';
+-    if(r.no_quote){   // 全推暂无该票(休市/停牌/演示端部分覆盖)·仍列出·不让自选凭空消失
+-      return `<tr><td>${r.name}${tag}</td><td class="neu">—</td><td class="neu">—</td><td class="neu">—</td>
+-        <td><span class="badge" style="background:#262a3e;color:#8a90a0">待接入</span>
+-        <span class="neu" style="font-size:11px">${r.reason||'全推暂无推送'}</span></td></tr>`;
+-    }
+-    const op=Math.round(r.outer_ratio*100);
+-    return `<tr><td>${r.name}${tag}</td><td class="${cls(r.pct_chg)}">${sgn(r.pct_chg)}%</td>
+-      <td class="neu">${r.vol_ratio}</td><td>${activeTag(op)}</td>
+-      <td><span class="badge ${bd[r.label]||'badge-blue'}">${r.label}</span> <span class="neu" style="font-size:11px">${r.reason}</span></td></tr>`;}).join('');
+-}
++  const html=shown.map(r=>{
++    const tag=r.is_holding?'<span class="badge wh-kind wh-hold">持仓</span>':'<span class="badge wh-kind">自选</span>';
++    const ind=r.industry?watchLabel('industry',r.industry):'<span class="neu">行业待补</span>';
++    const action=!r.no_quote && Number.isFinite(r.outer_ratio)?activeTag(Math.round(r.outer_ratio*100)):'—';
++    const hasPrice=!r.no_quote && Number.isFinite(r.pct_chg);
++    const label=r.no_quote?'待接入':r.label;
++    return `<tr data-symbol="${watchText(r.ts_code)}">
++      <td class="wh-stock">${watchText(r.name||r.ts_code)}${tag}</td>
++      <td class="wh-sector" title="${watchText(r.industry_day?'前收行业 · '+r.industry_day:'暂无行业资料')}">${ind}</td>
++      <td class="wh-concepts" title="${watchText(r.concept_week?'成分周 · '+r.concept_week:'暂无概念资料')}">${watchConcepts(r)}</td>
++      <td class="wh-price ${hasPrice?cls(r.pct_chg):'neu'}">${hasPrice?sgn(r.pct_chg)+'%':'—'}</td>
++      <td class="wh-vol neu">${!r.no_quote?watchText(r.vol_ratio??'—'):'—'}</td>
++      <td class="wh-action">${action}</td>
++      <td class="wh-health"><span class="badge ${bd[label]||'badge-blue'}">${watchText(label||'—')}</span><span class="wh-reason neu">${watchText(r.reason||(r.no_quote?'全推暂无推送':''))}</span></td>
++    </tr>`;
++  }).join('')||'<tr><td colspan="7" class="rt-empty">还没有自选（在「自选盯盘」加入后，盘中实时显示）</td></tr>';
++  if(body._watchHTML===html) return;
++  const old=document.activeElement, code=old?.closest('tr')?.dataset.symbol;
++  const restore=body.contains(old);
++  body.innerHTML=html;
++  body._watchHTML=html;
++  if(restore){
++    const next=Array.from(body.querySelectorAll('button')).find(b=>b.closest('tr').dataset.symbol===code &&
++      (old.dataset.expand?b.dataset.expand===code:b.dataset.group===old.dataset.group && b.textContent===old.textContent));
++    next?.focus({preventScroll:true});
++  }
++}
++$('rtHold')?.addEventListener('click',e=>{
++  const b=e.target.closest('button');
++  if(!b) return;
++  const code=b.dataset.expand;
++  if(code) watchOpen.has(code)?watchOpen.delete(code):watchOpen.add(code);
++  else if(b.dataset.group) watchFilter=b.getAttribute('aria-pressed')==='true'?null:{kind:b.dataset.group,name:b.textContent};
++  renderWatch(watchRows);
++});
++$('rtWatchReset')?.addEventListener('click',()=>{watchFilter=null;renderWatch(watchRows);});
++{% else %}
++function renderWatch(){}
++{% endif %}
+ // ⚔️ 竞价·开盘作战台(自选/持仓·9:15-10:30)
+ const TIER_COLOR={'爆量档':'#f6465d','加速档':'#f0a020','顺势档':'#4ade80','平开':'#9ca3af','低开':'#7c9ef8','大幅低开':'#7c9ef8'};
