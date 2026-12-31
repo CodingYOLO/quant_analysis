@@ -1,0 +1,450 @@
+--- a/app/strategy/realtime_hub.py
++++ b/app/strategy/realtime_hub.py
+@@ -457,5 +457,8 @@
+     在唯一出口补零列·下游一律安全（零值=该维度无数据·各块自然显示为空）。
+     """
+-    df = _SNAP.to_df()
++    return _stock_frame(_SNAP.to_df())
++
++
++def _stock_frame(df):
+     if df.empty:
+         return df
+@@ -534,5 +537,27 @@
+                      "msg": "新交易日待开盘（昨日盘面已收盘归档·9:15接入竞价）"})
+         return base
+-    imap = _industry_map()
++    return _compose_board(base, df)
++
++
++def closing_board(quotes, stamp, indices, imap):
++    """同一次只读快照生成 A 股看板和逐股行。独立指数仅沿用缓存，不更新实时看板。"""
++    import pandas as pd
++
++    raw = pd.DataFrame(list(quotes.values()))
++    if not {"ts_code", "price", "prev_close", "pct_chg"} <= set(raw.columns):
++        raise ValueError("收盘快照缺字段，不能补零")
++    df = _stock_frame(raw)
++    base = dict(ok=True, live=False, session="closed", lunch=False, count=len(df),
++                today=time.strftime("%Y%m%d", time.localtime(stamp)),
++                as_of=time.strftime("%H:%M:%S", time.localtime(stamp)),
++                watch=_watch_block(quotes), indices=indices)
++    rows = df.to_dict("records")
++    return _json_safe(_compose_board(base, df, quotes, rows, imap)), rows
++
++
++def _compose_board(base, df, quotes=None, records=None, imap=None):
++    archive = quotes is not None
++    if imap is None:
++        imap = _industry_map()
+     if base["session"] in _AUCTION_SESSIONS:              # 集合竞价：全市场价格+盘口信号(内外盘资金开盘后才有)
+         return _auction_board(base, df, imap)
+@@ -562,18 +587,22 @@
+     base["sectors"] = full[:20]                            # 资金涌入榜(机会·竞速榜板块口径也用)
+     base["sectors_out"] = out_rows                         # 资金撤离(风险)·带撤离趋势
+-    records = df.to_dict("records")                       # 转一次·多块复用
++    if records is None:
++        records = df.to_dict("records")                   # 转一次·多块复用
+     base["battle"] = _battle_block(records, base["session"])   # 竞价·开盘作战台(开盘半小时·自选/持仓)
+     base["open_board"] = _open_board_block(records, base["session"], imap)  # 全市场开盘高开·强承接榜(机会发现)
+     base.update(_radar_block(df, imap))
+-    from app.strategy.market_volume import market_volume_block
+-    base["market_volume"] = market_volume_block(df, base["session"])   # 大盘量能(今日Σ成交额 vs 昨/5日·放量缩量)
++    from app.strategy import market_volume
++    # 归档不得触发冷启动取数。无当日量能基准则留空，关闭时段不写分时曲线。
++    volume_ready = not archive or market_volume._BASE["date"] == base["today"]
++    base["market_volume"] = market_volume.market_volume_block(df, base["session"]) if volume_ready else None
+     base["sentiment"] = _sentiment_block(records, tm)     # 情绪温度计(连板梯队/晋级率/炸板率)
+     from app.strategy.realtime_fund import build_live_mainline
+     base["mainline_live"] = build_live_mainline(base["sectors"], base["sectors_out"], base["sentiment"])  # 今日主攻研判(规则合成)
+-    base["themes"] = _theme_block(records)
+-    base["concepts"] = _concept_block(records)            # 概念/题材级资金榜(竞速榜细分维度)
+-    base["tail"] = _tail_block(records, imap)
++    mapped = not archive or _CONCEPT_MAP is not None
++    base["themes"] = _theme_block(records) if mapped else []
++    base["concepts"] = _concept_block(records) if mapped else []
++    base["tail"] = _tail_block(records, imap, closing=archive)
+     base["flash"] = _flash_block(records)
+-    base["surge"] = _velocity_block(imap)                 # 急拉/涨速(个股涨速竞速也用·带板块)
++    base["surge"] = _velocity_block(imap, quotes)         # 急拉/涨速(个股涨速竞速也用·带板块)
+     base["vol_surge"] = _vol_surge_block(df, imap)        # 异常放量榜(资金关注早信号)
+     from app.strategy.realtime_fund import build_opportunity_radar
+@@ -593,7 +622,10 @@
+     # 🗡穿线雷达：震荡后一阳穿多线(均线粘合被一根K收复·科达利场景·尾盘定型标注)
+     base["pierce_radar"] = _pierce_radar(records, tm, imap)
+-    from app.strategy.follow_radar import safe_build as _follow_radar
++    from app.strategy import follow_radar
+     # 🏄强势延续雷达：已活跃大票"今天继续强"(亨通20260814场景·量比钝化盲区·成交额排名口径)
+-    base["follow_radar"] = _follow_radar(records, tm, imap)
++    if archive and not 0 <= time.time() - follow_radar._LHB["at"] < 3540:
++        base["follow_radar"] = {"ok": False, "rows": [], "note": "收盘时缺少有效龙虎榜缓存"}
++    else:
++        base["follow_radar"] = follow_radar.safe_build(records, tm, imap)
+     from app.strategy.divergence_radar import safe_build as _div_radar
+     # 📉超卖背离雷达：活跃优质×昨收底背离×盘中实时RSI≤30(20260818 用户需求)
+@@ -627,7 +659,7 @@
+
+
+-def _tail_block(records: list[dict], imap: dict) -> dict:
++def _tail_block(records: list[dict], imap: dict, *, closing=False) -> dict:
+     """尾盘异动块（仅尾盘时段且已记录14:30基准时填充）。"""
+-    if not is_tail_session() or not tail_baseline():
++    if (not closing and not is_tail_session()) or not tail_baseline():
+         return {}
+     from app.strategy.realtime_fund import tail_movers, tail_sector_flow
+@@ -718,10 +750,12 @@
+
+
+-def _velocity_block(imap: dict | None = None) -> list[dict]:
++def _velocity_block(imap: dict | None = None, quotes=None) -> list[dict]:
+     """急拉榜：现价 vs 约5分钟前。名称+板块从快照/映射补（个股涨速竞速也用）。"""
+     from app.strategy.realtime_fund import velocity_events
+-    ev = velocity_events(_SNAP.prices(), past_prices(5.0), min_move=1.5)[:20]   # 急拉/个股涨速竞速·放宽到20
++    prices = (_SNAP.prices() if quotes is None else
++              {c: float(q.get("price") or 0.0) for c, q in quotes.items()})
++    ev = velocity_events(prices, past_prices(5.0), min_move=1.5)[:20]
+     for e in ev:
+-        q = _SNAP.get(e["ts_code"])
++        q = (_SNAP if quotes is None else quotes).get(e["ts_code"])
+         e["name"] = (q or {}).get("name", e["ts_code"])
+         e["industry"] = (imap or {}).get(e["ts_code"], "")
+@@ -738,5 +772,5 @@
+
+
+-def _watch_block() -> list[dict]:
++def _watch_block(quotes=None) -> list[dict]:
+     """自选/持仓实时盯盘（读自选库全部·永远镜像完整名单·不漏票）。
+
+@@ -750,5 +784,5 @@
+     for w in db.get_watchlist():
+         is_hold = bool(w.get("is_holding"))
+-        q = _SNAP.get(w["ts_code"])
++        q = (_SNAP if quotes is None else quotes).get(w["ts_code"])
+         if not q:                                    # 全推暂无该票(休市/停牌/演示端只覆盖部分)→仍列出·标待接入
+             out.append({"ts_code": w["ts_code"], "name": w.get("name") or w["ts_code"][:6],
+--- a/app/strategy/tail_archive.py
++++ b/app/strategy/tail_archive.py
+@@ -9,5 +9,5 @@
+ - tail_YYYYMMDD.parquet ：全市场每票一行——收盘状态 + 14:30基准 + 尾盘30分钟派生特征
+   （尾盘涨跌/量能占比/主动净流入/封板状态）。攒 60-90 个交易日后回测"尾盘→次日"。
+-- board_YYYYMMDD.json   ：收盘前最后一版完整看板（含尾盘异动块）。收盘回放直接渲染。
++- board_YYYYMMDD.json   ：与尾盘表同帧生成的收盘看板（指数为独立缓存）。收盘回放直接渲染。
+ - base_YYYYMMDD.json    ：14:30基准落盘（防 14:30-15:00 之间重启丢基准）。
+
+@@ -22,4 +22,8 @@
+ import json
+ import logging
++import math
++import os
++import re
++import tempfile
+ import time
+ from pathlib import Path
+@@ -101,43 +105,104 @@
+
+ def _refresh_last_board(t: float) -> None:
+-    """14:50-15:01 每 tick 刷新"最后一版看板"（此窗内含尾盘异动块·供回放）。"""
++    """沿用尾盘预热。收盘只复用独立指数，个股和广度从收盘快照重算。"""
+     from app.strategy import realtime_hub as hub
+     b = hub.build_board_cached()
+     if b and b.get("count"):
++        # 只保留指数缓存和诊断计数。旧看板的广度、榜单、自选均不进入收盘快照。
+         _LAST_BOARD.update(date=time.strftime("%Y%m%d", time.localtime(t)),
+-                           at=time.strftime("%H:%M:%S", time.localtime(t)), board=b)
++                           at=time.strftime("%H:%M:%S", time.localtime(t)),
++                           board={"count": b["count"], "indices": b.get("indices", [])})
+
+
+ def _archive_once(t: float) -> None:
+-    """15:02 后当日一次：写研究 parquet + 回放看板 JSON（文件存在即跳过）。"""
++    """同一快照生成两份收盘档。已有任一成品时不覆盖、不跨批拼接。"""
+     global _DONE_DATE
++    from app.strategy import realtime_hub as hub
++
+     today = time.strftime("%Y%m%d", time.localtime(t))
+-    pq = _dir() / f"tail_{today}.parquet"
+-    if _DONE_DATE == today or pq.exists():
+-        _DONE_DATE = today
+-        return
+-    rows = _snapshot_records()
+-    if not rows:
+-        return                                           # 节假日/断流·当日如实缺档
+-    base = _BASE["data"] if _BASE["date"] == today else {}
++    if _DONE_DATE == today:
++        return
++    folder = _dir()
++    pq, board_path = folder / f"tail_{today}.parquet", folder / f"board_{today}.json"
++    if os.path.lexists(pq) or os.path.lexists(board_path):
++        if pq.is_file() and board_path.is_file() and not (pq.is_symlink() or board_path.is_symlink()):
++            _DONE_DATE = today
++        else:
++            logger.error("[尾盘归档] %s 已存在单边或异常路径，保留原件，停止写入", today)
++        return
++
++    snap = hub.snapshot()
++    status = snap.read_status()
++    stamp = status["updated_at"]
++    if (status["count"] < _MIN_STOCKS or not 0 <= t - stamp <= 300
++            or time.strftime("%Y%m%d%H", time.localtime(stamp)) != today + "15"):
++        return
++    # read_l1 在锁内复制映射，全推和补价都替换整行。复制前后有更新则等下一次自然 tick。
++    quotes, _ = snap.read_l1()
++    if snap.read_status() != status or len(quotes) != status["count"]:
++        logger.warning("[尾盘归档] %s 取样期间行情更新，未写入", today)
++        return
++    indices = []
++    if _LAST_BOARD["date"] == today and _LAST_BOARD["at"].startswith("15:"):
++        indices = (_LAST_BOARD["board"] or {}).get("indices") or []
++    imap = _industry_map_safe()
++    board, rows = hub.closing_board(quotes, stamp, indices, imap)
++    base, base_at = (_BASE["data"], _BASE["at"]) if _BASE["date"] == today else ({}, "")
++    tail = _tail_rows(rows, base, today, base_at, imap)
++    doc = dict(date=today, saved_at=time.strftime("%H:%M:%S", time.localtime(t)), board=board,
++               index_board_at=_LAST_BOARD["at"] if indices else None)
++    _publish_pair(pq, board_path, tail, doc)
++    _DONE_DATE = today
++    logger.info("[尾盘归档] %s 同帧落盘 %d 只(基准%d只)", today, len(tail), len(base))
++
++
++def _check_pair(rows, doc):
++    b = doc["board"]
++    n = len(rows)
++    if (not _MIN_STOCKS <= n <= 20000 or b.get("ok") is not True or b.get("count") != n
++            or b.get("today") != doc["date"] or b.get("live") is not False
++            or b.get("session") != "closed" or not b["as_of"].startswith("15:")
++            or b["as_of"] > doc["saved_at"]):
++        raise ValueError("收盘样本或时间异常")
++    seen = set()
++    stats = dict(total=n, up=0, down=0, flat=0)
++    for row in rows:
++        code, pct = row["ts_code"], row["pct_chg"]
++        if (row["trade_date"] != doc["date"] or code in seen
++                or not re.fullmatch(r"\d{6}\.(SH|SZ|BJ)", code)
++                or not all(isinstance(row[k], (float, int)) and math.isfinite(row[k])
++                           and row[k] > low for k, low in
++                           (("close", 0), ("prev_close", 0), ("pct_chg", -100)))):
++            raise ValueError("收盘明细无效或重复")
++        seen.add(code)
++        stats["up" if pct > 0 else "down" if pct < 0 else "flat"] += 1
++    if any(b.get("breadth", {}).get(k) != v for k, v in stats.items()):
++        raise ValueError("看板和明细涨跌分类不一致")
++
++
++def _publish_pair(pq, board_path, rows, doc):
++    """先验证临时文件。只创建新路径，看板最后可见，失败只撤回本次创建的明细。"""
+     import pandas as pd
+-    df = pd.DataFrame(_tail_rows(rows, base, today, _BASE["at"], _industry_map_safe()))
+-    tmp = pq.with_suffix(".tmp")
+-    df.to_parquet(tmp, index=False)
+-    tmp.rename(pq)                                       # 原子落盘·读方不会见到半截文件
+-    _save_board(today)
+-    logger.info("[尾盘归档] %s 落盘 %d 只(基准%d只) → %s", today, len(df), len(base), pq.name)
+-
+-
+-def _save_board(today: str) -> None:
+-    """回放看板：优先 14:50-15:01 缓存的那版（含尾盘块）；缺则现算一版兜底。"""
+-    from app.strategy import realtime_hub as hub
+-    b, at = ((_LAST_BOARD["board"], _LAST_BOARD["at"])
+-             if _LAST_BOARD["date"] == today and _LAST_BOARD["board"] else (None, ""))
+-    if b is None:
+-        b = hub.build_board_cached()
+-        at = time.strftime("%H:%M:%S")
+-    (_dir() / f"board_{today}.json").write_text(
+-        json.dumps({"date": today, "saved_at": at, "board": b}, ensure_ascii=False))
++    import pyarrow.parquet as parquet
++
++    _check_pair(rows, doc)
++    with tempfile.TemporaryDirectory(dir=pq.parent, prefix=".close-") as folder:
++        tail_tmp = Path(folder) / pq.name
++        board_tmp = Path(folder) / board_path.name
++        pd.DataFrame(rows).to_parquet(tail_tmp, index=False)
++        board_tmp.write_text(json.dumps(doc, ensure_ascii=False, allow_nan=False), encoding="utf-8")
++        if tail_tmp.stat().st_size > 8 << 20 or board_tmp.stat().st_size > 1 << 20:
++            raise ValueError("收盘归档超出读取上限")
++        fields = ["trade_date", "ts_code", "close", "prev_close", "pct_chg"]
++        with parquet.ParquetFile(tail_tmp) as pf:
++            staged = pf.read(columns=fields, use_threads=False).to_pylist()
++        _check_pair(staged, json.loads(board_tmp.read_bytes()))
++        os.link(tail_tmp, pq)
++        try:
++            os.link(board_tmp, board_path)
++        except OSError:
++            if not pq.is_symlink() and pq.exists() and pq.samefile(tail_tmp):
++                pq.unlink()
++            raise
+
+
+@@ -173,5 +238,5 @@
+     try:
+         from app.strategy import realtime_hub as hub
+-        return hub.industry_map() or {}
++        return hub._IND_MAP or {}  # 只复用已有映射，收盘不冷启动回源
+     except Exception:                                    # noqa: BLE001
+         return {}
+--- a/tests/test_tail_archive.py
++++ b/tests/test_tail_archive.py
+@@ -40,10 +40,23 @@
+ @pytest.fixture()
+ def _arch(tmp_path, monkeypatch):
++    from app.data.fullpush.snapshot import MarketSnapshot
++    from app.strategy import db, follow_radar, market_volume, realtime_hub as hub
++
++    snap = MarketSnapshot()
++    snap.update_many(_ROWS_CLOSE)
++    snap._updated_at = _ts("1500")
++    monkeypatch.setattr(hub, "_SNAP", snap)
++    monkeypatch.setattr(hub, "tech_map", dict)
++    monkeypatch.setattr(hub, "_prev_consec_map", dict)
++    monkeypatch.setattr(hub, "_CONCEPT_MAP", None)
++    monkeypatch.setattr(market_volume, "_BASE", {"date": None})
++    monkeypatch.setattr(follow_radar, "_LHB", {"at": 0, "pool": {}})
++    monkeypatch.setattr(db, "get_watchlist", list)
+     monkeypatch.setattr(TA, "_dir", lambda: tmp_path)
+     monkeypatch.setattr(TA, "_MIN_STOCKS", 1)
+     monkeypatch.setattr(TA, "_industry_map_safe", lambda: {"600000.SH": "股份制银行Ⅱ"})
+-    TA._BASE.update(date="", at="", data={})
+-    TA._LAST_BOARD.update(date="", at="", board=None)
+-    TA._DONE_DATE = ""
++    monkeypatch.setattr(TA, "_BASE", dict(date="", at="", data={}))
++    monkeypatch.setattr(TA, "_LAST_BOARD", dict(date="", at="", board=None))
++    monkeypatch.setattr(TA, "_DONE_DATE", "")
+     yield tmp_path
+
+@@ -66,4 +79,5 @@
+
+     calls = []
++    monkeypatch.setattr(hub.snapshot(), "read_l1", lambda: calls.append(1))
+     monkeypatch.setattr(TA, "_snapshot_records", lambda min_n=1: calls.append(1) or _ROWS_CLOSE)
+     TA.tick(_ts("1510"))                                  # 幂等：已归档不再取快照
+@@ -115,2 +129,131 @@
+     out = TA.load_replay()
+     assert out["ok"] and out["date"] == "20260820" and out["board"]["count"] == 5
++
++def test_same_frame_end_to_end(_arch, monkeypatch):
++    """离线跳帧回归。旧看板、正式快照与冻结后的更新三者必须可区分。"""
++    from datetime import datetime
++    from zoneinfo import ZoneInfo
++    from app.data.fullpush.snapshot import MarketSnapshot
++    from app.strategy import db, realtime_hub as hub
++    from mcp_server.close_breadth import read_close
++    import os
++
++    folder = _arch / "tail_archive"
++    folder.mkdir()
++    cal = _arch / "tushare_trade_cal"
++    cal.mkdir()
++    pd.DataFrame([dict(cal_date="20260824", is_open=1)]).to_parquet(cal / "20260809_20260908.parquet")
++    monkeypatch.setattr(TA, "_dir", lambda: folder)
++    monkeypatch.setattr(TA, "_MIN_STOCKS", 1000)
++    old = dict(ok=True, count=1000, breadth=dict(up=500, down=400, flat=100),
++               indices=[{"code": "TEST"}], watch=[{"name": "OLD"}])
++    monkeypatch.setattr(hub, "build_board_cached", lambda: old)
++    TA.tick(_ts("1500"))
++    snap = MarketSnapshot()
++    quotes = [dict(ts_code=f"60{i:04d}.SH", name="TEST", price=10+d/10, prev_close=10,
++                   pct_chg=d, high=11, low=9) for i,d in enumerate([1]*495+[-1]*398+[0]*107)]
++    # 指数和基金不能进入 A 股分母。
++    snap.update_many(quotes + [dict(quotes[0], ts_code="510300.SH")])
++    snap._updated_at = _ts("1501")
++    monkeypatch.setattr(hub, "_SNAP", snap)
++    monkeypatch.setattr(db, "get_watchlist", lambda: [dict(ts_code="600000.SH")])
++    assemble = hub.closing_board
++    calls = []
++
++    def changed_after_capture(frozen, *args):
++        calls.append(len(frozen))
++        snap.update_external([dict(quotes[0], price=9, pct_chg=-10)])
++        return assemble(frozen, *args)
++
++    def forbidden(*args, **kwargs):
++        pytest.fail("不得重取行情、读取旧看板或冷启动回源")
++
++    monkeypatch.setattr(hub, "closing_board", changed_after_capture)
++    for attr in ("build_board_cached","_index_quotes_cached","stock_df","_industry_map","concept_map"):
++        monkeypatch.setattr(hub, attr, forbidden)
++    for attr in ("get", "prices", "to_df"):
++        monkeypatch.setattr(snap, attr, forbidden)
++    TA._archive_once(_ts("1502"))
++    assert calls == [1001]
++    doc = json.loads((folder / "board_20260824.json").read_bytes())
++    b = doc["board"]
++    assert (b["as_of"], doc["saved_at"]) == ("15:01:00", "15:02:00")
++    assert b["watch"][0]["pct_chg"] == 1 and b["indices"] == old["indices"]
++    assert b["count"] == 1000 and b["live"] is False and b["session"] == "closed"
++    assert doc["index_board_at"] == "15:00:00"
++    at = datetime(2026, 8, 24, 15, 3, tzinfo=ZoneInfo("Asia/Shanghai"))
++    for f in folder.iterdir():
++        os.utime(f, (at.timestamp()-20,)*2)
++    summary = read_close(_arch, now=at, mock=True)
++    assert (summary["up"], summary["down"], summary["flat"]) == (495, 398, 107)
++    assert "watch" not in summary
++    doc["board"]["breadth"].update(old["breadth"])
++    path = folder / "board_20260824.json"
++    path.write_text(json.dumps(doc))
++    os.utime(path, (at.timestamp()-10,)*2)
++    with pytest.raises(ValueError):
++        read_close(_arch, now=at, mock=True)
++
++
++@pytest.mark.parametrize("offset", [-86400, -1, 121])
++def test_reject_stale_preclose_and_future_frames(_arch, monkeypatch, offset):
++    from app.strategy import realtime_hub as hub
++    hub.snapshot()._updated_at = _ts("1500") + offset
++    TA._archive_once(_ts("1502"))
++    assert not list(_arch.iterdir()) and not TA._DONE_DATE
++
++
++def test_capture_race_defers_to_natural_tick(_arch, monkeypatch):
++    from app.strategy import realtime_hub as hub
++    snap = hub.snapshot()
++    original = snap.read_l1
++
++    def unstable():
++        v = original()
++        snap._updated_at += 1
++        return v
++
++    monkeypatch.setattr(snap, "read_l1", unstable)
++    TA.tick(_ts("1502"))
++    assert not list(_arch.iterdir()) and not TA._DONE_DATE
++    monkeypatch.setattr(snap, "read_l1", original)
++    TA.tick(_ts("1503"))
++    assert TA._DONE_DATE == "20260824"
++
++
++@pytest.mark.parametrize("case", ["breadth", "nan", "missing", "invalid_price", "duplicate"])
++def test_invalid_pair_does_not_publish(_arch, monkeypatch, case):
++    from app.strategy import realtime_hub as hub
++    snap = hub.snapshot()
++    if case == "breadth":
++        monkeypatch.setattr(hub, "_radar_block", lambda *_: {"breadth": dict(total=2, up=0, down=2, flat=0)})
++    elif case == "missing":
++        snap._data = {k:{f:v for f,v in r.items() if f!="pct_chg"} for k,r in snap._data.items()}
++    elif case == "duplicate":
++        snap._data["extra"] = _ROWS_CLOSE[0]
++    else:
++        field = "price" if case=="invalid_price" else "pct_chg"
++        snap._data["600000.SH"] = dict(_ROWS_CLOSE[0], **{field:0 if field=="price" else float("nan")})
++    TA.tick(_ts("1502"))
++    assert not list(_arch.iterdir()) and not TA._DONE_DATE
++
++
++@pytest.mark.parametrize("case", ["second_link", "new_board", "existing_tail", "existing_board"])
++def test_no_clobber_or_partial_pair(_arch, monkeypatch, case):
++    from pathlib import Path
++    real_link = TA.os.link
++    pq = _arch / "tail_20260824.parquet"
++    board = _arch / "board_20260824.json"
++    if case.startswith("existing"):
++        (pq if case=="existing_tail" else board).write_bytes(b"prior")
++    else:
++        def link(src, target):
++            if Path(target) == board:
++                if case == "new_board":
++                    board.write_bytes(b"prior")
++                raise OSError("publication interrupted")
++            real_link(src, target)
++        monkeypatch.setattr(TA.os, "link", link)
++    TA.tick(_ts("1502"))
++    assert not TA._DONE_DATE
++    assert sorted(p.read_bytes() for p in _arch.iterdir()) == ([] if case=="second_link" else [b"prior"])
