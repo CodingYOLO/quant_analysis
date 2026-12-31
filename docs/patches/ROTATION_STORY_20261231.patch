@@ -1,0 +1,78 @@
+--- a/app/nodes/quick_report.py
++++ b/app/nodes/quick_report.py
+@@ -78,9 +78,14 @@
+     # the original no-model path and still deliver a deterministic, dated brief.
+     evidence = _cached_evidence(today, session)
+-    if not has_content and evidence.startswith("基准交易日 "):
+-        title = f"【{meta['label']}】{today[4:6]}/{today[6:]} | 收盘数据核对"
++    # Preserve the silent early edition. The normal full report warms its original
++    # tables first; the story only reads local files, never goes to the model.
++    full_close = session == "post" and label_suffix == "完整版"
++    story = _rotation_section(settings, today) if full_close and not has_content else ""
++    if not has_content and (story or evidence.startswith("基准交易日 ")):
++        subject = "今日盘面故事" if story else "收盘数据核对"
++        title = f"【{meta['label']}】{today[4:6]}/{today[6:]} | {subject}"
+         content = (f"# {meta['label']}数据核对 · {now_str}\n\n"
+                    "> 本窗口未取得可用消息，仅列已核实的历史收盘数据，不作消息判断。\n\n"
+-                   + "\n\n".join(evidence.splitlines()))
++                   + (story+"\n\n" if story else "") + "\n\n".join(evidence.splitlines()))
+         filepath = settings.report_dir / f"{today}_{now.strftime('%H%M')}_{session}.md"
+         filepath.write_text(content, encoding="utf-8")
+@@ -112,4 +117,8 @@
+     # ---- 推送标题取 LLM 正文要点（在追加附加块之前计算）----
+     title = f"【{meta['label']}】{today[4:6]}/{today[6:]} | {_headline(content)}"
++    if full_close:
++        story = _rotation_section(settings, today)
++        if story:
++            content = story + "\n\n" + content
+
+     # ---- 盘中时段在正文最前追加「实时盯盘」块（指数+观察池个股live）----
+@@ -761,11 +770,20 @@
+             if idx is None or idx.empty:
+                 continue
++            # A provider can return a nonempty series ending on the previous day.
++            # Don't label that bar as today's close in the narrative.
++            if (not {"trade_date", "ts_code", "close", "pct_chg"} <= set(idx)
++                    or not idx.ts_code.eq(code).fillna(False).all()
++                    or idx.trade_date.astype(str).max() != today or not idx.trade_date.is_unique):
++                continue
+             idx = idx.sort_values("trade_date")
+             close = pd.to_numeric(idx["close"], errors="coerce")
++            chg = pd.to_numeric(idx["pct_chg"], errors="coerce").iloc[-1]
++            if (len(close) < 21 or not close.tail(21).between(0, float("inf"), inclusive="neither").fillna(False).all()
++                    or pd.isna(chg) or not abs(chg) < float("inf")):
++                continue
+             ma5 = close.tail(5).mean()
+             ma20 = close.tail(20).mean()
+             ma20_prev = close.tail(21).head(20).mean() if len(close) >= 21 else ma20
+             last = close.iloc[-1]
+-            chg = pd.to_numeric(idx["pct_chg"], errors="coerce").iloc[-1] if "pct_chg" in idx else 0
+             # 近20日累计回撤（从区间高点）
+             recent20 = close.tail(20)
+@@ -1219,4 +1237,13 @@
+
+
++def _rotation_section(settings, day):
++    try:
++        from app.nodes.rotation_story import build_story
++        return build_story(settings.cache_dir, day)
++    except Exception as exc:
++        logger.warning("盘面故事未通过核对 (%s)，保留原复盘", type(exc).__name__)
++        return ""
++
++
+ def _cached_evidence(today: str, session: str) -> str:
+     try:
+@@ -1409,4 +1436,12 @@
+             info += f"\n【观察池近期券商研报】\n{research_text}\n"
+
++        if label == "盘后完整版":
++            info += """
++写给想练盘感的人。用自然的短段落把大盘、资金、行业、代表股串成一个可以检验的判断。
++少复述榜单。先问只看指数会漏掉什么，再用上涨家数和成交额验证；从同一行业里选一个有依据的
++个股例子，解释它是否代表多数同行，再用一个反例挑战自己的解释。不要把成交额当成净流入。
++仅有收盘日表时只讲收盘差异，严禁虚构早午盘接力、尾盘抢筹、资金从甲转投乙或消息导致上涨。
++结尾留一道具体观察题，说明明天出现什么现象会推翻今天的判断。不得捏造缺失的时间点。
++"""
+         return info + """
+ 请生成【盘后复盘报告】，用 Markdown 给出一份收盘复盘和下一交易日条件计划。

@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from functools import lru_cache
+from heapq import nsmallest
 import json
+from math import ceil
 
 from app.strategy import theme_focus as focus
 from mcp_server.closed_research import _version
@@ -173,6 +175,26 @@ def _condition(row):
     return "观察" if ma or row["support"] or row["resistance"] else "缺前收参考"
 
 
+def _quote_ages(prices, factors, selected, stamp):
+    """Same valid L1 cohort as breadth, measured at sample time. No stale prices in signals."""
+    bands = ([], [])
+    personal = {}
+    for code, q in prices.items():
+        age = stamp - q["ts"]
+        if age > 15:
+            bands[int(age > 60)].append((q["ts"], code))
+            if code in selected:
+                personal[code] = ceil(age)
+    # Bound the response even if the feed stalls. Personal exceptions are never truncated.
+    delayed = []
+    for band in reversed(bands):
+        for ts, code in nsmallest(50, band):
+            name = prices[code].get("name") or factors.get(code, {}).get("name")
+            delayed.append(dict(code=code, name=name if focus.label(name) else "", seconds=ceil(stamp-ts)))
+    slow, old = map(len, bands)
+    return dict(fresh=len(prices)-slow-old, slow=slow, old=old, delayed=delayed, personal=personal)
+
+
 def project(prices, factors, windows, board, codes, levels, stamp):
     """Use the same timestamp, factor partition and industry denominator as the heatmap."""
     sectors = {s["name"]: s for s in board["sectors"]}
@@ -204,4 +226,4 @@ def project(prices, factors, windows, board, codes, levels, stamp):
         tests.append(row)
     tests.sort(key=lambda x: (-x["rps"], x["code"]))
     return dict(watch=watch, candidates=tests[:12], total=len(tests),
-                recent=recent, aligned=aligned)
+                recent=recent, aligned=aligned, quote_ages=_quote_ages(prices, factors, selected, stamp))

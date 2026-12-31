@@ -175,3 +175,39 @@ def test_offline_retention_not_live_or_speed_as_net():
     for seq in ([T-300,T],times[:4]+times[5:],times[::-1],[v+2 for v in times]):
         assert summarize(seq,sector,5,**ok) is None
     assert 'desk_rotation' not in (TEMPLATES.parents[1]/'strategy/theme_focus_live.py').read_text()
+
+
+def test_quote_ages_boundaries_and_sample(frame, monkeypatch):
+    from app.web import mcp_readonly
+    _, body = frame
+    rows = list(data([1]*10).values())
+    for row, age in zip(rows, (0, 15, 15.01, 60, 60.01, 235, 295, 295.01, -1, 2)):
+        row['ts'] = T - age
+    rows[-1]['vol'] = 0
+    rows[5]['name'] = '<img src=x>'
+    monkeypatch.setattr(mcp_readonly, '_sample', lambda kind: (rows, body))
+    view = live.board_focus([dict(ts_code=c) for c in CODES[:10]])
+    desk_view = view['desk']
+    q = desk_view['quote_ages']
+    assert view['market']['n'] == 7 and desk_view['recent'] == q['fresh'] == 2
+    assert q['slow'] == 2 and q['old'] == 3
+    assert [r['seconds'] for r in q['delayed']] == [295, 235, 61, 60, 16]
+    assert q['personal'] == dict(zip(CODES[2:7], [16, 60, 61, 235, 295]))
+    assert not set(desk_view['watch']).intersection(q['personal'])
+    assert '<img' not in json.dumps(q)
+    assert all(set(r) == {'code', 'name', 'seconds'} for r in q['delayed'])
+    assert 'quote_ages' not in json.dumps(live.board_focus(shared=True))
+    assert 'quote_ages' not in json.dumps(live.research({}))
+    assert 'dkQuotes' not in Environment(loader=FileSystemLoader(TEMPLATES)).get_template(
+        '_realtime_content.html').render(share_mode=True)
+
+
+def test_quote_ages_large_cohort_keeps_every_personal_exception():
+    prices = {f'{600000+i}.SH': dict(ts=T-61-i%232) for i in range(1000)}
+    prices.update({f'{601000+i}.SH': dict(ts=T-16-i%45) for i in range(90)})
+    q = desk._quote_ages(prices, {}, {'600000.SH', '601000.SH'}, T)
+    assert q['old'] == 1000 and q['slow'] == 90 and q['fresh'] == 0
+    assert q['personal'] == {'600000.SH': 61, '601000.SH': 16}
+    assert len(q['delayed']) == 100
+    assert sum(r['seconds'] > 60 for r in q['delayed']) == 50
+    assert q['delayed'][0]['seconds'] == 292 and q['delayed'][50]['seconds'] == 60

@@ -7,6 +7,10 @@
   </div>
   <div id="dkBody" hidden>
     <div id="dkOverview"></div>
+    <details id="dkQuotes" hidden>
+      <summary><span id="dkFresh"></span><span id="dkMine"></span></summary>
+      <div id="dkAges"></div>
+    </details>
     <div class="dk-panes">
       <section>
         <div class="dk-line">
@@ -89,6 +93,19 @@
 #dkEvents time{color:var(--blue);margin-right:10px}
 #intradayDesk details{padding:9px 16px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
 #intradayDesk summary{cursor:pointer}
+#dkQuotes{background:#131a27;border-bottom:1px solid var(--line)}
+#dkQuotes summary{line-height:2}
+#dkFresh>*{white-space:nowrap;display:inline-block;margin-right:10px}
+#dkFresh b{color:var(--ink);font-weight:600}
+#dkFresh b:first-child{color:#90c1ff}
+#dkMine:not(:empty){white-space:nowrap;display:inline-block;color:var(--gold);background:#382f21;padding:0 7px;border-radius:4px}
+#dkQuotes summary:after{content:'查看明细';color:var(--blue);margin-left:8px;white-space:nowrap}
+#dkQuotes[open] summary:after{content:'收起明细'}
+#dkQuotes .dk-quotes-list{max-height:184px;overflow:auto;overscroll-behavior:contain;margin:5px 0 8px}
+#dkQuotes .dk-quote{display:flex;flex-wrap:wrap;align-items:center;gap:3px 9px;padding:5px 0;border-bottom:1px solid var(--line)}
+#dkQuotes .dk-quote span:last-child{margin-left:auto}
+#dkQuotes .dk-quote b{overflow-wrap:anywhere}
+#dkQuotes .dk-quote-title{margin-top:7px;color:#c8d5ea;font-weight:600}
 #intradayDesk details p{margin-top:7px}
 .dk-chart{display:block;width:100%;height:38px;margin-top:5px}
 @media(max-width:950px){
@@ -211,7 +228,54 @@
     if(last.summaryOK)add(strip,'small','量能与情绪 '+d.as_of);
     if(m.avg>0&&m.median<0) add(strip,'span','均涨为正，中位数为负','dk-warn');
     if(!last.adequate) add(strip,'span','样本覆盖待核，限已见样本','dk-warn');
-    add(strip,'small','L1 有效报价最老 '+Math.ceil(v.stamp-v.oldest)+' 秒');
+  }
+  function clearAges(){
+    $('Quotes').hidden=true;
+    for(const key of ['Fresh','Mine','Ages']) $(key).replaceChildren();
+  }
+  function quoteAges(){
+    const {v,m,watch}=last, q=v.desk?.quote_ages;
+    const area=$('Ages'), box=$('Fresh');
+    const scroll=[...area.querySelectorAll('.dk-quotes-list')].map(el=>el.scrollTop);
+    clearAges();
+    $('Quotes').hidden=false;
+    if(!q || ![q.fresh,q.slow,q.old].every(n=>Number.isInteger(n)&&n>=0) ||
+       q.fresh+q.slow+q.old!==m.n || !Array.isArray(q.delayed)){
+      box.textContent='L1 报价分布待核';
+      add(area,'small','本次缺少一致的分档统计，不能判断报价覆盖情况。');
+      return;
+    }
+    add(box,'b','L1 报价 · 15 秒内 '+txt(q.fresh/m.n*100,2,'%'));
+    add(box,'span','最新 '+Math.ceil(v.stamp-v.newest)+' 秒');
+    add(box,'span','16–60 秒 '+q.slow+' 只');
+    add(box,'span','超 60 秒 '+q.old+' 只',q.old?'dk-warn':'');
+    const mine=watch.filter(r=>!num(r.ts)).sort((a,b)=>Number(b.held)-Number(a.held));
+    const held=mine.filter(r=>r.held).length;
+    $('Mine').textContent=[held?'持仓 '+held+' 只':'',mine.length>held?'自选 '+(mine.length-held)+' 只':'']
+      .filter(Boolean).join(' · ')+(mine.length?' 待核':'');
+    add(area,'small','北京 '+engine.clock(v.stamp)+' 采样 · '+q.fresh+' / '+m.n+
+        ' 只有效报价在 15 秒内，最久未更新 '+Math.ceil(v.stamp-v.oldest)+' 秒。'+
+        '按采样时刻向上取整，反映单股报价间隔，不能据此认定整站延迟。');
+    function row(el,r,seconds,tag){
+      const line=add(el,'div','','dk-quote');
+      if(tag)add(line,'span',tag,'dk-warn');
+      if(r.name && r.name!==r.code)add(line,'b',r.name);
+      add(line,'small',r.code);
+      add(line,'span',num(seconds)?seconds+' 秒未更新':'未纳入有效样本','dk-warn');
+    }
+    if(mine.length){
+      add(area,'div','自选与持仓 · 暂停个股判断','dk-quote-title');
+      const personal=add(area,'div','','dk-quotes-list');
+      for(const r of mine)row(personal,r,q.personal?.[r.code],r.held?'持仓':'自选');
+      add(area,'small','无有效报价的股票单独标记，未计入上方比例。');
+    }
+    if(q.old+q.slow){
+      const more=q.old+q.slow>q.delayed.length;
+      add(area,'div','有效样本中超过 15 秒的报价 · '+(more?'每档列最久的 50 只，已列 ':'共 ')+q.delayed.length+' 只','dk-quote-title');
+      const list=add(area,'div','','dk-quotes-list');
+      for(const r of q.delayed) row(list,r,r.seconds,'');
+    }else add(area,'div','本次有效样本都在 15 秒内。','dk-quote-title');
+    area.querySelectorAll('.dk-quotes-list').forEach((el,i)=>{el.scrollTop=scroll[i]||0;});
   }
   let plotAmount=false;
   function gridBox(id,cols,kind){
@@ -375,10 +439,12 @@
     $('Body').hidden=!last||collapsed;
     if(!last||collapsed)return;
     overview();rotation();stocks();events();
+    try{quoteAges();}catch(_){clearAges();}
   }
   function pause(reason){
     engine.reset();last=null;pin='';sel='';picked='';autoTail=false;
     $('Stamp').textContent=reason;$('Body').hidden=true;$('Toggle').hidden=true;
+    clearAges();$('Quotes').open=false;
     for(const key of ['Overview','Heat','Compare','Stocks','Stock','Evidence','Events','Since']) $(key).replaceChildren();
   }
   $('Toggle').onclick=()=>{
