@@ -1,6 +1,8 @@
 """Offline acceptance only. No app startup, market feed, private store or notifications."""
 from datetime import datetime, timedelta
 import json
+from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 
 import pandas as pd
@@ -9,6 +11,11 @@ import pytest
 from app.strategy import market_replay as m
 from app.strategy import theme_focus_live as live
 from tests.test_rotation_story import DAY, PREV, STAMP, write
+
+
+def test_replay_cuts_breadth_rank_and_blind_grading():
+    subprocess.run(["node", "--test", str(Path(__file__).with_name("market_replay_cases.js"))],
+                   timeout=15, check=True)
 
 
 def clock(h=9, minute=30, sec=28):

@@ -13,95 +13,441 @@
   const flow = x => (x>0?'+':'')+x.toFixed(3)+' 亿';
   const date = key => key.slice(0,4)+'-'+key.slice(4,6)+'-'+key.slice(-2);
   const pressed = (id,b) => $(id).setAttribute('aria-pressed',String(b));
+  // An L1 comparison is between observations in the same half day, never an
+  // interpolated bar. Counts are a guard against jumps in coverage, not proof
+  // that the exact same securities were present in each sample.
+  const groupAt=(f,key,name)=>f?.[key]?.find(r=>r.name===name);
+  const comparable=(a,b)=>a>0 && b>0 && Math.min(a,b)>=.9*Math.max(a,b);
+  function span(series,start,end) {
+    if(start<1 || end>48 || start>=end || (start<=24 && end>24))return false;
+    const base=series[start];
+    for(let i=start;i<=end;i++){
+      const f=series[i];
+      if(f?.kind!=='l1'||f.mapping!==base.mapping||!comparable(f.n,base.n)||!comparable(f.total,base.total))return false;
+    }
+    return true;
+  }
+  const pp=x=>(x>0?'+':'')+x.toFixed(1)+' 个百分点';
+  const clock=f=>f.clock.slice(0,5);
+  function turningPoints(series,key) {
+    const events=[];
+    for(let i=2;i<=48;i++){
+      if(!span(series,i-1,i))continue;
+      const now=series[i],prev=series[i-1],a=now[key][0],b=prev[key][0];
+      const d=ratio(now)-ratio(prev);
+      const index=now.indices['上证']-prev.indices['上证'];
+      const add=(score,label,why)=>events.push({i,label,why,score});
+      if(Math.abs(d)>=2 && Math.abs(index)>=.1 && d*index<0){
+        add(6+Math.abs(d),'指数与广度背离','上证涨跌幅变化 '+pp(index)+'，上涨占比变化 '+pp(d)+'。');
+      }else if(Math.abs(d)>=3){
+        add(Math.abs(d),d>0?'上涨面扩大':'上涨面收缩',
+          '上涨占比从 '+ratio(prev).toFixed(1)+'% 到 '+ratio(now).toFixed(1)+'%。');
+      }
+      if(!a || !b || !now.mapping)continue;
+      // Two observations on both sides prevent a one-frame spike from
+      // making the original leader's return look like a regime change.
+      const firstOf=f=>f[key].length>1 && f[key][0].mid>f[key][1].mid ? f[key][0].name : null;
+      if(firstOf(now)===a.name && firstOf(prev)===a.name && span(series,i-3,i)){
+        const old=series[i-2],prior=firstOf(old),oldRow=groupAt(old,key,a.name);
+        if(prior && prior===firstOf(series[i-3]) && prior!==a.name && oldRow && comparable(oldRow.n,a.n)
+          && comparable(old[key][0].n,series[i-3][key][0].n) && old[key][0].mapped===series[i-3][key][0].mapped
+          && comparable(b.n,a.n) && oldRow.mapped===a.mapped && b.mapped===a.mapped){
+          add(6,'领涨切换',prior+'之后，'+a.name+'连续两档排第一，当前 '+a.up+'/'+a.n+' 只上涨。');
+        }
+      }
+      const last=groupAt(prev,key,a.name);
+      if(last && last.mapped===a.mapped && comparable(last.n,a.n)){
+        const diff=ratio(a)-ratio(last);
+        if(diff<=-10 && a.mid>=last.mid && a.mid>0)
+          add(5,'前排分化',a.name+'中位涨幅没有下降，但上涨占比变化 '+pp(diff)+'。');
+        if(diff>=10 && a.mid>last.mid && a.up>a.n/2)
+          add(5,'板块扩散',a.name+'中位涨幅上行，上涨占比变化 '+pp(diff)+'。');
+      }
+    }
+    const picks=[];
+    for(const e of events.sort((a,b)=>b.score-a.score || a.i-b.i)){
+      if(picks.every(p=>Math.abs(p.i-e.i)>=4 || (p.i<=24)!==(e.i<=24)))picks.push(e);
+      if(picks.length===4)break;
+    }
+    return picks.sort((a,b)=>a.i-b.i);
+  }
+  const blocks=[['早盘',1,12],['午休前',13,24],['午后',25,36],['尾段',37,48]];
+  // Most frequent unambiguous leader in each block, not a continuous streak.
+  function leaders(series,key){
+    return blocks.map(([label,start,end])=>{
+      const counts=new Map(), sources=new Set();
+      let observed=0;
+      for(let i=start;i<=end;i++){
+        const f=series[i];
+        if(f?.kind!=='l1'||!f.mapping||f[key].length<2)continue;
+        const [a,b]=f[key];
+        sources.add(f.mapping);
+        observed++;
+        if(a.mid===b.mid && a.avg===b.avg)continue;
+        counts.set(a.name,{name:a.name,count:1+(counts.get(a.name)?.count||0),at:i});
+      }
+      const [first,second]=[...counts.values()].sort((a,b)=>b.count-a.count);
+      const winner=sources.size===1 && first && first.count!==second?.count ? first:null;
+      const note=sources.size>1?'分类变化':observed?'并列':'无记录';
+      return {label,start,end,observed,winner,note};
+    });
+  }
+  // A prompt is fixed with information available at the cursor. Only after
+  // choosing a direction may we inspect whether the next three slots exist.
+  function question(f,i,key,r,stock,target) {
+    if(!f || f.kind!=='l1'||i<1||i>45||(i>21&&i<=24))return null;
+    const base={i,key,target};
+    if(target==='group'){
+      if(!r || !f.mapping)return null;
+      return {...base,name:r.name,mapped:r.mapped,n:r.n,label:r.name+'相对市场的强弱差'};
+    }
+    if(target==='stock'){
+      if(!stock)return null;
+      return {...base,code:stock.code,label:stock.name+'相对市场的强弱差'};
+    }
+    return {...base,label:'市场上涨占比'};
+  }
+  function findStock(f,code) {
+    if(!f || !code)return null;
+    if(f.stock?.code===code)return f.stock;
+    for(const row of [...f.sectors,...f.themes]){
+      const s=row.stocks.find(v=>v.code===code);
+      if(s)return s;
+    }
+    return null;
+  }
+  function evaluate(series,q) {
+    const end=q.i+3;
+    if(!span(series,q.i,end))return null;
+    const values=[];
+    for(let i=q.i;i<=end;i++){
+      const f=series[i];
+      if(q.target==='market')values.push(ratio(f));
+      else if(q.target==='group'){
+        const r=groupAt(f,q.key,q.name);
+        if(!r || r.mapped!==q.mapped || !comparable(r.n,q.n))return null;
+        values.push(r.mid-f.mid);
+      }else{
+        const s=findStock(f,q.code);
+        if(!s)return null;
+        values.push(s.pct-f.mid);
+      }
+    }
+    // Use displayed precision so values shown as unchanged cannot score up.
+    const start=Number(values[0].toFixed(2)),finish=Number(values[3].toFixed(2));
+    return {start,finish,up:finish>start};
+  }
+  function endpointExercise(series){
+    if(series[0]?.kind!=='open'||series[49]?.kind!=='close'||series.slice(1,49).some(Boolean))return null;
+    return {start:Number(ratio(series[0]).toFixed(2)),finish:Number(ratio(series[49]).toFixed(2))};
+  }
+  if(typeof document==='undefined'){
+    if(typeof module!=='undefined')module.exports={turningPoints,span,question,evaluate,findStock,leaders,endpointExercise};
+    return;
+  }
+
   let reel, frames=[], slots=[], pos=0, timer, epoch=0, pending, query='', mode='sectors',
-      chosen='', reverse=false, practice=false, busy=false;
-  function stop() {
-    clearInterval(timer); timer=null;
-    put('play',practice?'揭晓下一步':'▶ 播放');
-  }
-  function go(at, manual=true) {
-    if (!reel || busy || at<0 || at>49) return;
-    if (manual) stop();
-    pos=at; put('result',''); render();
-  }
-  const before = () => slots.filter(i => i<pos).pop();
+      chosen='', reverse=false, practice=new URLSearchParams(location.search).get('practice')==='1', busy=false;
+  let cuts=[], periods=[], quiz=null, feedback='', target='market', focusCode='', focusName='', revealed=false;
+  const scores=new Map();
+  const before = () => slots.filter(i => i<pos && (!practice||i>0||!reel.samples)).pop();
   const after = () => slots.find(i => i>pos);
-  function play() {
-    if (timer) { stop(); return; }
-    if (busy || slots.length<2) return;
-    if (practice) { go(after() ?? slots[0]); return; }
-    if (after() == null) go(slots[0]);
-    put('play','Ⅱ 暂停');
-    timer=setInterval(() => {
-      if (after()!=null) go(after(),false);
-      if (after()==null) stop();
-    },Number($('speed').value));
+  function stop() {
+    clearTimeout(timer);timer=null;
+    pressed('highlights',false);
+    put('play','▶ 播放');
   }
-  function guess(wider) {
-    const f=frames[pos], next=after();
-    if (!f || next==null || busy) return;
-    const d=ratio(frames[next])-ratio(f);
-    const gap=next-pos>1, change=(d>0?'+':'')+d.toFixed(1);
-    go(next);
-    put('result',((d>0)===wider?'判断相符':'再看一次')+' · 上涨占比 '+change+' 个百分点'+(gap?'（跨缺档）':''));
+  function highlights(){
+    if(busy||practice||!cuts.length)return;
+    if($('highlights').getAttribute('aria-pressed')==='true'){stop();return;}
+    stop();
+    const queue=cuts.map(x=>x.i);
+    if(slots.at(-1)>queue.at(-1))queue.push(slots.at(-1));
+    pressed('highlights',true);put('play','Ⅱ 暂停');
+    function step(){
+      go(queue.shift(),false);
+      if(queue.length)timer=setTimeout(step,6000);
+      else stop();
+    }
+    step();
+  }
+  function go(at,manual=true){
+    if(!reel||busy||practice||at<0||at>49)return;
+    if(manual)stop();
+    pos=at;render();
+  }
+  function play(){
+    if(timer){stop();return;}
+    if(busy||practice||slots.length<2)return;
+    if(after()==null)go(slots[0]);
+    put('play','Ⅱ 暂停');
+    function schedule(){
+      const speed=Number($('speed').value);
+      const holds=cuts.some(c=>c.i===pos);
+      timer=setTimeout(()=>{
+        const next=after();
+        if(next==null){stop();return;}
+        go(next,false);
+        if(after()==null)stop();else schedule();
+      },holds ? Math.max(4500,speed*2) : speed);
+    }
+    schedule();
+  }
+  function firstTrainingSlot(at=1){
+    return slots.find(i=>i>=at && i<=45 && (i<=21||i>=25));
+  }
+  function resetTraining(){
+    stop();feedback='';target='market';$('target').value=target;
+    pos=practice?(firstTrainingSlot()??slots[0]):slots[0];
+  }
+  function guess(rising){
+    if(!quiz||busy||!practice || revealed)return;
+    if(quiz.daily){
+      const pair=endpointExercise(frames);
+      if(!pair)return;
+      const {start,finish}=pair;
+      feedback=((finish>start)===rising?'判断相符':'判断不符')+' · 开盘 '+start.toFixed(2)+'% → 收盘 '+finish.toFixed(2)+'%。盘中路径未知。';
+      pos=49;revealed=true;render();return;
+    }
+    const q=quiz, end=q.i+3, v=evaluate(frames,q);
+    const key=[reel.day,q.i,q.target,q.name||q.code||'',q.target==='group'?q.key:''].join('/');
+    const time=clock(frames[q.i])+' → '+(frames[end]?clock(frames[end]):reel.times[end]);
+    if(v){
+      const good=v.up===rising;
+      const repeated=scores.has(key);
+      if(!repeated)scores.set(key,{good,up:v.up});
+      const unit=q.target==='market'?'%':' 个百分点';
+      feedback=time+'　'+(good?'判断相符':'判断不符')+' · '+q.label+'从 '+v.start.toFixed(2)+unit+' 到 '+v.finish.toFixed(2)+unit+'。'+(repeated?'重复练习不计分。':'');
+    }else feedback=time+'　样本、分类或中间记录不全，本题不计分。';
+    pos=end;revealed=true;render();
+  }
+  function training(f,r,s){
+    $('training').hidden=!practice;
+    $('controls').hidden=practice;
+    $('seek').disabled=practice;
+    $('practice').textContent=practice?'退出盲盘':'盲盘训练';
+    pressed('practice',practice);
+    quiz=null;
+    if(!practice)return;
+    const score=[...scores.values()];
+    put('score',score.length?'本页首次判断 '+score.filter(x=>x.good).length+'/'+score.length+' 次相符':'只计首次判断');
+    put('result',feedback);
+    if(!reel.samples&&frames[0]?.kind==='open'&&frames[49]?.kind==='close'){
+      $('target').hidden=$('advance').hidden=true;
+      $('choices').hidden=revealed;
+      put('score','开收盘对照 · 不计分');
+      put('prompt',revealed?'可切换交易日继续练习。':'从开盘到收盘，市场上涨占比会提高吗？');
+      if(!revealed)quiz={daily:true};
+      $('wider').disabled=$('narrower').disabled=revealed;
+      return;
+    }
+    $('target').hidden=$('choices').hidden=revealed;
+    $('advance').hidden=!revealed;
+    const next=firstTrainingSlot(pos);
+    if(revealed){
+      $('advance').disabled=next==null;
+      put('advance',next!=null?'继续练习':'本日练习结束');
+      put('prompt',next==null?'本日练习结束，换个日期再练。':'先看同行有没有跟上，再做下一次判断。');
+      return;
+    }
+    quiz=question(f,pos,mode,r,s,target);
+    const eligible=firstTrainingSlot()!=null;
+    $('target').hidden=$('choices').hidden=!eligible;
+    put('prompt',!eligible?'没有可练的盘中时点。开收盘不能替代连续采样。':!quiz?'请先选择当前有记录的对象，或改练大盘。':
+      '约 15 分钟后，'+quiz.label+'会提高吗？'+(target==='market'?'':'比较涨跌幅与市场中位数之差。'));
+    $('wider').disabled=$('narrower').disabled=!quiz;
   }
   function stat(name,text,cls='') {
     const b=elem('div','','stat');
     b.append(elem('small',name),elem('b',text,cls));
     $('stats').append(b);
   }
-  function graph(id,stock=false) {
-    const host=$(id); host.replaceChildren();
-    host.classList.toggle('pair',reel.samples===0);
-    if(!stock)put('chartHint',reel.samples?'柱高为上涨占比 · 虚线为 50% · 空白无采样':'仅比较开收盘 · 中间时段没有记录');
-    if(!reel.samples){
+  // Each row keeps one identity across the full width. A stock absent from the
+  // returned lists is blank until the user explicitly requests its archive.
+  function draw(f,r,s) {
+    const chart=$('plot'), labels=$('labels');
+    chart.replaceChildren();labels.replaceChildren();
+    const group=r?.name||chosen, code=s?.code||focusCode;
+    const benchmark=$('benchmark').value;
+    const tracks=[
+      ['上涨占比',x=>ratio(x)],
+      [benchmark||'市场中位',x=>benchmark?x.indices[benchmark]:x.mid],
+      [group||'板块',x=>groupAt(x,mode,group)?.mid],
+      [s?.name||focusName||query||'代表股',x=>findStock(x,code)?.pct],
+    ];
+    const daily=!reel.samples;
+    chart.classList.toggle('daily',daily);
+    $('axes').hidden=daily;
+    $('seek').hidden=daily||practice;
+    if(daily){
       for(const i of [0,49]){
-        const f=frames[i], hidden=practice&&pos<i;
-        const side=elem('div','','side'+(pos===i?' focus':''));
-        side.append(elem('small',reel.times[i]+' · '+(stock?'涨跌幅':'上涨占比')));
-        if(hidden||!f||(stock&&!f.stock))side.append(elem('b',hidden?'待揭晓':'无记录','dim'));
-        else if(stock)side.append(elem('b',pct(f.stock.pct),tone(f.stock.pct)));
-        else{
-          const bar=elem('div','','breadth'),up=elem('div',''),down=elem('div','');
-          up.style.width=ratio(f)+'%';down.style.width=(100*f.down/f.n)+'%';
-          bar.append(up,down);
-          side.append(elem('b',ratio(f).toFixed(1)+'%',tone(f.up-f.down)),bar,
-            elem('p','中位数 '+pct(f.mid)));
-        }
-        host.append(side);
+        const cell=elem('button','',pos===i?'selected':'');
+        cell.disabled=practice || !frames[i];
+        cell.onclick=()=>go(i);
+        cell.append(elem('small',reel.times[i]));
+        chart.append(cell);
       }
-      return;
     }
     const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-    svg.setAttribute('viewBox','0 0 1000 120');svg.setAttribute('preserveAspectRatio','none');
-    svg.setAttribute('aria-label',stock?'所选股票涨跌幅采样图':'上涨比例时间轴');svg.setAttribute('role','img');
-    function shape(tag,attrs) {
+    svg.setAttribute('viewBox','0 0 1000 208');svg.setAttribute('preserveAspectRatio','none');
+    svg.setAttribute('aria-label','同一时间轴 · 各行分别缩放，空档无可比记录');svg.setAttribute('role','img');
+    function shape(tag,attrs){
       const el=document.createElementNS(svg.namespaceURI,tag);
       Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,String(v)));
       svg.append(el);return el;
     }
-    const visible=slots.filter(i=>!practice||i<=pos);
-    const magnify=stock?Math.max(1,...visible.map(i=>Math.abs(frames[i].stock?.pct||0))):1;
-    shape('rect',{x:0,y:0,width:1000,height:120,fill:'#10192a'});
-    shape('line',{x1:0,x2:1000,y1:60,y2:60,stroke:'#71829a','stroke-dasharray':'5 6'});
-    shape('line',{x1:500,x2:500,y1:0,y2:120,stroke:'#687790','stroke-width':3});
-    for(let i=0;i<50;i++){
-      const x=i*20+10;
-      if(i===pos)shape('rect',{x:x-9,y:0,width:18,height:120,fill:'#ffc97b',opacity:.19});
-      if(practice && i>pos)continue;
-      if(!frames[i] || (stock&&!frames[i].stock)){
-        shape('rect',{x:x-4,y:114,width:8,height:2,fill:'#46526b'}); continue;
+    tracks.forEach(([title,read],row)=>{
+      const value=f?read(f):null;
+      const label=elem('div','');
+      label.title=title;
+      const name=elem('small',title);
+      const v=elem('b',Number.isFinite(value)?(row?pct(value):value.toFixed(1)+'%'):'—',Number.isFinite(value)?tone(value-(row?0:50)):'dim');
+      label.append(name,v);
+      labels.append(label);
+      if(daily){
+        [0,49].forEach((i,col)=>{
+          const num=(!practice||pos>=i)&&frames[i]?read(frames[i]):null;
+          chart.children[col].append(elem('b',Number.isFinite(num)?(row?pct(num):num.toFixed(1)+'%'):'—',
+            Number.isFinite(num)?tone(num-(row?0:50)):'dim'));
+        });
+        return;
       }
-      const v=stock?frames[i].stock.pct:ratio(frames[i]);
-      const y=stock?60-v*53/magnify:110-v;
-      const base=stock?60:110;
-      const rect=shape('rect',{x:x-6,y:Math.min(y,base),width:12,height:Math.max(1.6,Math.abs(base-y)),
-        rx:2,fill:v>(stock?0:50)?'#f58088':v<(stock?0:50)?'#50cfaf':'#8399b9'});
-      const title=document.createElementNS(svg.namespaceURI,'title');
-      title.textContent=frames[i].clock+' · '+v.toFixed(2)+'%';rect.append(title);
+      const vals=frames.map((x,i)=>x&&(!practice||(i>0&&i<=pos))?read(x):null);
+      const scale=row?Math.max(.5,...vals.filter(Number.isFinite).map(Math.abs)):50;
+      const base=row*52+26, mid=row?0:50;
+      shape('rect',{x:0,y:row*52,width:1000,height:51,fill:'#101929'});
+      shape('line',{x1:0,x2:1000,y1:base,y2:base,stroke:'#425574','stroke-dasharray':'5 6'});
+      vals.forEach((num,i)=>{
+        if(!Number.isFinite(num))return;
+        const h=(num-mid)*21/scale,x=i*20+10;
+        const color=num===mid?'#bac7de':num>mid?'#fc8c8f':'#57d6b0';
+        const el=shape('rect',{x:x-7,y:base-Math.max(h,0),width:14,height:Math.max(1.6,Math.abs(h)),rx:1.3,
+          fill:color,opacity:i===pos?1:(i>pos ? .56 : .83)});
+        const tip=document.createElementNS(svg.namespaceURI,'title');
+        tip.textContent=clock(frames[i])+' · '+title+' '+num.toFixed(2)+'%';el.append(tip);
+      });
+    });
+    if(!daily){
+      shape('line',{x1:500,x2:500,y1:0,y2:208,stroke:'#71829a','stroke-width':2});
+      shape('rect',{x:pos*20+1,y:0,width:18,height:208,fill:'#ffd38b','fill-opacity':'.15',stroke:'#ffd38b','stroke-width':2});
+      chart.append(svg);
     }
-    shape('line',{x1:pos*20+10,x2:pos*20+10,y1:1,y2:119,stroke:'#ffd193','stroke-width':2});
-    host.append(svg);
+    put('chartHint',daily?'开收盘对照 · 横线表示缺档或榜外':
+      '广度中线 50% · 其余按昨收 · 各行独立缩放'+(practice?' · 后市隐藏':' · 缺档或榜外留空'));
+    const pick=$('lock');
+    pick.disabled=!s && !query && !chosen;
+    put('lock',chosen||query?'取消跟看':'固定板块与个股');
+    pick.onclick=()=>{
+      if(chosen||query){
+        chosen='';$('group').value=$('symbol').value='';load('',true);
+      }else if(r&&s)pin(r,s);
+    };
+  }
+  function pin(r,s){
+    chosen=r.name;$('group').value=chosen;$('symbol').value=s.code;
+    load(s.code,true);
+  }
+  function podium(f,r){
+    const box=$('podium');box.replaceChildren();
+    const rows=f?.[mode]||[], list=reverse?[...rows].reverse().slice(0,3):rows.slice(0,3);
+    if(!list.length){box.append(elem('p','当前没有达标板块。','dim'));return;}
+    for(const a of list){
+      const b=elem('button',''), v=reverse?a.stocks[1]:a.stocks[0];
+      const name=elem('span',a.name);name.title=a.name;
+      const pctText=elem('b',pct(a.mid),tone(a.mid));
+      b.append(name,pctText,elem('span',a.up+'/'+a.n,'participation'),elem('span',v.name),elem('b',pct(v.pct),tone(v.pct)));
+      b.setAttribute('aria-pressed',String(r?.name===a.name));
+      b.onclick=()=>pin(a,v);
+      box.append(b);
+    }
+  }
+  function markers(){
+    $('highlights').hidden=!cuts.length;
+    const strip=$('leaders');strip.replaceChildren();
+    strip.hidden=practice||!periods.some(p=>p.observed);
+    $('leaderHint').hidden=strip.hidden;
+    if(!strip.hidden){
+      for(const {winner,observed,start,end,label,note} of periods){
+        const cell=elem('button','');
+        cell.disabled=!winner;
+        if(pos>=start&&pos<=end)cell.setAttribute('aria-current','time');
+        cell.append(elem('small',label+' '+(winner?winner.count+'/'+observed:'')),elem('span',winner?.name||note));
+        if(winner){
+          cell.title=winner.name+'在 '+observed+' 档中领涨 '+winner.count+' 次，跳到该段最后一次领涨。';
+          cell.onclick=()=>{
+            // A jump locates the observed frame without changing the pinned stock.
+            reverse=false;go(winner.at);
+          };
+        }
+        strip.append(cell);
+      }
+    }
+    const section=$('chapters');section.replaceChildren();
+    if(practice || !reel.samples){section.hidden=true;return;}
+    section.hidden=false;
+    for(const e of cuts){
+      const b=elem('button','');
+      b.append(elem('b',clock(frames[e.i])),document.createTextNode(' '+e.label));
+      b.title=e.why;
+      b.setAttribute('aria-pressed',String(pos===e.i));
+      b.onclick=()=>go(e.i);section.append(b);
+    }
+    if(!cuts.length)section.append(elem('small','暂无通过相邻采样核对的明显转折。'));
+  }
+  function jumps(){
+    const box=$('jump');box.replaceChildren();
+    if(practice||!reel.samples){box.hidden=true;return;}
+    box.hidden=false;
+    const seen=new Set();
+    for(const [i,label] of [[slots[0],'首条'],[7,'10:00'],[13,'10:30'],[24,'午休前'],[25,'午后'],[43,'14:30'],[49,'收盘']]){
+      if(!frames[i]||seen.has(i))continue;
+      seen.add(i);
+      const b=elem('button',label);b.onclick=()=>go(i);box.append(b);
+    }
+  }
+  function brief(f,r,s) {
+    const box=$('voice');box.replaceChildren();
+    if(!f){box.append(elem('strong','缺少这一档记录'),elem('p','保留空白，下一步跳到实存时点。'));return;}
+    const event=practice?null:cuts.find(e=>e.i===pos);
+    const prior=pos-1, prev=frames[prior];
+    const same=span(frames,prior,pos);
+    const broad=ratio(f);
+    const conflict=f.indices['上证']>0 && f.down>f.n/2;
+    let title=conflict?'上证上涨，多数个股下跌':broad>50?'多数个股在昨收上方':f.down>f.n/2?'多数个股在昨收下方':'涨跌都没过半';
+    const parts=[];
+    if(event){title=event.label;parts.push(event.why);}
+    else if(same){
+      const d=broad-ratio(prev);
+      parts.push('较 '+clock(prev)+'，上涨占比'+(Math.abs(d)<.05?'基本持平。':'变化 '+pp(d)+'。'));
+    }else if(pos===25)parts.push('午后重新观察，不跨午休计算跳变。');
+    else if(f.kind==='l1'&&pos>1)parts.push('上档缺失或口径变化，单看当前。');
+    if(r){
+      let story=r.mid>0 && r.rest<=0?'剔除前三后平均不涨，强势集中。':
+        r.mid>0 && r.up>r.n/2 && broad<50?'局部走强，大盘尚未跟上。':
+        r.up>r.n/2?'多数成员上涨。':'上涨未过半。';
+      const selected=s&&(r.stocks.some(x=>x.code===s.code)||(mode==='sectors'&&s.industry===r.name));
+      if(selected && s.pct>0 && r.up<=r.n/2)story=s.name+'上涨，同行上涨未过半。';
+      if(query && s && !selected)story=s.name+(s.pct>f.mid?'强于':s.pct<f.mid?'弱于':'持平于')+'市场中位数。';
+      const prevStock=same&&s?findStock(prev,s.code):null;
+      const old=same&&groupAt(prev,mode,r.name);
+      if(selected && prevStock && old && comparable(old.n,r.n) && old.mapped===r.mapped){
+        const ds=s.pct-prevStock.pct, dg=r.mid-old.mid;
+        if(ds*dg<0 && Math.abs(ds)>=.1 && Math.abs(dg)>=.1){
+          story=s.name+(ds>0?'走高，板块中位回落。':'回落，板块中位走高。');
+        }else if(dg>0 && ds>0 && ratio(r)>ratio(old)){
+          story=s.name+'与板块同步走高，上涨面扩大。';
+        }
+      }
+      if(event?.label!=='领涨切换'||r.rank!==1)parts.push(r.name+' '+r.up+'/'+r.n+' 涨。'+story);
+      else parts.push('再看多数成员能否跟上。');
+    }else if(s)parts.push(s.name+'较市场中位数 '+pp(s.pct-f.mid)+'。');
+    if(f.kind==='close' && mode==='sectors' && r?.net*r?.mid<0)parts.push('收盘大单与行业中位涨跌幅反向。');
+    if(f.kind==='l1'&&event){
+      if(event.label==='指数与广度背离')parts.push('下一档看指数和多数股票能否同向。');
+      if(event.label==='上涨面收缩' && r?.up>r?.n/2)parts.push('再看局部强势能否守住。');
+      if(event.label==='上涨面扩大' && r?.rest<=0)parts.push('再看其余成分股能否跟上。');
+    }
+    box.append(elem('strong',title),elem('p',parts.join('')||'先看上涨占比，再看板块内部是否同步。'));
   }
   function tabs(f) {
     pressed('themes',mode==='themes');pressed('sectors',mode==='sectors');pressed('reverse',reverse);
@@ -149,7 +495,7 @@
     const box=$('stock'), stock=f?.stock;box.replaceChildren();
     if (!query) {box.append(elem('p','点选板块里的个股，或输入代码，观察它在市场扩散和收缩时的表现。','dim'));return;}
     if (!stock) {
-      box.append(elem('p',reel.ambiguous?'同名股票，请改用完整证券代码。':'该时点没有唯一匹配的有效报价，未沿用旧价。','dim'));
+      box.append(elem('p',!practice&&reel.ambiguous?'同名股票，请改用完整证券代码。':'该时点没有唯一匹配的有效报价，未沿用旧价。','dim'));
     } else {
       box.append(elem('h2',stock.name+'  '+stock.code),elem('p',stock.price.toFixed(2)+' 元　'+pct(stock.pct),tone(stock.pct)));
       const ind=f.sectors.find(row=>row.name===stock.industry);
@@ -158,8 +504,7 @@
       if(stock.turnover!=null)box.append(elem('p','个股累计成交 '+stock.turnover.toFixed(4)+' 亿元','dim'));
       if(stock.age!=null)box.append(elem('small','采样时距这笔报价 '+stock.age+' 秒'));
     }
-    const chart=elem('div','','plot');chart.id='singlePlot';box.append(chart);graph('singlePlot',true);
-    box.append(elem('small',reel.samples?'相对昨收涨跌幅 · 中线为零 · 与主时间轴同步':'相对昨收涨跌幅 · 开收盘对照'));
+    box.append(elem('small','同一只股票的涨跌轨迹见上方第四行。'));
   }
   function funds(f,r) {
     const box=$('money'); box.replaceChildren();
@@ -176,7 +521,7 @@
     box.append(elem('small','日频大单含超大单，与盘中成交额口径不同。'));
   }
   function narrate(f,r) {
-    const box=$('voice'); box.replaceChildren();
+    const box=$('expanded'); box.replaceChildren();
     if(!f){box.append(elem('strong','这个时点没有可核实的记录。'),elem('span',' 播放时将跳到下一条实存记录，不填补这段行情。'));return;}
     const title=ratio(f)>50?'多数股票在昨收上方。':f.down>f.n/2?'多数股票在昨收下方。':'市场分化，涨跌都没过半。';
     const parts=[];
@@ -204,7 +549,6 @@
     }
     box.append(elem('strong',title),elem('span',parts.join('')));
     if(f.kind!=='close')return;
-    const blocks=[['开盘后',1,12],['午休前',13,24],['午后',25,36],['临近收盘',37,48]];
     if(reel.samples){
       const lines=[];
       for(const [name,lo,hi] of blocks){
@@ -230,9 +574,9 @@
     }
   }
   function render(){
-    const f=frames[pos], end=after()==null;
+    const f=frames[pos];
     put('clock',f?.clock||reel.times[pos]);
-    put('phase',!f?'无记录':f.kind==='l1'?(pos<=24?'上午采样':'午后采样'):'盘后日线回看');
+    put('phase',!f?'无记录':f.kind==='l1'?(pos<=24?'上午':'午后'):'日线回看');
     put('coverage',f?'有效 '+f.n.toLocaleString()+' / '+f.total.toLocaleString()+' 只　'+(100*f.n/f.total).toFixed(1)+'%':'未补值');
     $('seek').value=pos;$('seek').setAttribute('aria-valuetext',f?.clock||reel.times[pos]);
     $('stats').replaceChildren();
@@ -248,32 +592,29 @@
       $('distribution').lastElementChild.style.width=(100*f.down/f.n)+'%';
     }
     put('counts',f?'涨 '+f.up+'　平 '+(f.n-f.up-f.down)+'　跌 '+f.down:'');
+    put('amount',f?.amount!=null?'累计成交 '+f.amount.toLocaleString('zh-CN',{maximumFractionDigits:1})+' 亿':'');
     put('indices',f?(Object.entries(f.indices).map(([k,v])=>k+' '+pct(v)).join('　')||'该时点无已核指数'):'');
-    graph('plot'); const r=tabs(f);stockPanel(f);funds(f,r);narrate(f,r);
-    $('prev').disabled=before()==null;$('next').disabled=end;$('play').disabled=slots.length<2;
-    $('training').hidden=!practice;
-    $('wider').disabled=$('narrower').disabled=!f||end;
-    $('speed').disabled=practice;
-    put('about','数据说明 · 盘中实存 '+reel.samples+' / 48 档 · '+(reel.recording?'记录线程已启动':'当前未启动记录'));
-    put('quality',(f?.mapping||'分类来源待核')+'。已过窗口缺失 '+reel.missing.length+' 档，校验失败 '+reel.bad.length+' 档。');
-    $('chapters').replaceChildren();
-    for(const [i,label] of [[slots[0],'首条'],[7,'10:00'],[13,'10:30'],[24,'午休前'],[25,'午后'],[43,'14:30'],[49,'收盘']]){
-      if(!frames[i])continue;
-      const b=elem('button',label);b.setAttribute('aria-pressed',String(pos===i));b.onclick=()=>go(i);$('chapters').append(b);
-    }
-    if(!practice){
-      const shifts=slots.filter(i=>i>1&&i<49&&i!==25&&frames[i-1]&&frames[i].mapping===frames[i-1].mapping);
-      if(shifts.length){
-        const move=i=>ratio(frames[i])-ratio(frames[i-1]);
-        shifts.sort((a,b)=>Math.abs(move(b))-Math.abs(move(a)));
-        const at=shifts[0], delta=move(at);
-        if(Math.abs(delta)>=.05){
-          const button=elem('button','看上涨占比变化最大的一档 · '+frames[at].clock.slice(0,5));
-          button.title='相邻有效盘中档各自样本，跳过午休和断档';
-          button.onclick=()=>go(at);$('chapters').append(button);
-        }
-      }
-    }
+    const r=tabs(f);
+    const s=query?f?.stock:r?.stocks[reverse?1:0];
+    if(s && query){focusCode=s.code;focusName=s.name;}
+    put('relationship',chosen||query?(chosen?'固定板块':'板块随榜')+' · '+(query?'固定个股':'个股随榜'):
+      reverse?'随末位切换 · 看相对落后股':'随首位切换 · 看相对领先股');
+    put('rep',reverse?'落后股':'领先股');
+    put('state',practice?'盲盘练习 · 只看当前及之前的记录。':(reel.samples?'盘中实存 '+reel.samples+'/48 档 · 按记录播放，跳过空档':'仅有日线时点，无盘中采样。')+
+      (reel.closed&&!frames[49]?' 收盘日线待核。':''));
+    training(f,r,s);draw(f,r,s);podium(f,r);brief(f,r,s);
+    markers();jumps();stockPanel(f);funds(f,r);narrate(f,r);
+    $('prev').disabled=before()==null;$('next').disabled=after()==null;
+    $('play').disabled=slots.length<2;
+    $('speed').disabled=!reel.samples;
+    put('about',practice?'数据说明':'数据说明 · 盘中实存 '+reel.samples+' / 48 档 · '+(reel.recording?'记录线程已启动':'当前未启动记录'));
+    put('quality',(f?.mapping||'分类来源待核')+(practice?'':'。已过窗口缺失 '+reel.missing.length+' 档，校验失败 '+reel.bad.length+' 档。'));
+  }
+  function changeMode(){
+    stop();
+    cuts=practice?[]:turningPoints(frames,mode);
+    periods=practice?[]:leaders(frames,mode);
+    if(reel)render();
   }
   async function get(params=''){
     const r=await fetch('/api/market-replay'+params,{cache:'no-store',signal:pending.signal});
@@ -292,14 +633,18 @@
       const day=$('days').value;
       if(!day)throw new Error('还没有符合时间条件的归档。');
       const data=await get('?'+new URLSearchParams({day,stock:input,group:keep?chosen:''}));
-      if(id!==epoch||data.day!==day)return;
+      if(id!==epoch)return;
+      if(data.day!==day)throw new Error('交易日不一致，已停止回放。');
       frames=data.frames;reel=data;query=input;
       slots=frames.flatMap((f,i)=>f?[i]:[]);
       if(!slots.length)throw new Error('该日没有通过时间与完整性核验的档案，请换一个交易日。');
-      if(!keep){pos=slots[0];chosen='';$('symbol').value='';$('group').value='';}
-      const note=data.samples?'盘中实存 '+data.samples+'/48 档。播放自动跳过空白，拖动可检查缺档。':'这个交易日没有盘中采样。仅回看日线中已核实的时点，无法还原盘中过程。';
-      put('state',note+(data.closed&&!frames[49]?' 收盘日线尚未核实。':''));
-      $('stage').hidden=false;render();
+      focusCode=focusName='';
+      if(!keep){
+        chosen='';reverse=false;revealed=false;
+        $('symbol').value=$('group').value='';
+        resetTraining();
+      }
+      $('stage').hidden=false;changeMode();
     } catch(e) {
       if(id===epoch){reel=null;frames=[];slots=[];put('state',e.message);$('stage').hidden=true;}
     } finally {if(id===epoch)busy=false;}
@@ -307,18 +652,37 @@
   $('days').onchange=()=>load();
   $('reload').onclick=()=>load('',false,true);
   $('play').onclick=play;$('prev').onclick=()=>go(before()??pos);$('next').onclick=()=>go(after()??pos);
+  $('highlights').onclick=highlights;
   $('speed').onchange=()=>{if(timer){stop();play();}};
   $('seek').oninput=e=>go(Number(e.target.value));
   $('plot').onclick=e=>{
-    const box=$('plot').getBoundingClientRect(), fraction=(e.clientX-box.left)/box.width;
-    go(!reel.samples?(fraction<.5?0:49):Math.min(49,Math.floor(50*fraction)));
+    if(!reel||practice||!reel.samples)return;
+    const box=$('plot').getBoundingClientRect();
+    go(Math.min(49,Math.floor(50*(e.clientX-box.left)/box.width)));
   };
-  $('practice').onclick=()=>{practice=!practice;pressed('practice',practice);put('practice',practice?'退出遮挡':'遮住后市');stop();if(reel&&!busy)go(slots[0]);};
+  $('benchmark').onchange=()=>{stop();if(reel)render();};
+  $('practice').onclick=()=>{
+    if(busy)return;
+    practice=!practice;
+    revealed=false;
+    pressed('practice',practice);
+    put('practice',practice?'退出盲盘':'盲盘训练');
+    if(!reel)return;
+    // No retrospectively selected boards or tickers survive entering a blind day.
+    if(query||chosen){load();return;}
+    reverse=false;resetTraining();changeMode();
+  };
+  $('advance').onclick=()=>{
+    const i=firstTrainingSlot(pos);
+    if(!practice || busy || i==null)return;
+    pos=i;revealed=false;feedback='';render();
+  };
+  $('target').onchange=()=>{target=$('target').value;if(reel)render();};
   $('wider').onclick=()=>guess(true);$('narrower').onclick=()=>guess(false);
   $('search').onsubmit=e=>{e.preventDefault();load($('symbol').value.trim().toUpperCase(),true);};
   $('watchGroup').onsubmit=e=>{e.preventDefault();chosen=$('group').value.trim();load(query,true);};
   for(const key of ['themes','sectors','reverse'])$(key).onclick=()=>{
-    stop();chosen='';$('group').value='';if(key==='reverse')reverse=!reverse;else mode=key;render();
+    stop();chosen='';$('group').value='';if(key==='reverse')reverse=!reverse;else {mode=key;reverse=false;}changeMode();
   };
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
   document.querySelector('nav .active')?.scrollIntoView({inline:'center',block:'nearest'});
