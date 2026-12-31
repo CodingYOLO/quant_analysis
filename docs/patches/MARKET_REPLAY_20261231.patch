@@ -1,0 +1,57 @@
+--- a/app/web/main.py
++++ b/app/web/main.py
+@@ -105,4 +105,12 @@
+     except Exception:
+         logger.exception("实时枢纽启动失败（不影响其余功能）")
++    # Independent opt-in sampler. Never enable it from an HTTP request.
++    try:
++        import os
++        if os.environ.get("ASTOCK_REPLAY_RECORD") == "1" and get_settings().web_password:
++            from app.strategy.market_replay import start_if_enabled
++            start_if_enabled()
++    except Exception as exc:
++        logger.warning("行情回顾未启动 (%s)", type(exc).__name__)
+     # ⭐交易记录诊断预热（后台线程·不阻塞启动）：20260814 事故——部署重启后
+     #   首个打开交易记录页的人要等 43 秒拉K线，看起来像"记录丢了"。
+@@ -2762,4 +2770,33 @@
+         logger.exception("盯盘报价失败")
+         return {"ok": False, "msg": str(e)}
++
++
++@app.get("/market-replay", response_class=HTMLResponse)
++def market_replay_page(request: Request, _user: str = Depends(require_auth)):
++    if not get_settings().web_password:
++        raise HTTPException(403)
++    return templates.TemplateResponse(request=request, name="market_replay.html",
++                                      context={"page": "market_replay"},
++                                      headers={"Cache-Control": "private, no-store"})
++
++
++@app.get("/api/market-replay")
++def market_replay_data(day: str = "", stock: str = "", group: str = "", _user: str = Depends(require_auth)):
++    from datetime import datetime
++    from app.strategy import market_replay as replay
++    settings = get_settings()
++    if not settings.web_password:
++        raise HTTPException(403)
++    now = datetime.now(replay.SHANGHAI)
++    try:
++        result = (replay.playback(settings.cache_dir, day, stock.strip(), group=group.strip(), now=now)
++                  if day else {"days": replay.available(settings.cache_dir, now)})
++    except BlockingIOError:
++        raise HTTPException(503, "正在读取其他日期，请稍后重试")
++    except ValueError:
++        raise HTTPException(400, "日期或证券标识无效")
++    except OSError:
++        raise HTTPException(503, "回放档案暂不可读")
++    return SafeJSONResponse(result, headers={"Cache-Control": "private, no-store"})
+
+
+--- a/app/web/templates/base.html
++++ b/app/web/templates/base.html
+@@ -133,4 +133,5 @@
+       <a href="/asiamap" {% if page=='asiamap' %}class="active"{% endif %}>🌏 亚太映射</a>
+       <a href="/realtime" {% if page=='realtime' %}class="active"{% endif %}>⚡ 实时盯盘</a>
++      <a href="/market-replay" {% if page=='market_replay' %}class="active"{% endif %}>🎞 行情回顾</a>
+       <a href="/sentiment" {% if page=='sentiment' %}class="active"{% endif %}>🌡️ 大盘情绪</a>
+       <a href="/overview" {% if page=='overview' %}class="active"{% endif %}>🩺 大盘体检</a>
