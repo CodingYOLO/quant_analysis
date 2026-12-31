@@ -17,6 +17,7 @@ _lock = threading.Lock()
 _frames = deque(maxlen=72)
 _inputs = None
 _page = None
+_share_page = None  # Never key the market-only view by a personal watch list.
 _watch_labels = None
 _PHASES = ("continuous_am", "continuous_pm")
 
@@ -247,8 +248,8 @@ def _breadth(row, prices, windows):
                 windows=calc.movement(row["_codes"], prices, windows))
 
 
-def _page_theme(row, prices, factors, windows, rates):
-    result = dict(calc.display(row, prices, factors, windows, True), **_distribution(row, prices))
+def _page_theme(row, prices, factors, windows, rates, stocks):
+    result = dict(calc.display(row, prices, factors, windows, stocks), **_distribution(row, prices))
     result["breadth_compare"] = None
     if row["ref"] is not None:
         # Weight industry up-rates by the very same securities as the price comparison.
@@ -262,7 +263,7 @@ def _page_theme(row, prices, factors, windows, rates):
     return result
 
 
-def calculate(args, prices, groups, factors, windows, *, page=False):
+def calculate(args, prices, groups, factors, windows, *, page=False, stocks=True):
     if args["industry"] and not factors:
         raise ValueError("No verified industry labels")
     rows = calc.rank_themes(prices, groups, factors, args["industry"])
@@ -295,23 +296,23 @@ def calculate(args, prices, groups, factors, windows, *, page=False):
     result["sector_total"] = len(by_ind)
     result["sectors"] = [dict(name=r["theme"], **_breadth(r, prices, windows)) for r in sectors]
     rates = {s["name"]: s["up"] / s["n"] for s in result["sectors"]}
-    result["rows"] = [_page_theme(r, prices, factors, windows, rates) for r in picks]
+    result["rows"] = [_page_theme(r, prices, factors, windows, rates, stocks) for r in picks]
     result["industries"] = {}
     for sector in sectors[:5]:
         ind = sector["theme"]
         selected = calc.rank_themes(prices, groups, factors, ind)
         result["industries"][ind] = [
-            _page_theme(r, prices, factors, windows, rates) for r in calc.distinct(selected, 5)]
+            _page_theme(r, prices, factors, windows, rates, stocks) for r in calc.distinct(selected, 5)]
     return result
 
 
-def _build(args, page, desk_input=None):
+def _build(args, page, desk_input=None, *, stocks=True):
     ctx = _context(datetime.now(SHANGHAI))
     key, groups, stamps, factors, at = _input(datetime.now(SHANGHAI), ctx, allow_empty=page and desk_input is not None)
     now, prices, body = _sample()
     wire.require(_context(now) == ctx)
     windows = calc.intervals(_frames, now.timestamp(), key)
-    result = calculate(args, prices, groups, factors, windows, page=page)
+    result = calculate(args, prices, groups, factors, windows, page=page, stocks=stocks)
     if page and result["market"]:
         total = body.get("coverage", {}).get("snapshot_a_shares")
         result["market"]["snapshot"] = total if type(total) is int and total >= len(prices) else None
@@ -355,9 +356,11 @@ def research(args):
         return _build(wire.selection(args), False)
 
 
-def board_focus(watch=None):
-    """Never attach to the shared TTL dict, replay files or the family board."""
-    global _page
+def board_focus(watch=None, *, shared=False):
+    """Keep both page caches off the hub and replay. Share responses still require projection."""
+    global _page, _share_page
+    if shared and watch is not None:
+        raise ValueError("A shared view cannot take a watch list")
     try:
         now = datetime.now(SHANGHAI)
         if market_state(now,None)["clock_phase"] not in _PHASES:
@@ -384,21 +387,28 @@ def board_focus(watch=None):
                         extra += (desk_evidence.versions(ctx[0], ctx[2]),)
                     except Exception:
                         log.debug("个人观察证据版本暂不可用", exc_info=True)
-            if _page and _page[0] == ((ctx, _versions(*ctx[:3])), extra):
-                cached = _page[1]
+            page = _share_page if shared else _page
+            if page and page[0] == ((ctx, _versions(*ctx[:3])), extra):
+                cached = page[1]
                 if (0 <= now.timestamp()-cached["stamp"] < 8 and now.timestamp()-cached["newest"] <= 15
                         and now.timestamp()-cached["oldest"] <= 300):
                     return cached
-            body = _build(wire.selection({}), True, extra)
+            body = _build(wire.selection({}), True, extra, stocks=not shared)
             stamp = body["sample_at_epoch"]
             result = dict(body["focus"], available=True, stamp=stamp,
                           as_of=datetime.fromtimestamp(stamp, SHANGHAI).strftime("%H:%M:%S"))
             if not result["total"]:
                 # The old theme widget must not interpret missing membership as an empty ranking.
                 result.update(available=False, price_only=True, reason="本周题材成分未核实，暂停题材排名")
-            _page = ((_inputs[0], extra), result)
+            if shared:
+                _share_page = ((_inputs[0], extra), result)
+            else:
+                _page = ((_inputs[0], extra), result)
             return result
     except Exception:
-        _page = None
+        if shared:
+            _share_page = None
+        else:
+            _page = None
         log.debug("题材快照不可用", exc_info=True)
         return dict(available=False, reason="行情、交易日或本周成分未通过核验，暂停排名")

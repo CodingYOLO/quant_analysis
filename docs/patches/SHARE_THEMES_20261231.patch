@@ -1,0 +1,187 @@
+--- a/app/web/share.py
++++ b/app/web/share.py
+@@ -20,8 +20,9 @@
+ import hmac
+ import logging
++import math
+ import time
+ from urllib.parse import parse_qs
+
+-from fastapi import APIRouter, HTTPException, Request
++from fastapi import APIRouter, HTTPException, Request, Response
+ from fastapi.responses import HTMLResponse, RedirectResponse
+
+@@ -41,5 +42,6 @@
+ #: watch/battle=个人持仓数据；flow_picks=选股类内容(用户明确：只留主站·
+ #: 不给家人看选股结果·避免误导——"目前的信息足够了")
+-_PRIVATE_KEYS = ("watch", "battle", "flow_picks", "surge_radar", "pierce_radar")
++_PRIVATE_KEYS = ("watch", "battle", "flow_picks", "surge_radar", "pierce_radar",
++                 "theme_focus", "desk")
+
+
+@@ -118,4 +120,70 @@
+     """
+     return {k: v for k, v in (board or {}).items() if k not in _PRIVATE_KEYS}
++
++
++def _theme_summary(view: dict) -> dict:
++    """Only market aggregates. Project every nested row, even if the owner view evolves."""
++    from datetime import datetime
++    from mcp_server.p0_preview import SHANGHAI
++
++    labels = {"theme", "name", "stage", "week", "factor_day"}
++
++    def fields(row, keys):
++        out = {}
++        for key in keys:
++            value = row[key]
++            if value is None and key in ("limits", "ref", "paired_avg", "excess", "factor_day", "snapshot"):
++                pass
++            elif key in labels:
++                if type(value) is not str:
++                    raise ValueError("Invalid summary label")
++            elif type(value) not in (int, float) or not math.isfinite(value):
++                raise ValueError("Invalid summary field")
++            out[key] = value
++        return out
++
++    def breadth(row):
++        item = fields(row, ("n", "up", "flat", "down", "avg", "median", "rest",
++                            "hot", "limits", "limit_n"))
++        item["windows"] = {
++            m: fields(row["windows"][m], ("n", "seconds", "change", "strength", "breadth"))
++            for m in ("5", "15", "30") if m in row["windows"]
++        }
++        return item
++
++    def theme(row):
++        item = breadth(row)
++        item.update(fields(row, ("theme", "rank", "gain_rank", "mapped", "stage", "ref",
++                                 "ref_n", "paired_avg", "excess")))
++        item["related"] = [name for name in row["related"] if type(name) is str]
++        pair = row.get("breadth_compare")
++        item["breadth_compare"] = fields(pair, ("n", "up", "ref", "gap")) if pair else None
++        return item
++
++    result = fields(view, ("stamp", "oldest", "sample", "week", "factor_day",
++                           "eligible", "total", "sector_total"))
++    sample = datetime.fromtimestamp(result["stamp"], SHANGHAI)
++    result["as_of"] = sample.strftime("%Y-%m-%d %H:%M:%S")
++    market = view["market"]
++    result["market"] = (breadth(market) | fields(market, ("snapshot",))) if market else None
++    result["sectors"] = [breadth(r) | fields(r, ("name", "mapped")) for r in view["sectors"]]
++    result["rows"] = [theme(r) for r in view["rows"]]
++    result["industries"] = {s["name"]: [theme(r) for r in view["industries"][s["name"]]]
++                            for s in result["sectors"][:5] if s["name"] in view["industries"]}
++    result["available"] = True
++    return result
++
++
++def _shared_themes(today, seen):
++    from app.strategy.theme_focus_live import board_focus
++    view = board_focus(shared=True)
++    if view.get("available"):
++        result = _theme_summary(view)
++        if result["as_of"][:10].replace("-", "") == today:
++            # No per-client state. Revalidate the snapshot before acknowledging a repeat.
++            if seen == str(result["stamp"]).removesuffix(".0"):
++                return {"same_stamp": result["stamp"]}
++            return result
++    return {"available": False, "reason": "行情或本周题材成分暂未通过核验，等待更新"}
+
+
+@@ -171,7 +239,8 @@
+
+     @app.get("/s/{token}/api/board")
+-    async def share_board(token: str, request: Request):
++    async def share_board(token: str, request: Request, response: Response):
+         """只读看板——**返回前剥离个人数据**。"""
+         _require_session(token, request)
++        response.headers["Cache-Control"] = "private, no-store"
+         try:
+             from fastapi.concurrency import run_in_threadpool
+@@ -181,4 +250,15 @@
+             board = strip_private(board)                          # ⭐剥离个人数据
+             board["status"] = status()
++            if board.get("session") != "continuous" or board.get("lunch") or board.get("_replay_date"):
++                board["theme_focus"] = {"available": False, "reason": "连续交易时段展示，午后重新积累窗口"}
++            elif not (board.get("ok") and board.get("live") and board["status"].get("live")):
++                board["theme_focus"] = {"available": False, "reason": "等待有效的全推行情"}
++            else:
++                try:
++                    board["theme_focus"] = await run_in_threadpool(
++                        _shared_themes, board.get("today"), request.headers.get("X-Theme-Stamp"))
++                except Exception:
++                    logger.debug("分享页题材暂不可用", exc_info=True)
++                    board["theme_focus"] = {"available": False, "reason": "细分题材暂不可用，等待更新"}
+             return board
+         except Exception as e:
+--- a/app/web/templates/realtime_share.html
++++ b/app/web/templates/realtime_share.html
+@@ -23,5 +23,18 @@
+   #rtAucCard  { order:-12; }
+   #rtRotCard  { order:-10; }   /* ⭐重点：资金流入/流出 */
+-  #rtFeedCard { order:-9;  }   /* 播报紧随其后 */
++  #themeFocus { order:-9; min-width:0; }
++  #rtFeedCard { order:-8; }
++  #themeFocus .tf-context { padding:5px 0; line-height:1.6; }
++  #themeFocus .tf-context + .tf-context { border-top:1px solid #30374e; }
++  #themeFocus .tf-steps { display:flex; flex-wrap:wrap; gap:1px 12px; color:#aebbd2; }
++  #themeFocus .tf-steps > span { white-space:nowrap; }
++  @media (max-width:880px) {
++    #themeFocus .tf-steps { display:grid; flex-basis:100%; grid-template-columns:repeat(3,1fr); gap:2px; }
++    #themeFocus .tf-steps > span { padding:3px; background:#121828; border-radius:4px; text-align:center; }
++    #themeFocus .tf-steps > span > span { display:block; font-size:14px; font-weight:600; }
++    #themeFocus .tf-context > b { flex-basis:100%; font-size:14px; }
++    #themeFocus .tf-preview { line-height:1.65; }
++    #themeFocus select { min-height:36px; }
++  }
+
+ {% endblock %}
+@@ -34,4 +47,5 @@
+ const API_BASE = window.API_BASE, SHARE_MODE = window.SHARE_MODE;</script>
+ {% include "_realtime_qnav.html" %}
++{% include "_theme_focus.html" %}
+ <!-- 📢 播报区：把原本推到 Bark 的全市场提醒直接显示在网页上，
+      不装 App 也能看，想看才看、不打扰。个人信号(自选/持仓)不会出现在这里。 -->
+--- a/app/web/templates/_realtime_qnav.html
++++ b/app/web/templates/_realtime_qnav.html
+@@ -38,5 +38,6 @@
+ <div class="qnav-wrap">
+ <div class="qnav" role="navigation" aria-label="页面快捷跳转">
+-  {% if not share_mode %}<a class="key" href="#intradayDesk">盘中观察</a><a class="key" href="#themeFocus">细分题材</a>{% endif %}
++  {% if not share_mode %}<a class="key" href="#intradayDesk">盘中观察</a>{% endif %}
++  <a class="key" href="#themeFocus">细分题材</a>
+   <a class="key" href="#rtRotCard">💰 资金流向</a>
+   {% if share_mode %}<a href="#rtFeedCard">📢 播报</a>{% endif %}
+--- a/app/web/templates/_realtime_script.html
++++ b/app/web/templates/_realtime_script.html
+@@ -605,13 +605,25 @@
+   window.renderIntradayDesk?.(null);
+   window.renderThemeFocus?.(null);
+-  if(SHARE_MODE || !_lastBoard?.theme_focus) return;
++  if(!_lastBoard?.theme_focus) return;
+   _lastBoard={..._lastBoard,theme_focus:{available:false,reason:'行情读取失败，等待更新'}};
+-  if(_raceGran==='concept' && _raceMode==='gain') renderRace(_lastBoard);
++  if(!SHARE_MODE && _raceGran==='concept' && _raceMode==='gain') renderRace(_lastBoard);
+ }
+ let _boardDay='', _tickSerial=0, _tickShown=0;
++async function readBoard(){
++  const prior=SHARE_MODE && _lastBoard?.theme_focus;
++  const canReuse=prior?.available && Number.isFinite(prior.stamp);
++  const opts=canReuse?{headers:{'X-Theme-Stamp':String(prior.stamp)}}:undefined;
++  const d=await (await fetch(RT_API + '/board',opts)).json();
++  if(SHARE_MODE && d.theme_focus?.same_stamp!==undefined){
++    // Ignore a late acknowledgement if a different tick cleared or replaced the view.
++    d.theme_focus=canReuse && prior===_lastBoard?.theme_focus && prior.stamp===d.theme_focus.same_stamp
++      ?prior:null;
++  }
++  return d;
++}
+ async function tick(){
+   const seq=++_tickSerial;
+   try{
+-    let d=await (await fetch(RT_API + '/board')).json();
++    let d=await readBoard();
+     if(seq<_tickShown) return;
+     _tickShown=seq;

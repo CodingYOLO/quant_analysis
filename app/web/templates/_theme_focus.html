@@ -30,7 +30,7 @@
     </details>
     <div id="tfCards" aria-label="按强度排序的细分题材"></div>
     <details id="tfPanel">
-      <summary id="tfExpand">题材榜单与个股</summary>
+      <summary id="tfExpand">{% if share_mode %}题材榜单与广度对比{% else %}题材榜单与个股{% endif %}</summary>
       <div id="tfDetail"></div>
       <div class="tf-scroll" tabindex="0" aria-label="题材详情，可横向滚动">
         <table aria-label="细分题材强度排行">
@@ -41,12 +41,12 @@
       </div>
     </details>
   </div>
-  <details class="tf-rules"><summary>看懂广度、排名和回踩</summary>
+  <details class="tf-rules"><summary>看懂广度、排名{% if not share_mode %}和回踩{% endif %}</summary>
     <p>上涨占比 = 涨幅为正的家数 ÷ 有效家数。红、灰、绿依次为涨、平、跌。市场分母来自同次全推有效报价，非上市总数。无量、停牌、补价、过期和缺失不算平盘。不同题材可能包含同一只股票，家数不可相加。</p>
     <p>行业按前收分类，题材按本周已知成分。每组有效至少 5 家、覆盖至少 70% 才入榜。选行业后只统计交集。涨停只在上限价有效时统计。行业超额和广度差用同一批可比股票，按题材内各行业家数加权。若某个参与对比的行业未达到覆盖要求，广度差留空。</p>
-    <p>题材按中位涨幅和剔除涨幅前三后均涨的较低值排序。成分交并比 ≥65% 且强度差小于 1 个百分点时合并，名次可能跳号。未合并均涨榜见“实时排名 → 题材 → 涨幅”。</p>
+    <p>题材按中位涨幅和剔除涨幅前三后均涨的较低值排序。成分交并比 ≥65% 且强度差小于 1 个百分点时合并，名次可能跳号。{% if share_mode %}这里独立比较全部达标题材。下方实时排名中的题材涨幅仅对原榜重排，范围不同。{% else %}未合并均涨榜见“实时排名 → 题材 → 涨幅”。{% endif %}</p>
     <p>变化均为百分点。以窗口两端相同的股票计算，交集不足当前样本的 90% 或少于 5 家时留空。午休后重新计时。广度反映参与度，无法证明资金流入。</p>
-    <p>趋势股要求前收在上行 MA20 上方、RPS120 ≥70、现价仍在线上。回踩观察另要求日低在昨日 MA20 的 −2% 至 +1%，现价不高于该线 3% 且较日低回升 ≥0.5%。未确认缩量或筹码压力。</p>
+    {% if not share_mode %}<p>趋势股要求前收在上行 MA20 上方、RPS120 ≥70、现价仍在线上。回踩观察另要求日低在昨日 MA20 的 −2% 至 +1%，现价不高于该线 3% 且较日低回升 ≥0.5%。未确认缩量或筹码压力。</p>{% endif %}
   </details>
 </section>
 <style>
@@ -110,6 +110,7 @@
 <script>
 (() => {
   const byId=id=>document.getElementById(id);
+  const expandLabel=byId('tfExpand').textContent;
   const select=byId('tfSector'), table=byId('tfTable'), detail=byId('tfDetail'), panel=byId('tfPanel');
   const cards=byId('tfCards'), breadth=byId('tfBreadth'), sectors=byId('tfSectorTable');
   const order=byId('tfOrder'), compare=byId('tfCompare'), periods=['5','15','30'];
@@ -139,12 +140,18 @@
     paint(add(line,'span','均涨 '),r.avg);
     add(line,'span','上涨 '+ratio(r)+'  ·  '+r.up+'/'+r.n+' 家');
     add(line,'span','平 '+r.flat+'  跌 '+r.down);
+    {% if share_mode %}
+    add(line,'span','广度变化（百分点）','tf-meta');
+    const change=add(line,'span','','tf-steps');
+    for(const m of periods) delta(add(change,'span',m+' 分钟 '),r.windows[m]);
+    {% else %}
     const change=add(line,'span','广度变化 ');
     for(const m of periods){
       add(change,'span',' '+m+'分 ');
       delta(change,r.windows[m]);
     }
     add(change,'span',' 个百分点','tf-meta');
+    {% endif %}
     const warning=facts(r);
     if(warning) add(line,'span',warning,'tf-warn');
     if(r.snapshot && r.n/r.snapshot<.7) add(line,'span','行情覆盖不足七成','tf-warn');
@@ -235,6 +242,7 @@
       }
     }
     if(!r.windows['5']) add(detail,'div','短窗样本不足，暂不判断扩散。缺失以 — 显示。','tf-meta');
+    {% if not share_mode %}
     const stocks=add(detail,'div','','tf-grid');
     for(const [key,label] of [['leaders','领涨'],['core','趋势补充'],['retests','回踩观察']]){
       const col=add(stocks,'div',''); add(col,'b',label);
@@ -252,6 +260,7 @@
         }
       }
     }
+    {% endif %}
   }
   function draw(reason=''){
     if(!view) return;
@@ -260,8 +269,8 @@
     const current=rows.find(r=>r.theme===chosen)||rows[0];
     if(chosen && current?.theme!==chosen){chosen=''; reason='原选题材已离榜。'; panel.open=false;}
     const scope=name?name+' 行业内交集':'跨行业 · '+view.eligible+'/'+view.total+' 个题材达标';
-    const hint=rows.length?'按强度排序，点题材看个股':'暂无达到覆盖要求的题材';
-    byId('tfStatus').textContent=reason+scope+' · '+hint+(view.factor_day?'':' · 前收行业及趋势未核验');
+    const hint=rows.length?'{% if share_mode %}按强度排序，点开看变化{% else %}按强度排序，点题材看个股{% endif %}':'暂无达到覆盖要求的题材';
+    byId('tfStatus').textContent=reason+scope+' · '+hint+(view.factor_day?'':' · 前收行业{% if not share_mode %}及趋势{% endif %}未核验');
     const active=document.activeElement;
     const prevFocus=table.contains(active)?active.textContent:null;
     const prevCard=cards.contains(active)?active:null;
@@ -275,7 +284,7 @@
     drawSectors();
     cards.hidden=panel.hidden=!rows.length;
     if(!rows.length){ detail.replaceChildren(); return; }
-    byId('tfExpand').textContent='题材榜单与个股 · '+current.theme+' · '+rows.length+' 组';
+    byId('tfExpand').textContent=expandLabel+' · '+current.theme+' · '+rows.length+' 组';
     for(const r of rows.slice(0,3)){
       const b=preview(r,current);
       b.setAttribute('data-theme',r.theme);
@@ -304,7 +313,7 @@
       byId('tfBody').hidden=true; select.hidden=true; byId('tfMeta').textContent='';
       byId('tfStatus').textContent=next && next.reason || '当前无可核验的题材快照';
       panel.open=compare.open=false;
-      byId('tfExpand').textContent='题材榜单与个股';
+      byId('tfExpand').textContent=expandLabel;
       byId('tfSectorSummary').textContent='行业广度';
       for(const el of [detail,table,breadth,cards,sectors,select]) el.replaceChildren();
       return;
@@ -314,7 +323,7 @@
     byId('tfBody').hidden=false;
     const coverage=view.sample+(view.market?.snapshot?'/'+view.market.snapshot:'');
     const age=Number.isFinite(view.oldest)?' · 报价最早距采样 '+Math.ceil(view.stamp-view.oldest)+' 秒':'';
-    byId('tfMeta').textContent='全推 '+view.as_of+' · 有效 '+coverage+' 家'+age+' · 成分 '+view.week+
+    byId('tfMeta').textContent='全推 {% if share_mode %}· 北京时间 {% endif %}'+view.as_of+' · 有效 '+coverage+' 家'+age+' · 成分 '+view.week+
       (view.factor_day?' · 前收 '+view.factor_day:'');
     const saved=select.value;
     const names=Object.keys(view.industries);

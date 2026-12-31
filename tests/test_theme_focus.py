@@ -168,6 +168,7 @@ def frame(tmp_path, monkeypatch):
     monkeypatch.setattr(live,"datetime",Clock)
     monkeypatch.setattr(live,"_inputs",None)
     monkeypatch.setattr(live,"_page",None)
+    monkeypatch.setattr(live,"_share_page",None)
     monkeypatch.setattr(live,"_frames",live.deque(maxlen=72))
     monkeypatch.setattr(api,"_cache_dir",lambda:tmp_path)
     monkeypatch.setattr(api,"_session",lambda now:(True,day))
@@ -229,12 +230,15 @@ def test_templates_render_and_parse(tmp_path):
     for shared in (True,False):
         name="realtime_share.html" if shared else "realtime.html"
         doc=env.get_template(name).render(share_mode=shared, token="example",page="realtime")
-        assert ('id="themeFocus"' in doc) is (not shared)
-        assert ('href="#themeFocus"' in doc) is (not shared)
+        assert doc.count('id="themeFocus"')==doc.count('href="#themeFocus"')==1
+        assert doc.count('id="tfSectorTable"')==doc.count('window.renderThemeFocus=d=>')==1
         if shared:
-            assert 'id="tfSectorTable"' not in doc and 'window.renderThemeFocus=d=>' not in doc
+            assert 'id="intradayDesk"' not in doc and 'href="#intradayDesk"' not in doc
+            assert '题材榜单与广度对比' in doc and '题材榜单与个股' not in doc
+            assert 'r.stocks[key]' not in doc and '点题材看个股' not in doc
         else:
             assert doc.index('id="rtStatus"') < doc.index('id="themeFocus"') < doc.index('id="rtIndexCard"')
+            assert '题材榜单与个股' in doc and 'r.stocks[key]' in doc
         for script in re.findall(r"<script[^>]*>(.*?)</script>",doc,re.S):
             if script.strip():
                 subprocess.run(["node","--check"],input=script,text=True,check=True)
@@ -277,11 +281,17 @@ def test_revoke_while_computing(frame, monkeypatch):
     assert res.status_code==503 and "forbidden" not in res.text
 
 
+def render_focus(shared=False):
+    root=Path(__file__).resolve().parents[1]/"app/web/templates"
+    env=Environment(loader=FileSystemLoader(root),autoescape=True)
+    return env.get_template("_theme_focus.html").render(share_mode=shared)
+
+
 def test_interaction_and_stale_clear(frame):
     """Run the actual inline JS using a minimal DOM and a synthetic Web response."""
     import json
     view=live.board_focus()
-    doc=(Path(__file__).resolve().parents[1]/"app/web/templates/_theme_focus.html").read_text()
+    doc=render_focus()
     code=re.search(r"<script>(.*?)</script>",doc,re.S).group(1)
     driver=DOM_DRIVER
     check="""
@@ -475,7 +485,7 @@ def test_top_cards_industry_sorting_and_stale_clear():
     groups={"少数拉动":CODES[:10],"多股上涨":CODES[10:20]}
     view=live.calculate(wire.selection({}),p,groups,f,w,page=True)
     view.update(stamp=T,available=True,as_of="10:15",week="示例",sample=len(p),factor_day="示例")
-    doc=(Path(__file__).resolve().parents[1]/"app/web/templates/_theme_focus.html").read_text()
+    doc=render_focus()
     code=re.search(r"<script>(.*?)</script>",doc,re.S).group(1)
     check=r"""
 window.renderThemeFocus({theme_focus:view});
