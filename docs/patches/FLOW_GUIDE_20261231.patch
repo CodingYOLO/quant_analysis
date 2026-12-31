@@ -1,0 +1,516 @@
+--- a/app/web/templates/demons.html
++++ b/app/web/templates/demons.html
+@@ -40,28 +40,32 @@
+ </style>
+
+-<h1>🐉 板块股性档案 <span style="font-size:12px;color:#8b93a7;font-weight:400">每个板块最能涨/最易连板的票 · 旗手=板块情绪温度计 · 点行展开详情</span></h1>
+-
+-<div class="dm-note">
+-  ⚠️ <b style="color:#e0a030">用途边界（先读这个）</b>：这页是<b>温度计和熟悉度工具，不是买入清单</b>。
+-  ① 主线判断后先看旗手状态——旗手涨停=板块情绪确认、旗手趴窝=主线存疑；
+-  ② 盯住这一百来只股性票深看，胜过五千只浅扫；
+-  ③ <b style="color:#f6465d">接力妖股是负期望</b>——游资接力因子 IC -0.07（全系统最稳定的负值），
+-  启动档案是描述性归档、未验证预测力。数据每日随因子表更新。
+-</div>
++<h1>🐉 板块股性档案 <span style="font-size:12px;color:#8b93a7;font-weight:400">每个板块最能涨/最易连板的票 · 旗手仅代表活跃样本 · 点行展开详情</span></h1>
++
++<div class="dm-note">先辨别旗手独涨还是同伴跟涨，再核实回调股的承接。涨幅按当前可用时点展示，回调、资金与股性均按档案日。活跃样本无法代表全行业，档案资金为入档样本的估算，历史活跃度不能预测收益。</div>
++<style>
++#dm-review{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:10px;margin:10px 0 16px}
++#dm-review article{min-width:0;color:#c5d3ee;font-size:13px;line-height:1.7;border:1px solid #324263;background:#151c30;border-radius:10px;padding:12px}
++#dm-review b{display:block;color:#f5f8ff;font-size:15px}
++#dm-review a{color:#9abaff;text-decoration:underline}
++#dm-review .dm-check{color:#89d9cb}#dm-review .dm-warn{color:#f2bfa3}
++.dm-bar{flex-wrap:wrap}
++</style>
+
+ <div class="dm-bar">
+   <input id="dm-search" placeholder="🔍 搜板块/股票名…">
+   <span class="neu" style="font-size:11.5px">排序：</span>
+-  <button class="dm-sort on" data-k="today">🔥 今日最强</button>
++  <button class="dm-sort on" data-k="today">活跃样本涨幅</button>
+   <button class="dm-sort" data-k="heat">📈 近期最热(60日)</button>
+   <button class="dm-sort" data-k="promote">🪜 旗手晋级率</button>
+   <button class="dm-sort" id="dm-watch" style="border-color:#5a4a1a;color:#f6c343"
+-          title="只看有'👀回调关注'的板块：股性票近5日回调但没破MA20·且板块当日主力净流入>0。⚠️状态描述非买入信号——本站五次回测证明埋伏类无超额；破MA20标记即消失(=放弃观察)">👀 回调+资金关注</button>
++          title="只看有'👀回调关注'的板块：股性票近5日回调但没破MA20·且档案样本净额>0。⚠️状态描述非买入信号——本站五次回测证明埋伏类无超额；破MA20标记即消失(=放弃观察)">👀 回调+资金关注</button>
+   <span id="dm-live" class="neu" style="font-size:11.5px"></span>
+   <span id="dm-meta" class="neu" style="font-size:11.5px;margin-left:auto"></span>
+ </div>
+
++<div class="neu" id="dm-context"></div>
++<div id="dm-review"></div>
+ <div class="dm-wrap"><table class="dm-m">
+-  <thead><tr><th>板块</th><th>今日强度</th><th>近期热度</th><th>🐉旗手</th><th>旗手今日</th><th>首板/晋级率</th><th>板块资金</th><th>👀关注</th><th></th></tr></thead>
++  <thead><tr><th>板块</th><th>样本均涨</th><th>近期热度</th><th>🐉旗手</th><th>旗手涨幅</th><th>首板/晋级率</th><th>档案样本净额</th><th>👀关注</th><th></th></tr></thead>
+   <tbody id="dm-body"><tr><td colspan="7" class="neu">⏳ 加载中（新交易日首次约1-3分钟·会顺带建当日因子表）…</td></tr></tbody>
+ </table></div>
+@@ -92,18 +96,22 @@
+ }
+
+-// 今日强度 = 板块Top5当日涨幅均值——"哪个板块今天人气在动"的直接读数
++// 样本均涨 = 板块Top5当日涨幅均值——"哪个板块今天人气在动"的直接读数
+ function todayStrength(s){
+   const v = s.stocks.map(x=>x.pct_chg).filter(x=>x!=null);
+-  return v.length ? v.reduce((a,b)=>a+b,0)/v.length : -999;
+-}
+-function promoteRate(s){ const a=s.flagship.archive||{}; return a.promote_rate!=null?a.promote_rate:-1; }
++  return v.length && v.length===s.stocks.length ? v.reduce((a,b)=>a+b,0)/v.length : -999;
++}
++function archiveRate(a){
++  // 旧档案的分母含还没有次日结果的首板，隐藏该比率。
++  return (a.recent||[]).some(r=>r.next_lu==null) ? null : a.promote_rate;
++}
++function promoteRate(s){ return archiveRate(s.flagship.archive||{})??-1; }
+
+ function detailHtml(s){
+   const fl = s.flagship, a = fl.archive || {};
+   const arc = a.n_first
+-    ? ('近一年首板 <b>'+a.n_first+'</b> 次 · 次日晋级率 <b>'+a.promote_rate+'%</b>'
++    ? ('近一年首板 <b>'+a.n_first+'</b> 次 · 次日晋级率 <b>'+(archiveRate(a)==null?'待核':archiveRate(a)+'%')+'</b>'
+        + (a.vr20_median ? ' · 首板日中位量比 <b>'+a.vr20_median+'</b>' : '')
+        + (a.recent && a.recent.length ? '<br>最近首板：' + a.recent.slice(0,3).map(r =>
+-           r.date.slice(4,6)+'/'+r.date.slice(6,8)+'(量比'+r.vr20+(r.next_lu?'·次日板':'·次日断')+')').join(' · ') : ''))
++           r.date.slice(4,6)+'/'+r.date.slice(6,8)+'(量比'+r.vr20+(r.next_lu==null?'·次日待核':r.next_lu?'·次日板':'·次日断')+')').join(' · ') : ''))
+     : (a.n_first === 0 ? '近一年无首板记录' : '档案暂缺');
+   const rows = s.stocks.map((x,i)=>'<tr><td>'+(i===0?'🐉 ':'')+stk(x.code,x.name)
+@@ -115,21 +123,65 @@
+     + '<td>'+x.youzi_days+'</td><td>'+(x.act_rank?('#'+x.act_rank):'—')+'</td>'
+     + '<td>'+(x.circ_yi||'—')+'</td><td>'+pct(x.pct_chg)+'</td></tr>').join('');
+-  return '<div class="dm-flag">🐉 旗手 <b>'+stk(fl.code, fl.name)+'</b> 今日 '+pct(fl.pct_chg)
++  return '<div class="dm-flag">🐉 旗手 <b>'+stk(fl.code, fl.name)+'</b> 涨幅 '+pct(fl.pct_chg)
+     + '<div class="dm-arc">'+arc+'</div></div>'
+     + '<table class="dm-t"><thead><tr><th>股票</th>'
+     + '<th title="近3日涨跌在它自己近一年分布的位置(0冷100热·每票自己的尺子)。≤10超跌区·≥90超涨区(回测:追超涨T+20 -1.3%)。股性活跃+自己节奏的冷端=波段观察组合">🌡温度</th>'
+     + '<th>股性</th><th>60日板</th><th>连板</th>'
+-    + '<th>游资</th><th>人气</th><th>流通亿</th><th>今日</th></tr></thead><tbody>'+rows+'</tbody></table>';
+-}
+-
++    + '<th>游资</th><th>人气</th><th>流通亿</th><th>涨幅</th></tr></thead><tbody>'+rows+'</tbody></table>';
++}
++
++const dmOrigin=new URLSearchParams(location.search);
++let exactIndustry=dmOrigin.get('industry')||'', liveQuotes=null;
++document.getElementById('dm-search').value=exactIndustry;
++
++function snapshotSector(s){
++  if(!liveQuotes) return s;
++  const update=x=>({...x,pct_chg:liveQuotes[x.ts_code]??null});
++  return {...s, stocks:s.stocks.map(update), flagship:update(s.flagship)};
++}
++function reviewSectors(secs){
++  const root=document.getElementById('dm-review'), hint=document.getElementById('dm-context');
++  const from=dmOrigin.get('from_day');
++  const cross=exactIndustry && from && from!==DM.date;
++  hint.textContent=(exactIndustry?'按行业同名定位，分类可能不同。'+(cross?'来自其他交易日，禁止合并。':''):'')+
++    (exactIndustry&&!secs.length?'无同名档案或被筛选隐藏，清空搜索后重新选择。':
++      '按当前排序优先展示有回调记录的行业，最多三组。观察条件按 '+DM.date+' 档案，需另查成交量。');
++  const picked=secs.filter(s=>s.watch?.length);
++  const pool=picked.length?picked:secs;
++  const cards=[];
++  const add=(a,text,cls='')=>{const e=document.createElement('div');e.textContent=text;e.className=cls;a.append(e);};
++  for(const s of pool.slice(0,3)){
++    const a=document.createElement('article'), b=document.createElement('b');
++    const others=s.stocks.filter(x=>x.ts_code!==s.flagship.ts_code);
++    const known=others.filter(x=>Number.isFinite(x.pct_chg));
++    const up=known.filter(x=>x.pct_chg>0).length;
++    const flag=s.flagship.pct_chg;
++    const state=known.length!==others.length||!known.length||flag==null?'样本不足':
++      flag>0?(up*2>known.length?'旗手与多数同伴同涨':up?'跟涨分化':'旗手独涨'):
++      (up*2>known.length?'同伴走强，旗手未跟':'未形成共振');
++    b.textContent=s.industry+' · '+state;a.append(b);
++    add(a,'旗手 '+s.flagship.name+' '+(flag==null?'缺报价':flag+'%')+' · 其余上涨 '+up+'/'+known.length+
++        (known.length<others.length?'，缺 '+(others.length-known.length)+' 只':''));
++    add(a,s.watch?.length?'五日回调且守住 MA20 · '+s.watch.join('、'):'无符合回调和资金条件的入档股');
++    add(a,s.watch?.length?'待核 · 回踩量低于前五日均量，收回支撑后同伴是否跟涨':'待核 · 先找守住 MA20 的回调股，再检查样本净额和风险标签','dm-check');
++    add(a,'失效 · 收盘失守 MA20 或档案净额转为非正','dm-warn');
++    const link=document.createElement('a');link.textContent='去股票学习对比同行';
++    link.href='/learn?industry='+encodeURIComponent(s.industry)+'&from_day='+DM.date;
++    a.append(link);cards.push(a);
++  }
++  // 轮询不改变正在使用的链接焦点。
++  if(root.contains(document.activeElement)) return;
++  root.replaceChildren(...cards);
++}
+ function render(){
+   const body = document.getElementById('dm-body');
+   if(!DM || !DM.ok){ body.innerHTML = '<tr><td colspan="7" style="color:#f6465d">加载失败：'+((DM&&DM.error)||'未知')+'</td></tr>'; return; }
+   const f = document.getElementById('dm-search').value.trim();
+-  let secs = DM.sectors.filter(s => !f || s.industry.includes(f) || s.stocks.some(x=>x.name.includes(f)));
++  let secs = DM.sectors.map(snapshotSector).filter(s => exactIndustry ? s.industry===exactIndustry : !f || s.industry.includes(f) || s.stocks.some(x=>x.name.includes(f)));
+   if (ONLY_WATCH) secs = secs.filter(s => (s.watch || []).length);
+   const key = SORT==='today' ? todayStrength : (SORT==='heat' ? (s=>s.heat) : promoteRate);
+   secs = [...secs].sort((a,b)=>key(b)-key(a));
+   document.getElementById('dm-meta').textContent = '📅 '+DM.date+' · '+secs.length+'/'+DM.n_sectors+' 板块';
++  reviewSectors(secs);
+   body.innerHTML = secs.map(s=>{
+     const ts = todayStrength(s), a = s.flagship.archive || {};
+@@ -142,7 +194,7 @@
+       + '<td class="dm-flagname">'+s.flagship.name+'</td>'
+       + '<td>'+pct(s.flagship.pct_chg)+'</td>'
+-      + '<td class="neu">'+(a.n_first!=null?(a.n_first+'次/'+(a.promote_rate!=null?a.promote_rate+'%':'—')):'—')+'</td>'
++      + '<td class="neu">'+(a.n_first!=null?(a.n_first+'次/'+(archiveRate(a)!=null?archiveRate(a)+'%':'待核')):'—')+'</td>'
+       + '<td>'+(s.fund_in!=null?('<span class="'+(s.fund_in>0?'up':'down')+'">'+(s.fund_in>0?'+':'')+s.fund_in+'亿</span>'):'—')+'</td>'
+-      + '<td>'+((s.watch||[]).length?('<span style="color:#f6c343" title="回调未破MA20+板块资金流入·状态描述非信号">👀'+s.watch.join('、')+'</span>'):'<span class="neu">—</span>')+'</td>'
++      + '<td>'+((s.watch||[]).length?('<span style="color:#f6c343" title="回调未破MA20+档案样本净额为正·状态描述非信号">👀'+s.watch.join('、')+'</span>'):'<span class="neu">—</span>')+'</td>'
+       + '<td>'+(open?'▲':'▼')+'</td></tr>'
+       + (open ? '<tr class="dm-detail"><td colspan="9">'+detailHtml(s)+'</td></tr>' : '');
+@@ -174,28 +226,16 @@
+ loadProfiles();
+
+-// ── 盘中实时涨幅：全推快照(2秒级)覆盖日档案的收盘涨幅 → "今日最强"排序变为实时 ──
+-let _lastLive = '';
++// 盘中报价独立保留。断流时恢复未被覆盖的档案，缺报价不拿历史值参与均涨。
++let lastSignature='';
+ async function pollLive(){
+-  try {
+-    const j = await (await fetch('/api/demons/live')).json();
+-    const el = document.getElementById('dm-live');
+-    if (j.ok && j.live && DM && DM.ok) {
+-      el.innerHTML = '<span style="color:#2ebd85">●</span> 实时 ' + new Date().toTimeString().slice(0,8);
+-      const sig = JSON.stringify(j.pct);
+-      if (sig !== _lastLive) {              // 涨幅没变就不重排——避免5秒一次的无谓滚动跳动
+-        _lastLive = sig;
+-        DM.sectors.forEach(s => {
+-          s.stocks.forEach(x => { if (j.pct[x.ts_code] != null) x.pct_chg = j.pct[x.ts_code]; });
+-          if (j.pct[s.flagship.ts_code] != null) s.flagship.pct_chg = j.pct[s.flagship.ts_code];
+-        });
+-        render();
+-      }
+-    } else {
+-      el.innerHTML = '<span class="neu">○ 休市·显示最近收盘数据</span>';
+-    }
+-  } catch(e) { /* 网络抖动静默·下轮再试 */ }
+-  setTimeout(pollLive, 5000);
+-}
+-document.getElementById('dm-search').addEventListener('input', render);
++  let j=null;
++  try { j=await (await fetch('/api/demons/live')).json(); } catch(e) { /* 回落到档案 */ }
++  liveQuotes=j?.ok&&j.live&&j.pct ? j.pct : null;
++  document.getElementById('dm-live').textContent=liveQuotes?'● 最新快照 · 逐股时刻未核，缺项不排名':'○ 无实时报价 · 档案涨幅 '+DM.date;
++  const sig=JSON.stringify(liveQuotes);
++  if(sig!==lastSignature){lastSignature=sig; render();}
++  setTimeout(pollLive,5000);
++}
++document.getElementById('dm-search').addEventListener('input', ()=>{exactIndustry='';render();});
+ document.querySelectorAll('.dm-sort[data-k]').forEach(b => b.addEventListener('click', ()=>{
+   document.querySelectorAll('.dm-sort[data-k]').forEach(x=>x.classList.remove('on'));
+--- a/app/web/templates/learn.html
++++ b/app/web/templates/learn.html
+@@ -15,5 +15,5 @@
+          border-radius:999px; padding:4px 11px; cursor:pointer; white-space:nowrap; }
+ .ln-bd.on, .ln-srt.on { background:#2742a8; border-color:#3358e0; color:#fff; }
+-.ln-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(430px,1fr)); gap:12px; }
++.ln-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,430px),1fr)); gap:12px; }
+ @media (max-width:480px){ .ln-grid { grid-template-columns:1fr; } }
+ .ln-card { background:#101528; border:1px solid #1e2138; border-radius:10px; padding:12px 14px;
+@@ -27,5 +27,5 @@
+ .ln-facts { display:flex; gap:12px; flex-wrap:wrap; font-size:11.5px; color:#8b93b8; }
+ .ln-facts b { color:#c9d3e8; font-size:12.5px; }
+-.ln-row2 { display:flex; align-items:center; gap:10px; }
++.ln-row2 { flex-wrap:wrap;display:flex; align-items:center; gap:10px; }
+ .ln-spark { flex:1; height:42px; min-width:120px; }
+ .ln-know { font-size:11.5px; color:#9ca3af; background:#161a2b; border:1px solid #2d3052;
+@@ -36,13 +36,18 @@
+ .ln-watch.added { background:#1f5a3a; border-color:#2e7d4f; color:#a7f3c9; }
+ .up { color:#f6465d; } .down { color:#2ebd85; } .neu { color:#9ca3af; }
++#ln-compare{border:1px solid #3a4b78;border-radius:12px;padding:13px;margin:12px 0;color:#dce6ff;background:#161d32;line-height:1.65;font-size:13px;scroll-margin-top:70px}
++#ln-compare .match{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:10px;margin:8px 0}
++#ln-compare article{min-width:0;border:1px solid #2f416a;padding:11px;border-radius:9px;background:#11172b}
++#ln-compare b{color:#ffcf84}#ln-compare summary{color:#9ee4d8;cursor:pointer}
++#ln-compare button{margin-left:8px}
++#ln-compare .miss{color:#f2be9f}
++.ln-card{min-width:0;overflow-wrap:anywhere}
++.ln-spark{max-width:100%}
++.ln-join[aria-pressed=true]{background:#2742a8;color:#fff}
+ </style>
+
+ <h1>📚 股票学习 <span style="font-size:12px;color:#8b93a7;font-weight:400">按板块认识股票：干什么的 · 业绩如何 · K线如何 · 点名字进个股360深看</span></h1>
+
+-<div class="ln-note">
+-  💡 用法：选板块 → 从大市值往下认识（大块头=板块的"脸"）→ 觉得记住了就点「认识了✓」（存在浏览器里，下次淡显）。
+-  <b style="color:#e0a030">这是认识工具，不是买入清单</b>——卡片只陈述事实数据，不打分不推荐。
+-  搭配：🐉股性档案看谁最活跃 · 涨停复盘🎯找补涨做筛选。
+-</div>
++<div class="ln-note">选一个行业，挑两三只加入对比。先看相对强度，再核对量价与盈利有没有反证。对比仅保留在本页，标记认识和加入自选仍独立。</div>
+
+ <div class="ln-bar">
+@@ -50,5 +55,5 @@
+   <input id="ln-search" placeholder="🔍 本板块内搜名字/主营…" style="width:200px">
+   <button class="ln-tgl" id="ln-unknown">👀 只看还不认识的</button>
+-  <button class="ln-tgl" id="ln-strong" title="RPS120≥80(半年跑赢80%的强者) 且 年内位30~60%(回调到半山腰·不追高不接底)——'强势股回调'观察组合。⚠️RPS是看行情环境的因子(趋势市灵·震荡市钝)·此为关注清单口径非买入信号">⭐ 强势回调(RPS≥80·位30~60%)</button>
++  <button class="ln-tgl" id="ln-strong" title="RPS120 至少 80，处于 250 日区间的 30% 至 60%。区间位置无法单独证明回调或企稳。">强势中位 · RPS≥80</button>
+   <button class="ln-tgl" id="ln-cold" title="🌡温度≤20——3日节奏处于它自己近一年的最冷20%。⚠️回测:超跌反弹2023/26年为负·此为观察清单口径非抄底信号；建议与基本面(ROE/PE)一起看:'好公司+自己冷区'才是学习页想帮你发现的组合">🌡 冷区(温度≤20)</button>
+   <span class="neu" style="font-size:11.5px">排序：</span>
+@@ -67,4 +72,6 @@
+   <span id="ln-meta" class="neu" style="font-size:11.5px;margin-left:auto"></span>
+ </div>
++<div id="ln-origin" class="neu"></div>
++<section id="ln-compare" hidden aria-label="同行对比与复盘"></section>
+ <div id="ln-grid" class="ln-grid"><div class="neu">← 先选一个板块</div></div>
+
+@@ -72,9 +79,10 @@
+ // ── 自选观察（与全站 lps/screener 同一套端点与措辞：＋自选/✓已加·点击取消自选）──
+ let WATCHED = new Set();
+-async function loadWatched(){
++async function loadWatched(seq){
+   try{
+     const j = await (await fetch('/api/portfolio/list?owner=me')).json();
++    if(seq!==industrySeq) return;
+     WATCHED = new Set((j.rows||[]).map(w => String(w.ts_code||'').slice(0,6)));
+-  }catch(e){ WATCHED = new Set(); }
++  }catch(e){ if(seq===industrySeq) WATCHED = new Set(); }
+ }
+ function paintWatch(btn, added){
+@@ -96,5 +104,5 @@
+ let KNOWN = new Set(JSON.parse(localStorage.getItem(KNOWN_KEY) || '[]'));
+ let DATA = null, ONLY_UNKNOWN = false, BOARD = '', SORT_KEY = 'circ_yi', SORT_DESC = true,
+-    ONLY_STRONG = false, ONLY_COLD = false, LIVE = false, LAST_LIVE_AT = '';
++    ONLY_STRONG = false, ONLY_COLD = false, LIVE = false;
+
+ // ⚠️**涨跌幅必须自带时点标注**：拿不到实时数据时卡片显示的是因子表里**上一交易日收盘**的涨跌，
+@@ -105,11 +113,11 @@
+ }
+ function pctHtml(c){
+-  if (LIVE) return pc(c.pct_chg);
++  if (LIVE && c._fresh) return pc(c.pct_chg)+'<span class="neu" style="font-size:10px">·快照</span>';
+   // 断流时**必须区分数字的来源**：来自今天实时的标"停更HH:MM"，从没实时过的才是上一交易日收盘。
+   // 一律标成"X月X日收"会给出假标签（20260812 实测：断流后把当天实时值标成了昨日收盘）。
+   const tip = c._live
+-    ? '行情已停更（最后更新 ' + (LAST_LIVE_AT || '—') + '），这是最后一次实时值'
++    ? '行情已停更（最后更新 ' + (c._at || '—') + '），这是最后一次实时值'
+     : '非实时：这是 ' + dayTag() + ' 的收盘涨跌幅，不是当前行情';
+-  const txt = c._live ? ('·停更' + (LAST_LIVE_AT || '')) : ('·' + dayTag() + '收');
++  const txt = c._live ? ('·停更' + (c._at || '')) : ('·' + dayTag() + '收');
+   return pc(c.pct_chg) + '<span class="neu" style="font-size:10px" title="'+tip+'">'+txt+'</span>';
+ }
+@@ -147,12 +155,12 @@
+ }
+ // ⚡OBV量价配合：OBV绝对值没法跨股比较·转成"近20日OBV方向 vs 价格方向"的状态标签+净量占比
+-// (=20日OBV净变化/20日总成交量·衡量量能净流向强度)。背离只是提示·大单对倒/一字板会失真。
++// (=20日OBV净变化/20日总成交量·衡量量能并非资金净额)。背离只是提示·大单对倒/一字板会失真。
+ const VP_MAP = {
+   '同升': ['量价同升','#f6465d','价格在涨·OBV量能同步上行——这波上涨有量能配合'],
+-  '顶离': ['价涨量缩','#f0a020','价格在涨但OBV量能没跟上——顶背离迹象·涨势的量能基础在弱化'],
+-  '底离': ['价跌量增','#38bdf8','价格在跌但OBV量能在回升——底背离迹象·跌势中量能反而净流入'],
++  '顶离': ['价涨 OBV 降','#f0a020','价格在涨但OBV量能没跟上——顶背离迹象·涨势的量能基础在弱化'],
++  '底离': ['价跌 OBV 升','#38bdf8','价格在跌但OBV量能在回升——底背离迹象·不代表已经止跌'],
+   '同落': ['量价同落','#2ebd85','价格与OBV量能同步回落——下跌伴随量能流出'],
+-  '价平量增': ['价平量增','#c084fc','价格横盘但OBV量能在净流入——横盘吸筹迹象'],
+-  '价平量缩': ['价平量缩','#8b93a7','价格横盘但OBV量能在净流出——横盘失血迹象'],
++  '价平量增': ['价平量增','#c084fc','价格横盘但OBV量能在净流入——上涨日成交量占优'],
++  '价平量缩': ['价平量缩','#8b93a7','价格横盘但OBV量能在净流出——下跌日成交量占优'],
+   '平稳': ['量价平稳','#9ca3af','近20日价格与量能都没走出明确方向'],
+ };
+@@ -163,5 +171,5 @@
+   return '<span title="OBV能量潮：涨日+成交量·跌日-成交量的累计线·看量能跟不跟价格。'
+     + '此处=近20日OBV方向vs价格方向。'+m[2]
+-    + '。净量%=20日OBV净变化÷20日总量(净流向强度)。⚠️背离只是提示·非买卖信号">'
++    + '。净量%=20日OBV净变化÷20日总量(并非资金净额)。⚠️背离只是提示·非买卖信号">'
+     + '⚡<b style="color:'+m[1]+'">'+m[0]+'</b>'+r+'</span>';
+ }
+@@ -208,5 +216,60 @@
+ }
+
++let industrySeq=0;
++const peers=new Set();
++function drill(c){
++  const against=[];
++  if(c.is_st) against.push('ST 风险');
++  if(c.mine) against.push(c.mine);
++  if(c.np_yoy<0) against.push('利润同比下滑');
++  if(c.pe!=null && c.pe<=0) against.push('PE 非正，不能作低估依据');
++  if(c.vp==='顶离') against.push('价格上涨而 OBV 走低');
++  if(c.temp3!=null && c.temp3>=90) against.push('短线温度偏热');
++  if(c.temp3!=null && c.temp3<=20) against.push('低温不代表止跌');
++  if(c.vp==='同落') against.push('价格和 OBV 同弱');
++  if(c.rps120==null||c.vp==null||c.np_yoy==null) against.push('强度、量价或业绩存在缺项');
++  const check=c.is_st||c.mine?'先复核风险来源，未澄清前不按强势样本处理':
++    c.vp==='顶离'?'下一交易日看反弹时 OBV 能否跟上，价创新高而 OBV 仍弱则不确认':
++    c.vp==='底离'||c.vp==='同落'||(c.temp3!=null&&c.temp3<=20)?
++      '先核对低点能否抬高并收回前收，再创新低则止跌假设失效':
++    c.vp==='同升'?'回踩时核对成交量是否低于前五日均量，放量跌破前低则延续假设失效':
++      '对比同业能否一起走强，若仅单股冲高则不确认板块共振';
++  return [against.join(' · ')||'已列指标未见明显冲突，仍需查公告与支撑',check];
++}
++function comparePeers(){
++  const box=document.getElementById('ln-compare');
++  box.replaceChildren(); box.hidden=!DATA?.ok || !peers.size;
++  if(box.hidden) return;
++  const selected=[...peers].map(id=>DATA.cards.find(c=>c.ts_code===id)).filter(Boolean);
++  const add=(parent,tag,txt,cls='')=>{
++    const e=document.createElement(tag);e.textContent=txt;e.className=cls;parent.appendChild(e);return e;
++  };
++  const title=add(box,'strong',DATA.industry+' · 同行对比 '+selected.length+'/3 · '+DATA.date+' 日档');
++  add(title,'button','清空','ln-tgl').onclick=()=>{peers.clear();render();};
++  const complete=DATA.cards.filter(c=>Number.isFinite(c.rps120));
++  const top=selected.filter(c=>Number.isFinite(c.rps120));
++  const max=Math.max(...top.map(c=>c.rps120));
++  const names=top.filter(c=>c.rps120===max).map(c=>c.name);
++  const aligned=selected.filter(c=>c.vp==='同升').map(c=>c.name);
++  add(box,'div',selected.length<2?'再选一只同行，比较谁更强、谁有量价支持。':
++    '所选有效样本中 RPS120 最高 · '+(names.join('、')||'未知')+'　价格与 OBV 同升 · '+(aligned.join('、')||'未见或缺数'));
++  add(box,'div','同行 RPS 可比 '+complete.length+'/'+DATA.cards.length+' · 先判断哪只的强度能被量价支持，再展开反证。','neu');
++  const list=add(box,'div','','match');
++  selected.forEach(c=>{
++    const a=add(list,'article',''), h=add(a,'strong',c.name+' '+c.code);
++    add(h,'button','移出','ln-tgl').onclick=()=>{peers.delete(c.ts_code);render();};
++    const rank=Number.isFinite(c.rps120)?1+complete.filter(x=>x.rps120>c.rps120).length:null;
++    add(a,'div','RPS120 '+fmt(c.rps120)+' · 同行 '+(rank?rank+'/'+complete.length:'—')+' · 区间位 '+fmt(c.pos250,'%'));
++    add(a,'div','近20日 '+(VP_MAP[c.vp]?.[0]||'量价待核')+' · OBV 净量 '+fmt(c.obv_r,'%'));
++    add(a,'div','三日温度 '+fmt(c.temp3)+' · 60日涨停 '+fmt(c.limit_ups_60d,' 次'));
++    add(a,'div','净利同比 '+fmt(c.np_yoy,'%')+' · PE '+fmt(c.pe)+' / 同行中位 '+fmt(DATA.ind_pe_median));
++    const d=add(a,'details',''), [why,check]=drill(c);
++    add(d,'summary','看反证与次日验证条件');
++    add(d,'div',why,'miss');add(d,'div',check);
++  });
++  add(box,'div','同分并列，排名按全行业有效档案。财务报告期可能滞后。OBV 衡量涨跌日成交量差异，不能证明资金进出。','neu');
++}
+ function render(){
++  comparePeers();
+   const g = document.getElementById('ln-grid');
+   if(!DATA || !DATA.ok){ g.innerHTML = '<div style="color:#f6465d">'+((DATA&&DATA.error)||'请选择板块')+'</div>'; return; }
+@@ -215,5 +278,5 @@
+   if (ONLY_UNKNOWN) cards = cards.filter(c => !KNOWN.has(c.ts_code));
+   if (BOARD) cards = cards.filter(c => boardOf(c).b === BOARD);
+-  // ⭐强势回调：RPS120≥80 且 年内位30~60%——"强者休整到半山腰"的观察组合(非信号)
++  // ⭐强势中位：RPS120≥80 且 年内位30~60%——"强者休整到半山腰"的观察组合(非信号)
+   if (ONLY_STRONG) cards = cards.filter(c =>
+     c.rps120 != null && c.rps120 >= 80 && c.pos250 != null && c.pos250 >= 30 && c.pos250 <= 60);
+@@ -262,10 +325,20 @@
+       + '<button class="ln-watch" title="加入♻️熟票波段池——温度/首板位/资金一屏盯·跌深企稳会提醒" '
+         +'onclick="addSwing(\''+c.ts_code+'\',this)">♻️熟票</button>'
++      + '<button class="ln-tgl ln-join" aria-pressed="'+peers.has(c.ts_code)+'">'+(peers.has(c.ts_code)?'移出对比':(peers.size===3?'对比已满':'＋对比'))+'</button>'
+       + '<button class="ln-know'+(known?' on':'')+'">'+(known?'认识了✓':'标记认识')+'</button></div>'
+       + '</div>';
+-  }).join('') || '<div class="neu">本板块都认识了 🎉 换一个板块吧</div>';
++  }).join('') || '<div class="neu">当前筛选无匹配，可放宽条件再看</div>';
+   // sparkline 画布(渲染后按实际宽度画) + 认识按钮
+   cards.forEach((c,i)=>{ const el=g.children[i]; if(!el) return;
+     spark(el.querySelector('.ln-spark'), c.spark);
++    el.querySelector('.ln-join').onclick=()=>{
++      if(peers.has(c.ts_code)) peers.delete(c.ts_code);
++      else if(peers.size<3) peers.add(c.ts_code);
++      else {document.getElementById('ln-compare').scrollIntoView({block:'start'});return;}
++      const y=el.getBoundingClientRect().top;
++      render();
++      if(peers.size>=2) document.getElementById('ln-compare').scrollIntoView({block:'start'});
++      else if(g.children[i]) window.scrollBy(0,g.children[i].getBoundingClientRect().top-y);
++    };
+     el.querySelector('.ln-know').addEventListener('click', ()=>{
+       KNOWN.has(c.ts_code) ? KNOWN.delete(c.ts_code) : KNOWN.add(c.ts_code);
+@@ -275,56 +348,47 @@
+ }
+
++let _liveTimer=null;
+ async function loadIndustry(ind){
+-  const g = document.getElementById('ln-grid');
+-  g.innerHTML = '<div class="neu">⏳ 加载 '+ind+'（新交易日首次约1-3分钟）…</div>';
+-  try {
+-    const res = await Promise.all([
+-      fetch('/api/learn?industry='+encodeURIComponent(ind)).then(r=>r.json()), loadWatched()]);
+-    DATA = res[0];
+-  }
+-  catch(e){ DATA = {ok:false, error:String(e)}; }
+-  render();
+-  pollLive();                     // 换板块立刻拉一次实时·并重置轮询
+-}
+-
+-// ── 盘中实时涨幅（全推快照2秒级·每5秒拉一次）─────────────────────────────
+-// ⚠️**就地改数字·不整页重渲染**：学习页排序字段(市值/RPS/年内位)都不是实时的，
+-//    没有重排必要；整页重渲染会重画所有 canvas 迷你K线、还可能打断正在看的位置。
+-let _liveTimer = null;
+-async function pollLive(){
+-  clearTimeout(_liveTimer);
+-  const el = document.getElementById('ln-live');
+-  const ind = DATA && DATA.ok ? DATA.industry : '';
+-  if (ind) {
+-    try {
+-      const j = await (await fetch('/api/learn/live?industry='+encodeURIComponent(ind))).json();
+-      const was = LIVE;
+-      LIVE = !!(j.ok && j.live);
+-      if (LIVE) {
+-        LAST_LIVE_AT = new Date().toTimeString().slice(0,5);
+-        el.innerHTML = '<span style="color:#2ebd85">●</span> 实时 ' + new Date().toTimeString().slice(0,8);
+-        DATA.cards.forEach(c => {
+-          const v = j.pct[c.ts_code];
+-          const changed = v != null && v !== c.pct_chg;   // ⚠️必须在赋值**前**比较
+-          if (v != null) { c.pct_chg = v; c._live = true; }   // 同步到数据+标记来源(断流标注要用)
+-          // 刚从"非实时"切过来要重刷全部(抹掉"·8/11收"标注)；之后只改变化的那几个
+-          if (!was || changed) {
+-            const node = document.querySelector('.ln-card[data-ts="'+c.ts_code+'"] .ln-pct');
+-            if (node) node.innerHTML = pctHtml(c);
+-          }
+-        });
+-      } else {
+-        el.innerHTML = LAST_LIVE_AT
+-          ? '<span class="neu">○ 行情已停更（最后 ' + LAST_LIVE_AT + '）</span>'
+-          : '<span class="neu">○ 非实时·显示 ' + dayTag() + ' 收盘涨跌幅</span>';
+-        if (was) document.querySelectorAll('.ln-card').forEach(card => {   // 实时→断流：补回标注
+-          const c = DATA.cards.find(x => x.ts_code === card.dataset.ts);
+-          const node = card.querySelector('.ln-pct');
+-          if (c && node) node.innerHTML = pctHtml(c);
+-        });
+-      }
+-    } catch(e) { /* 网络抖动静默·下轮再试 */ }
+-  }
+-  _liveTimer = setTimeout(pollLive, 5000);
++  const seq=++industrySeq;
++  clearTimeout(_liveTimer); peers.clear(); LIVE=false; DATA=null;
++  comparePeers();
++  for(const id of ['ln-meta','ln-live','ln-origin']) document.getElementById(id).textContent='';
++  document.getElementById('ln-search').value='';
++  const g=document.getElementById('ln-grid');
++  if(!ind){render();return;}
++  g.textContent='正在加载 '+ind+' 的股票档案';
++  try{
++    const [result]=await Promise.all([
++      fetch('/api/learn?industry='+encodeURIComponent(ind)).then(r=>r.json()),loadWatched(seq)]);
++    if(seq!==industrySeq) return;
++    DATA=result.ok&&result.industry!==ind?{ok:false,error:'行业不匹配，未显示'}:result;
++  }catch(e){if(seq!==industrySeq)return;DATA={ok:false,error:'该行业加载失败'};}
++  render(); if(DATA?.ok) pollLive(seq);
++}
++
++// 仅更新可见报价。局部缺失保留每只股票自己的最后接收时刻，不覆盖日档比较。
++async function pollLive(seq){
++  if(seq!==industrySeq || !DATA?.ok) return;
++  let j=null;
++  try{ j=await (await fetch('/api/learn/live?industry='+encodeURIComponent(DATA.industry))).json(); }
++  catch(e){ /* 统一按停更处理 */ }
++  if(seq!==industrySeq) return;
++  LIVE=!!(j?.ok&&j.live&&j.pct);
++  const at=new Date().toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
++  const nodes=new Map([...document.querySelectorAll('.ln-card')].map(el=>[el.dataset.ts,el]));
++  let seen=0;
++  DATA.cards.forEach(c=>{
++    const v=LIVE?j.pct[c.ts_code]:null, before=pctHtml(c);
++    const was=c._fresh;
++    c._fresh=Number.isFinite(v);
++    if(c._fresh){c.pct_chg=v;c._live=true;c._at=at;seen++;}
++    const node=nodes.get(c.ts_code)?.querySelector('.ln-pct');
++    const next=pctHtml(c);
++    if(node && (was!==c._fresh||before!==next)) node.innerHTML=next;
++  });
++  document.getElementById('ln-live').textContent=seen?
++    '快照覆盖 '+seen+'/'+DATA.cards.length+' · 接收 '+at+' 北京时间，逐股行情时刻未核':
++    '无新报价 · 分别标注收盘或停更时刻';
++  _liveTimer=setTimeout(()=>pollLive(seq),5000);
+ }
+
+@@ -336,8 +400,14 @@
+       sel.innerHTML = '<option value="">选择板块（'+j.industries.length+'个·按股票数排）</option>'
+         + j.industries.map(x=>'<option value="'+x.industry+'">'+x.industry+'（'+x.n+'只）</option>').join('');
++      const origin=new URLSearchParams(location.search), ind=origin.get('industry');
++      if(ind && j.industries.some(x=>x.industry===ind)){
++        sel.value=ind;await loadIndustry(ind);
++        if(DATA?.ok && DATA.industry===ind && origin.get('from_day')!==DATA.date)
++          document.getElementById('ln-origin').textContent='档案日期不一致，仅按本页日期比较。';
++      } else if(ind) document.getElementById('ln-origin').textContent='未匹配到同名行业，请手动选择，不自动替代。';
+     } else { sel.innerHTML = '<option>板块加载失败</option>'; }
+   } catch(e){ document.getElementById('ln-ind').innerHTML = '<option>板块加载失败</option>'; }
+ })();
+-document.getElementById('ln-ind').addEventListener('change', e => e.target.value && loadIndustry(e.target.value));
++document.getElementById('ln-ind').addEventListener('change', e => loadIndustry(e.target.value));
+ document.getElementById('ln-search').addEventListener('input', render);
+ document.getElementById('ln-unknown').addEventListener('click', function(){

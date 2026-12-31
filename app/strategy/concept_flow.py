@@ -21,6 +21,7 @@ import logging
 import pandas as pd
 
 from app.data.composite_provider import CompositeProvider
+from app.strategy.flow_watch import aligned_rows, attach_watch
 from app.nodes.quick_report import _recent_trade_dates
 
 logger = logging.getLogger(__name__)
@@ -39,7 +40,7 @@ def _fetch_concept_flow(pro, date: str) -> pd.DataFrame:
     df = df.copy()
     for col in ("pct_change", "net_amount", "company_num", "pct_change_stock"):
         if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
+            df[col] = pd.to_numeric(df[col], errors="coerce").replace([float("inf"), -float("inf")], float("nan"))
     return df
 
 
@@ -49,7 +50,7 @@ def _build_rows(df: pd.DataFrame, rank_change: dict[str, int]) -> list[dict]:
     rows = []
     for i, r in df.iterrows():
         name = str(r["name"])
-        lead = str(r.get("lead_stock", "") or "")
+        lead = str(r["lead_stock"]) if pd.notna(r.get("lead_stock")) else ""
         lead_pct = r.get("pct_change_stock")
         lead_str = f"{lead} {lead_pct:+.1f}%" if lead and pd.notna(lead_pct) else lead
         rows.append({
@@ -65,7 +66,7 @@ def _build_rows(df: pd.DataFrame, rank_change: dict[str, int]) -> list[dict]:
     return rows
 
 
-def _rank_change_map(provider, pro, date: str, today_names_order: list[str]) -> dict[str, int]:
+def _rank_change_map(provider, pro, date: str, today_names_order: list[str], evidence=None) -> dict[str, int]:
     """计算各概念今日 vs 上一交易日的净额排名变化（正=排名上升）。"""
     try:
         prev_dates = _recent_trade_dates(provider, date, n=2)
@@ -75,6 +76,13 @@ def _rank_change_map(provider, pro, date: str, today_names_order: list[str]) -> 
         if prev_df.empty:
             return {}
         prev_df = prev_df.sort_values("net_amount", ascending=False).reset_index(drop=True)
+        if evidence is not None and prev_dates[-1] == date and prev_dates[-2] < date:
+            ok = aligned_rows(prev_df, prev_dates[-2]) & prev_df["net_amount"].abs().lt(float("inf"))
+            evidence["previous"] = {(str(r.ts_code), str(r.name)): round(float(r.net_amount), 2)
+                                    for r in prev_df[ok].itertuples()}
+            evidence["price"] = {(str(r.ts_code), str(r.name)): round(float(r.pct_change), 2)
+                                 for r in prev_df[ok].itertuples() if pd.notna(r.pct_change)}
+            evidence["date"] = prev_dates[-2]
         prev_rank = {str(r["name"]): i + 1 for i, r in prev_df.iterrows()}
         return {
             name: (prev_rank[name] - (i + 1))
@@ -107,8 +115,22 @@ def build_concept_dashboard(date: str) -> dict:
         raise ValueError(f"{date} 概念资金流为空（非交易日，或收盘后数据尚未入库）")
 
     sorted_names = df.sort_values("net_amount", ascending=False)["name"].astype(str).tolist()
-    rank_change = _rank_change_map(provider, pro, date, sorted_names)
+    evidence = {}
+    rank_change = _rank_change_map(provider, pro, date, sorted_names, evidence)
+    from app.factors.theme_wide import _is_junk_concept
+    ok = aligned_rows(df, date)
     rows = _build_rows(df, rank_change)
+    # 同净额排序可能不稳定，按标识回查，重复代码一律隔离。
+    flows = set(df.loc[ok & df["net_amount"].abs().lt(float("inf")), "ts_code"].astype(str))
+    prices = set(df.loc[ok & df["pct_change"].abs().lt(float("inf")), "ts_code"].astype(str))
+    for r in rows:
+        name = r["concept"]
+        r.update(flow_ok=r["code"] in flows, price_ok=r["code"] in prices)
+        r["exclude"] = (_broad_reason(name) or
+                        ("非细分题材" if _is_junk_concept(name) or _is_non_theme(name) else
+                         "成分不足五家或家数未知" if r["company_num"] < 5 else None))
+    review = attach_watch(rows, date, evidence.get("previous", {}), evidence.get("date"),
+                          theme=True, prior_price=evidence.get("price"))
 
     net = df["net_amount"]
     kpi = {
@@ -119,7 +141,9 @@ def build_concept_dashboard(date: str) -> dict:
         "outflow_count": int((net < 0).sum()),
         "total_net": round(float(net.sum()), 2),
     }
-    return {"date": date, "kpi": kpi, "rows": rows}
+    if pd.isna(kpi["avg_pct"]):
+        kpi["avg_pct"] = None
+    return {"date": date, "kpi": kpi, "rows": rows, "review": review}
 
 
 # ── 概念板块·多日资金流动特征（供板块诊断"资金层"嗅题材热点·纯描述非信号）──────────────
@@ -658,10 +682,16 @@ def build_concept_persistent_flow(date: str, window: int = 10, provider=None) ->
         return v if math.isfinite(v) else None
 
     net_by, pct_by, comp, lead = [], [], {}, {}
+    # 联读只接受窗口内每个交易日均有同名同码的概念，不改原榜的统计口径。
+    window_codes = None
     for d in dates:
         df = cached_daily("ths_concept_flow", d, lambda d=d: _fetch_concept_flow(pro, d))
         nm_net, nm_pct = {}, {}
+        codes = {}
         if df is not None and not df.empty:
+            if {"name", "net_amount", "ts_code"}.issubset(df.columns):
+                good = aligned_rows(df, d) & ~df["name"].duplicated(keep=False)
+                codes = {str(r.name): str(r.ts_code) for r in df[good].itertuples() if _num(r.net_amount) is not None}
             for _, r in df.iterrows():
                 nm = str(r.get("name", "") or "")
                 if not nm or _is_junk_concept(nm) or _is_non_theme(nm):     # 剔垃圾 + 非题材归类池
@@ -673,6 +703,9 @@ def build_concept_persistent_flow(date: str, window: int = 10, provider=None) ->
                     comp[nm] = int(cn)
                 if r.get("lead_stock"):
                     lead[nm] = str(r["lead_stock"])
+        window_codes = codes if window_codes is None else {
+            k: v for k, v in window_codes.items() if codes.get(k) == v
+        }
         net_by.append(nm_net)
         pct_by.append(nm_pct)
 
@@ -711,6 +744,7 @@ def build_concept_persistent_flow(date: str, window: int = 10, provider=None) ->
     records = df_out.to_dict("records")
     struct = _concept_structure_map(dates[-1])   # 月线方向标签(读缓存·资金×结构交叉印证)
     for rec in records:   # 宽概念标注在 to_dict 之后赋值·绕开 pandas 把 None 变 NaN(保证前端拿到 null 而非 NaN·不影响任何资金列)
+        rec["watch_code"] = (window_codes or {}).get(rec["concept"])
         rec["broad"] = _broad_reason(str(rec.get("concept", "")))
         rec["monthly_dir"] = (struct.get(str(rec.get("concept", ""))) or {}).get("monthly_dir")
     return {

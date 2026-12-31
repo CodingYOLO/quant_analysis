@@ -56,10 +56,11 @@ tr.detailrow td { padding:0; background:#141729; }
     </select>
   </label>
 </div>
+{% include "_flow_watch.html" %}
 {% include "_mainline.html" %}
 <div style="font-size:12px;color:#fbbf24;background:#2a2410;border:1px solid #4a3d15;border-radius:8px;padding:8px 12px;margin-bottom:16px;line-height:1.6">
   💡 <strong>口径说明</strong>：概念按 <strong>同花顺概念分类</strong>聚合，净额=同花顺官方「概念资金净流入」（Tushare moneyflow_cnt_ths，DDE 主力算法）。
-  与<strong>行业资金页（Tushare 110 行业自聚合）口径不同</strong>，绝对数值不可直接对比；
+  与<strong>行业资金页（申万二级优先的个股聚合）口径不同</strong>，绝对数值不可直接对比；
   本页更贴近市场题材轮动视角。红=流入 绿=流出，点表头排序。数据收盘后约 17:40 后入库。
 </div>
 
@@ -77,7 +78,7 @@ tr.detailrow td { padding:0; background:#141729; }
   <h3 style="font-size:15px">🗺 主题战场 · 3日资金路径 <span class="neu" style="font-weight:400;font-size:12px">精选赛道(非全量概念·全量在下方表格) · 逐日原始净额看节奏 · 领涨股锚定个股 · 描述非荐股</span></h3>
   <div id="tmap-rot" style="display:none;font-size:12.5px;background:#12141f;border:1px solid #2a2f4d;border-radius:8px;padding:8px 12px;margin:8px 0;line-height:1.8"></div>
   <div id="tmap-loading" class="neu" style="font-size:13px;padding:8px 0">⏳ 计算主题族路径…</div>
-  <div id="tmap-body" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(430px,1fr));gap:10px"></div>
+  <div id="tmap-body" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,430px),1fr));gap:10px"></div>
   <div id="tmap-note" class="neu" style="font-size:10.5px;margin-top:6px"></div>
 </div>
 
@@ -88,7 +89,7 @@ tr.detailrow td { padding:0; background:#141729; }
     <div class="kpi"><div class="label">平均涨跌幅</div><div class="big" id="k-pct">--</div></div>
     <div class="kpi"><div class="label">净流入概念</div><div class="big up" id="k-in">--</div></div>
     <div class="kpi"><div class="label">净流出概念</div><div class="big down" id="k-out">--</div></div>
-    <div class="kpi"><div class="label">全市场概念净额</div><div class="big" id="k-net">--</div></div>
+    <div class="kpi"><div class="label">概念净额之和（重叠）</div><div class="big" id="k-net">--</div></div>
   </div>
 
   <div class="chart-card">
@@ -149,11 +150,12 @@ function swRow(r){
     +'（基线中位'+(r.base_med>0?'+':'')+r.base_med+'·近10日累计'+cum+'）'
     +(r.lead?' 领涨:'+r.lead:'')+'</span>'+kin+'</div>';
 }
-async function loadSwitchRadar(){
+async function loadSwitchRadar(seq){
   const L=document.getElementById('sw-loading');
   try{
     const date=(document.getElementById('date').value||'').replace(/-/g,'');
     const j=await (await fetch('/api/concept/switch-radar?date='+date)).json();
+    if(seq!==dailySeq) return;
     if(!j.ok){ L.textContent='❌ '+j.error; return; }
     const d=j.data; L.style.display='none';
     // 🚦 主线健康灯：近10日累计前15一行扫完·主线死没死30秒确认
@@ -169,9 +171,8 @@ async function loadSwitchRadar(){
     cols.innerHTML=col('💱 转入 · 今日异动流入（相对全市场+相对自己双重显著）','#f6465d',d['in'],'今日无显著转入异动')
       +col('🌊 转出 · 主线掉头（前期吸金主线今日显著流出）','#2ebd85',d['out'],'今日主线无掉头');
     document.getElementById('sw-note').textContent='⚠️ '+(d.note||'')+' · 数据日 '+d.date+' · 池 '+d.n_pool+' 概念';
-  }catch(e){ L.textContent='❌ '+e; }
+  }catch(e){ if(seq===dailySeq) L.textContent='❌ '+e; }
 }
-loadSwitchRadar();
 
 // ── 🗺 主题战场·3日资金路径（精选赛道·形态词典·双桶轮动）──────────────────────
 const TMAP_BUCKET={tech:['科技','#7c9ef8'],defense:['防御','#f6c343'],neutral:['中性','#9ca3af']};
@@ -185,11 +186,12 @@ function tmapDir(d){
   const c=/向上|主升浪|健康/.test(d)?'#f6465d':(/走坏|见顶|破位/.test(d)?'#2ebd85':'#f0a020');
   return '<span style="color:'+c+'">'+d.split('·')[0].replace('月线','')+'</span>';
 }
-async function loadThemeMap(){
+async function loadThemeMap(seq){
   const L=document.getElementById('tmap-loading');
   try{
     const date=(document.getElementById('date').value||'').replace(/-/g,'');
     const j=await (await fetch('/api/concept/theme-map?date='+date)).json();
+    if(seq!==dailySeq) return;
     if(!j.ok){ L.textContent='❌ '+j.error; return; }
     const d=j.data; L.style.display='none';
     // 双桶轮动条：差值路径=风格在哪边·转向即切换信号
@@ -222,39 +224,78 @@ async function loadThemeMap(){
       return h+'</tbody></table></div>';
     }).join('');
     document.getElementById('tmap-note').textContent='⚠️ '+(d.note||'')+' · 数据日 '+d.date;
-  }catch(e){ L.textContent='❌ '+e; }
+  }catch(e){ if(seq===dailySeq) L.textContent='❌ '+e; }
 }
-loadThemeMap();
 
+let dailySeq=0, multiSeq=0, dailyReady=false;
+function resetDay(){
+  dailySeq++; multiSeq++; dailyReady=false; pRows=[]; pDates=[]; rows=[];
+  flowWatch.reset();
+  for(const id of ['sw-cols','sw-lamps','sw-note','tmap-rot','tmap-body','tmap-note']) document.getElementById(id).replaceChildren();
+  for(const id of ['sw-loading','tmap-loading']){
+    const x=document.getElementById(id); x.textContent='等待所选日期'; x.style.display='block';
+  }
+  for(const id of ['dash','persistcard']) document.getElementById(id).style.display='none';
+  for(const id of ['ptbl','tbl','persist-note','persist-cnt']) document.getElementById(id).replaceChildren();
+  document.getElementById('mode-persist').disabled=true;
+  document.getElementById('winwrap').style.display='none';
+  setMode(true);
+}
+document.getElementById('date').addEventListener('change',()=>{
+  resetDay();
+  const l=document.getElementById('loading'); l.style.display='block'; l.textContent='日期已更改，请点加载';
+});
 async function load(){
+  resetDay();
+  const seq=dailySeq;
+  loadSwitchRadar(seq); loadThemeMap(seq);
   const L=document.getElementById('loading'); L.style.display='block'; L.textContent='⏳ 加载概念资金数据中...';
   document.getElementById('dash').style.display='none';
   const date=(document.getElementById('date').value||'').replace(/-/g,'');
   try{
     const r=await fetch('/api/concept?date='+date); const j=await r.json();
+    if(seq!==dailySeq) return;
     if(!j.ok){ L.textContent='❌ '+j.error; return; }
+    if(date && date!==j.data.date){ L.textContent='数据日期不一致，请重新核对'; return; }
+    dailyReady=true;
     L.style.display='none'; document.getElementById('dash').style.display='block';
     renderAll(j.data);
-  }catch(e){ L.textContent='❌ '+e; }
+  }catch(e){ if(seq===dailySeq){ L.style.display='block'; L.textContent='❌ '+e; } }
+  finally{ if(seq===dailySeq) document.getElementById('mode-persist').disabled=false; }
 }
-document.getElementById('reload').addEventListener('click', ()=>{ load(); loadSwitchRadar(); loadThemeMap(); });
+document.getElementById('reload').addEventListener('click', load);
 
 function renderAll(d){
   // 回填日期框为后端实际使用的数据日（默认进来为空时显示最近交易日）
   if(d.date){ const dd=String(d.date).replace(/-/g,''); if(dd.length===8) document.getElementById('date').value=dd.replace(/(\d{4})(\d{2})(\d{2})/,'$1-$2-$3'); }
-  const k=d.kpi; rows=d.rows;
+  const k=d.kpi;
+  flowWatch.show(d,'concept');
+  // 保留原策略的输入，仅在页面屏蔽无法核实的金额、排名和价格。
+  rows=d.rows.map(r=>{
+    const row={...r};
+    if(!r.flow_ok) for(const key of ['main_flow','elg_flow','net_amount','rank']) row[key]=null;
+    if(!r.price_ok) for(const key of ['pct_chg','up','down','limit_up','lead']) row[key]=null;
+    if(!r.flow_ok || r.watch?.prior==null) row.rank_change=null;
+    return row;
+  });
   document.getElementById('k-cnt').textContent=k.concept_count;
   document.getElementById('k-pct').innerHTML='<span class="'+(k.avg_pct>=0?'up':'down')+'">'+(k.avg_pct>=0?'+':'')+k.avg_pct+'%</span>';
   document.getElementById('k-in').textContent=k.inflow_count;
   document.getElementById('k-out').textContent=k.outflow_count;
   document.getElementById('k-net').innerHTML='<span class="'+(k.total_net>=0?'up':'down')+'">'+(k.total_net>=0?'+':'')+k.total_net+'亿</span>';
-  renderFlowChart(); renderTable();
+  if(rows.some(r=>!r.price_ok)) for(const id of ['k-pct','k-up','k-down']){
+    const v=document.getElementById(id); if(v) v.textContent='待核';
+  }
+  if(rows.some(r=>!r.flow_ok)) for(const id of ['k-net','k-in','k-out','k-flow']){
+    const v=document.getElementById(id); if(v) v.textContent='待核';
+  }
+  renderTable(); if(window.echarts) renderFlowChart();
   document.getElementById('tbl-cnt').textContent='· 共 '+rows.length+' 个概念';
 }
 
 function renderFlowChart(){
   const sorted=rows.slice().sort((a,b)=>b.net_amount-a.net_amount);
-  const top=sorted.slice(0,10), bot=sorted.slice(-10);
+  const top=sorted.filter(r=>r.net_amount>0).slice(0,10), bot=sorted.filter(r=>r.net_amount<0).slice(-10);
   const data=top.concat(bot);
   if(!window._flowChart) window._flowChart = echarts.init(document.getElementById('c-flow'));
   window._flowChart.setOption({
@@ -278,7 +319,7 @@ const TEXT=new Set(['concept','lead']);
 function renderTable(){
   let data=rows.slice();
   if(sortState.key && !TEXT.has(sortState.key)){
-    data.sort((a,b)=>{let x=a[sortState.key],y=b[sortState.key]; x=typeof x==='number'?x:-1e9; y=typeof y==='number'?y:-1e9; return sortState.asc?x-y:y-x;});
+    data.sort((a,b)=>{let x=a[sortState.key],y=b[sortState.key]; if(x==null||y==null) return Number(x==null)-Number(y==null); return sortState.asc?x-y:y-x;});
   }
   const arrow=k=>sortState.key===k?(sortState.asc?' ▲':' ▼'):'';
   let h='<thead><tr>'+COLS.map(([k,l])=>{
@@ -287,6 +328,7 @@ function renderTable(){
   data.forEach(r=>{   // 完整渲染全部概念(去掉旧的 slice(0,80) 静默截断·几百个全显示)
     h+='<tr class="datarow" data-code="'+r.code+'" data-name="'+encodeURIComponent(r.concept)+'">'+COLS.map(([k])=>{
       let v=r[k];
+      if(v==null) return '<td class="neu">—</td>';
       if(SIGNED.has(k) && typeof v==='number'){const c=v>0?'up':(v<0?'down':'');const sg=v>0?'+':'';return '<td class="'+c+'">'+sg+v+'</td>';}
       if(k==='concept') return '<td><span class="exp">▸</span>'+v+'</td>';
       if(k==='lead') return '<td class="lead">'+v+'</td>';
@@ -354,10 +396,11 @@ function setMode(daily){
   const md=document.getElementById('mode-daily'), mp=document.getElementById('mode-persist');
   md.style.background=daily?'#3358e0':'#12141c'; md.style.color=daily?'#fff':'#9ca3af';
   mp.style.background=daily?'#12141c':'#c2410c'; mp.style.color=daily?'#9ca3af':'#fff';
-  document.getElementById('dash').style.display=daily?'block':'none';
+  document.getElementById('dash').style.display=daily&&dailyReady?'block':'none';
   document.getElementById('persistcard').style.display=daily?'none':'block';
   document.getElementById('winwrap').style.display=daily?'none':'inline';
   if(!daily && !pRows.length) loadPersist();
+  if(daily && window._flowChart) window._flowChart.resize();
 }
 document.getElementById('mode-daily').addEventListener('click',()=>setMode(true));
 document.getElementById('mode-persist').addEventListener('click',()=>setMode(false));
@@ -365,25 +408,35 @@ document.getElementById('pwin').addEventListener('change',()=>{ pWindow=+documen
 document.getElementById('hidebroad').addEventListener('change',e=>{ pHideBroad=e.target.checked; renderPersist(); });
 
 async function loadPersist(){
+  const seq=++multiSeq;
+  pRows=[]; pDates=[]; flowWatch.supplement(null);
+  for(const id of ['persist-note','persist-cnt']) document.getElementById(id).replaceChildren();
   const date=(document.getElementById('date').value||'').replace(/-/g,'');
   const L=document.getElementById('persist-loading'); L.style.display='block'; L.textContent='⏳ 计算近'+pWindow+'日累计净流入…';
   document.getElementById('ptbl').innerHTML='';
   try{
     const j=await (await fetch('/api/concept/persistent?window='+pWindow+'&date='+date)).json();
+    if(seq!==multiSeq) return;
     if(!j.ok){ L.textContent='❌ '+j.error; return; }
+    if((date && j.data.date!==date) || (j.data.dates?.length && j.data.dates.at(-1)!==j.data.date.slice(4,6)+'-'+j.data.date.slice(6))){
+      L.textContent='多日榜末日不匹配，暂不联读'; return;
+    }
+    if(!date && j.data.date) document.getElementById('date').value=j.data.date.slice(0,4)+'-'+j.data.date.slice(4,6)+'-'+j.data.date.slice(6);
+    flowWatch.supplement(j.data);
     pRows=j.data.rows||[]; pDates=j.data.dates||[];
     document.getElementById('persist-note').innerHTML='💡 '+j.data.note;
     const nBroad=pRows.filter(r=>r.broad).length;
     document.getElementById('broad-cnt').textContent=nBroad?(' ('+nBroad+')'):'';
     document.getElementById('persist-cnt').textContent='· '+pRows.length+' 个概念 · 窗口 '+(pDates[0]||'')+'~'+(pDates[pDates.length-1]||'')+'（默认按近5日净额排序·点『渗透率%』看相对强度榜·点概念看成分股）';
+    document.getElementById('persist-note').textContent+=' · 实取 '+pDates.length+' 个交易日，累计按可用日求和，缺档不代表零。';
     L.style.display='none'; renderPersist();
-  }catch(e){ L.textContent='❌ '+e; }
+  }catch(e){ if(seq===multiSeq) L.textContent='❌ '+e; }
 }
 
 const PCOLS=[['rank','#'],['concept','概念'],
   ['pen5','渗透率%'],
-  ['today_net','今日(亿)'],['delta1d','1日变化'],['cum3','近3日(亿)'],['delta3d','3日变化'],
-  ['cum5','近5日(亿)'],['cum10','近10日(亿)'],
+  ['today_net','末日(亿)'],['delta1d','1日变化'],['cum3','近3日(亿)'],['delta3d','3日变化'],
+  ['cum5','近5日(亿)'],['cum10','窗口累计(亿)'],
   ['consec_days','连续流入天'],['days_in','流入天数'],
   ['ret5','概念5日涨%'],['monthly_dir','月线方向'],['n','成分数'],['ambush','形态']];
 const PSIGNED=new Set(['today_net','delta1d','cum3','delta3d','cum5','cum10','ret5']);
@@ -397,6 +450,7 @@ function renderPersist(){
   data.forEach(r=>{   // 完整渲染全部概念(去掉旧的 slice(0,80) 静默截断·几百个全显示)
     h+='<tr class="datarow" data-name="'+encodeURIComponent(r.concept)+'">'+PCOLS.map(([k])=>{
       let v=r[k];
+      if(k==='delta3d'&&pDates.length<6) return '<td class="neu">—</td>';
       if(k==='concept'){ const b=r.broad?' <span class="broadtag" title="宽概念·'+r.broad+'·跨行业/风格/宽基·非可操作赛道（勾选『只看题材』可隐藏）">宽</span>':''; return '<td><span class="exp">▸</span>'+v+b+'</td>'; }
       if(k==='pen5'){ if(v==null) return '<td class="pen neu">·</td>'; const c=v>0?'up':(v<0?'down':''); return '<td class="pen '+c+'">'+(v>0?'+':'')+v+'%</td>'; }
       if(k==='monthly_dir'){ if(!v) return '<td class="neu" style="text-align:left">·</td>';

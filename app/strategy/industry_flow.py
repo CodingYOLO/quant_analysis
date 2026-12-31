@@ -17,6 +17,7 @@ import logging
 
 import pandas as pd
 
+from app.strategy.flow_watch import aligned_rows, industry_review
 from app.data.cache import _cache_path
 from app.data.composite_provider import CompositeProvider
 from app.nodes.quick_report import _board_limit_pct, _recent_trade_dates
@@ -28,13 +29,13 @@ _PERSIST_COLS = ["industry", "cum3", "cum5", "cum10", "delta1d", "delta3d",
                  "ma5", "ma10", "ma20"]
 
 
-def _industry_agg(date: str, provider, code2name, code2ind) -> pd.DataFrame:
+def _industry_agg(date: str, provider, code2name, code2ind, *, frames=None) -> pd.DataFrame:
     """单个交易日的行业聚合表（含资金/涨跌/家数/领涨股）。"""
     daily = provider.get_daily(date)
     if daily is None or daily.empty:
         return pd.DataFrame()
     daily = daily.copy()
-    daily["pct_chg"] = pd.to_numeric(daily["pct_chg"], errors="coerce")
+    daily["pct_chg"] = pd.to_numeric(daily["pct_chg"], errors="coerce").replace([float("inf"), -float("inf")], float("nan"))
     daily["_ind"] = daily["ts_code"].map(code2ind)
     daily = daily.dropna(subset=["_ind"])
 
@@ -47,17 +48,26 @@ def _industry_agg(date: str, provider, code2name, code2ind) -> pd.DataFrame:
     # 资金流（主力净流入=超大单+大单·东财口径 + 超大单单列）·统一口径见 app/data/moneyflow.py
     from app.data.moneyflow import has_main_flow_cols, main_net_wan
     mf = provider.get_money_flow(date)
-    mf_map, elg_map = {}, {}
+    daily["_price_ok"] = aligned_rows(daily, date) & daily["pct_chg"].abs().lt(float("inf"))
     if has_main_flow_cols(mf):
+        daily["_reported"] = daily["ts_code"].isin(mf["ts_code"])
         mf = mf.copy()
         mf["main"] = main_net_wan(mf).to_numpy() / 10000       # 主力净(亿)·超大单+大单
         mf["elg"] = (pd.to_numeric(mf["buy_elg_amount"], errors="coerce")
                      - pd.to_numeric(mf["sell_elg_amount"], errors="coerce")) / 10000
-        daily = daily.merge(mf[["ts_code", "main", "elg"]], on="ts_code", how="left")
+        mf[["main", "elg"]] = mf[["main", "elg"]].replace([float("inf"), -float("inf")], float("nan"))
+        mf["_flow_ok"] = aligned_rows(mf, date) & mf["main"].abs().lt(float("inf"))
+        daily = daily.merge(mf[["ts_code", "main", "elg", "_flow_ok"]], on="ts_code", how="left")
     else:
+        daily["_reported"] = False
+        daily["_flow_ok"] = False
         daily["main"] = 0.0
         daily["elg"] = 0.0
 
+    daily["_price_ok"] &= ~daily["ts_code"].duplicated(keep=False)
+    daily["_flow_ok"] = daily["_flow_ok"].fillna(False).astype(bool) & daily["_price_ok"].fillna(False)
+    if frames is not None:
+        frames[date] = daily
     rows = []
     for ind, g in daily.groupby("_ind"):
         if len(g) < 3:
@@ -72,12 +82,15 @@ def _industry_agg(date: str, provider, code2name, code2ind) -> pd.DataFrame:
         )
         rows.append({
             "industry": ind,
-            "pct_chg": round(float(g["pct_chg"].median()), 2),
+            "pct_chg": round(float(g["pct_chg"].median()), 2) if g["pct_chg"].notna().any() else float("nan"),
             "main_flow": round(float(g["main"].sum()), 2),
             "elg_flow": round(float(g["elg"].sum()), 2),
             "up": up, "down": down,
             "limit_up": int(g["_limit_up"].sum()),
             "count": len(g),
+            "price_ok": bool(g["_price_ok"].all()),
+            "flow_ok": bool(g["_flow_ok"].all()),
+            "flow_n": int(g["_flow_ok"].sum()),
             "lead": lead_str,
         })
     return pd.DataFrame(rows)
@@ -92,18 +105,22 @@ def build_industry_dashboard(date: str, force: bool = False) -> dict:
     if not code2ind:
         raise ValueError("stock_basic 缺少 industry 字段")
 
-    today_df = _industry_agg(date, provider, code2name, code2ind)
+    frames = {}
+    today_df = _industry_agg(date, provider, code2name, code2ind, frames=frames)
     if today_df.empty:
         raise ValueError(f"{date} 行业数据为空（收盘后约15-30分钟入库，资金流约17:40后）")
 
     # 上一交易日排名（用于排名变化）
     rank_change = {}
+    prior_date = None
     try:
         prev_dates = _recent_trade_dates(provider, date, n=2)
         if len(prev_dates) >= 2:
             prev = prev_dates[-2]
-            prev_df = _industry_agg(prev, provider, code2name, code2ind)
+            prev_df = _industry_agg(prev, provider, code2name, code2ind, frames=frames)
             if not prev_df.empty:
+                if prev_dates[-1] == date and prev < date:
+                    prior_date = prev
                 prev_df = prev_df.sort_values("main_flow", ascending=False).reset_index(drop=True)
                 prev_rank = {r["industry"]: i + 1 for i, r in prev_df.iterrows()}
                 today_sorted = today_df.sort_values("main_flow", ascending=False).reset_index(drop=True)
@@ -129,7 +146,13 @@ def build_industry_dashboard(date: str, force: bool = False) -> dict:
     }
 
     rows = today_df.to_dict("records")
-    return {"date": date, "kpi": kpi, "rows": rows}
+    review = industry_review(rows, date, prior_date, frames)
+    for r in rows:
+        if not r["price_ok"] and pd.isna(r["pct_chg"]):
+            r["pct_chg"] = None
+    if pd.isna(kpi["avg_pct"]):
+        kpi["avg_pct"] = None
+    return {"date": date, "kpi": kpi, "rows": rows, "review": review}
 
 
 # ── 资金持续流入榜（多日累计 + 连续天数）──────────────────────────────────────────

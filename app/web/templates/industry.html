@@ -54,12 +54,13 @@ tr.detailrow td { padding:0; background:#141729; }
     </select>
   </label>
 </div>
+{% include "_flow_watch.html" %}
 {% include "_mainline.html" %}
 <div style="font-size:12px;color:#fbbf24;background:#2a2410;border:1px solid #4a3d15;border-radius:8px;padding:8px 12px;margin-bottom:16px;line-height:1.6">
   💡 <strong>口径说明</strong>：资金流向 = 板块内个股「主力净流入」合计（主力=超大单+大单，数据源 Tushare 官方）；
-  行业按 <strong>Tushare 行业分类（110个）</strong>聚合。
+  行业按 <strong>申万二级优先，缺映射时沿用 Tushare 分类</strong>聚合。
   ⚠️ 与<strong>同花顺口径不同</strong>（同花顺用自有行业/概念分类 + DDE主力算法），<strong>绝对数值不可直接对比</strong>；
-  但<strong>资金流入/流出方向与板块相对排名可靠</strong>，适合判断资金轮动。红=流入 绿=流出，点表头排序。
+  <strong>仅对比同口径估算</strong>。红=流入 绿=流出，点表头排序。
   📅 <strong>数据时点</strong>：资金流收盘后约 <strong>17:40 入库</strong>（上方日期框显示当前所用交易日）；盘中/17:40 前查「当日」会缺资金数据，建议查上一交易日。
 </div>
 
@@ -70,7 +71,7 @@ tr.detailrow td { padding:0; background:#141729; }
     <div class="kpi"><div class="label">平均涨跌幅</div><div class="big" id="k-pct">--</div></div>
     <div class="kpi"><div class="label">总上涨家数</div><div class="big up" id="k-up">--</div></div>
     <div class="kpi"><div class="label">总下跌家数</div><div class="big down" id="k-down">--</div></div>
-    <div class="kpi"><div class="label">全市场主力净流向</div><div class="big" id="k-flow">--</div></div>
+    <div class="kpi"><div class="label">行业样本净额</div><div class="big" id="k-flow">--</div></div>
   </div>
 
   <div class="chart-card">
@@ -101,36 +102,71 @@ let rows=[], sortState={key:'main_flow',asc:false};
 
 // 日期默认留空 → 后端取最近交易日（避免默认今天、盘中数据未入库时报错/空）。
 
+let dailySeq=0, multiSeq=0, dailyReady=false;
+function resetDay(){
+  dailySeq++; multiSeq++; dailyReady=false; pRows=[]; pDates=[]; rows=[];
+  flowWatch.reset();
+  for(const id of ['dash','persistcard']) document.getElementById(id).style.display='none';
+  for(const id of ['ptbl','tbl','persist-note','persist-cnt']) document.getElementById(id).replaceChildren();
+  document.getElementById('mode-persist').disabled=true;
+  document.getElementById('winwrap').style.display='none';
+  setMode(true);
+}
+document.getElementById('date').addEventListener('change',()=>{
+  resetDay();
+  const l=document.getElementById('loading'); l.style.display='block'; l.textContent='日期已更改，请点加载';
+});
 async function load(){
+  resetDay();
+  const seq=dailySeq;
   const L=document.getElementById('loading'); L.style.display='block'; L.textContent='⏳ 加载行业资金数据中...';
   document.getElementById('dash').style.display='none';
   const date=(document.getElementById('date').value||'').replace(/-/g,'');
   try{
     const r=await fetch('/api/industry?date='+date); const j=await r.json();
+    if(seq!==dailySeq) return;
     if(!j.ok){ L.textContent='❌ '+j.error; return; }
+    if(date && date!==j.data.date){ L.textContent='数据日期不一致，请重新核对'; return; }
+    dailyReady=true;
     // 先显示容器(获得真实宽度)再渲染图表
     L.style.display='none'; document.getElementById('dash').style.display='block';
     renderAll(j.data);
-  }catch(e){ L.textContent='❌ '+e; }
+  }catch(e){ if(seq===dailySeq){ L.style.display='block'; L.textContent='❌ '+e; } }
+  finally{ if(seq===dailySeq) document.getElementById('mode-persist').disabled=false; }
 }
 document.getElementById('reload').addEventListener('click', load);
 
 function renderAll(d){
   // 回填日期框为后端实际使用的数据日（默认进来为空时显示最近交易日）
   if(d.date){ const dd=String(d.date).replace(/-/g,''); if(dd.length===8) document.getElementById('date').value=dd.replace(/(\d{4})(\d{2})(\d{2})/,'$1-$2-$3'); }
-  const k=d.kpi; rows=d.rows;
+  const k=d.kpi;
+  flowWatch.show(d,'industry');
+  // 保留原策略的输入，仅在页面屏蔽无法核实的金额、排名和价格。
+  rows=d.rows.map(r=>{
+    const row={...r};
+    if(!r.flow_ok) for(const key of ['main_flow','elg_flow','net_amount','rank']) row[key]=null;
+    if(!r.price_ok) for(const key of ['pct_chg','up','down','limit_up','lead']) row[key]=null;
+    if(!r.flow_ok || r.watch?.prior==null || d.review?.hs_only) row.rank_change=null;
+    return row;
+  });
   document.getElementById('k-cnt').textContent=k.board_count;
   document.getElementById('k-pct').innerHTML='<span class="'+(k.avg_pct>=0?'up':'down')+'">'+(k.avg_pct>=0?'+':'')+k.avg_pct+'%</span>';
   document.getElementById('k-up').textContent=k.total_up;
   document.getElementById('k-down').textContent=k.total_down;
   document.getElementById('k-flow').innerHTML='<span class="'+(k.total_flow>=0?'up':'down')+'">'+(k.total_flow>=0?'+':'')+k.total_flow+'亿</span>';
-  renderFlowChart(); renderTable();
+  if(rows.some(r=>!r.price_ok)) for(const id of ['k-pct','k-up','k-down']){
+    const v=document.getElementById(id); if(v) v.textContent='待核';
+  }
+  if(rows.some(r=>!r.flow_ok)) for(const id of ['k-net','k-in','k-out','k-flow']){
+    const v=document.getElementById(id); if(v) v.textContent='待核';
+  }
+  renderTable(); if(window.echarts) renderFlowChart();
   document.getElementById('tbl-cnt').textContent='· 共 '+rows.length+' 个板块';
 }
 
 function renderFlowChart(){
   const sorted=rows.slice().sort((a,b)=>b.main_flow-a.main_flow);
-  const top=sorted.slice(0,10), bot=sorted.slice(-10);
+  const top=sorted.filter(r=>r.main_flow>0).slice(0,10), bot=sorted.filter(r=>r.main_flow<0).slice(-10);
   const data=top.concat(bot);
   if(!window._flowChart) window._flowChart = echarts.init(document.getElementById('c-flow'));
   window._flowChart.setOption({
@@ -154,7 +190,7 @@ const TEXT=new Set(['industry','lead']);
 function renderTable(){
   let data=rows.slice();
   if(sortState.key && !TEXT.has(sortState.key)){
-    data.sort((a,b)=>{let x=a[sortState.key],y=b[sortState.key]; x=typeof x==='number'?x:-1e9; y=typeof y==='number'?y:-1e9; return sortState.asc?x-y:y-x;});
+    data.sort((a,b)=>{let x=a[sortState.key],y=b[sortState.key]; if(x==null||y==null) return Number(x==null)-Number(y==null); return sortState.asc?x-y:y-x;});
   }
   const arrow=k=>sortState.key===k?(sortState.asc?' ▲':' ▼'):'';
   let h='<thead><tr>'+COLS.map(([k,l])=>{
@@ -163,6 +199,7 @@ function renderTable(){
   data.forEach(r=>{   // 完整渲染全部行业(去掉旧的 slice(0,60) 静默截断·申万二级130+个全显示)
     h+='<tr class="datarow" data-ind="'+encodeURIComponent(r.industry)+'">'+COLS.map(([k])=>{
       let v=r[k];
+      if(v==null) return '<td class="neu">—</td>';
       if(SIGNED.has(k) && typeof v==='number'){const c=v>0?'up':(v<0?'down':'');const sg=v>0?'+':'';return '<td class="'+c+'">'+sg+v+'</td>';}
       if(k==='industry') return '<td><span class="exp">▸</span>'+v+'</td>';
       if(k==='lead') return '<td class="lead">'+v+'</td>';
@@ -226,32 +263,43 @@ function setMode(daily){
   const md=document.getElementById('mode-daily'), mp=document.getElementById('mode-persist');
   md.style.background=daily?'#3358e0':'#12141c'; md.style.color=daily?'#fff':'#9ca3af';
   mp.style.background=daily?'#12141c':'#c2410c'; mp.style.color=daily?'#9ca3af':'#fff';
-  document.getElementById('dash').style.display=daily?'block':'none';
+  document.getElementById('dash').style.display=daily&&dailyReady?'block':'none';
   document.getElementById('persistcard').style.display=daily?'none':'block';
   document.getElementById('winwrap').style.display=daily?'none':'inline';
   if(!daily && !pRows.length) loadPersist();
+  if(daily && window._flowChart) window._flowChart.resize();
 }
 document.getElementById('mode-daily').addEventListener('click',()=>setMode(true));
 document.getElementById('mode-persist').addEventListener('click',()=>setMode(false));
 document.getElementById('pwin').addEventListener('change',()=>{ pWindow=+document.getElementById('pwin').value; loadPersist(); });
 
 async function loadPersist(){
+  const seq=++multiSeq;
+  pRows=[]; pDates=[]; flowWatch.supplement(null);
+  for(const id of ['persist-note','persist-cnt']) document.getElementById(id).replaceChildren();
   const date=(document.getElementById('date').value||'').replace(/-/g,'');
   const L=document.getElementById('persist-loading'); L.style.display='block'; L.textContent='⏳ 计算近'+pWindow+'日累计净流入…';
   document.getElementById('ptbl').innerHTML='';
   try{
     const j=await (await fetch('/api/industry/persistent?window='+pWindow+'&date='+date)).json();
+    if(seq!==multiSeq) return;
     if(!j.ok){ L.textContent='❌ '+j.error; return; }
+    if((date && j.data.date!==date) || (j.data.dates?.length && j.data.dates.at(-1)!==j.data.date.slice(4,6)+'-'+j.data.date.slice(6))){
+      L.textContent='多日榜末日不匹配，暂不联读'; return;
+    }
+    if(!date && j.data.date) document.getElementById('date').value=j.data.date.slice(0,4)+'-'+j.data.date.slice(4,6)+'-'+j.data.date.slice(6);
+    flowWatch.supplement(j.data);
     pRows=j.data.rows||[]; pDates=j.data.dates||[];
     document.getElementById('persist-note').textContent='💡 '+j.data.note;
     document.getElementById('persist-cnt').textContent='· '+pRows.length+' 个板块 · 窗口 '+(pDates[0]||'')+'~'+(pDates[pDates.length-1]||'')+'（红=流入 绿=流出·点表头排序·点板块看成分股）';
+    document.getElementById('persist-note').textContent+=' · 实取 '+pDates.length+' 个交易日，累计按可用日求和，缺档不代表零。';
     L.style.display='none'; renderPersist();
-  }catch(e){ L.textContent='❌ '+e; }
+  }catch(e){ if(seq===multiSeq) L.textContent='❌ '+e; }
 }
 
 const PCOLS=[['rank','#'],['industry','板块'],
-  ['today_net','今日(亿)'],['delta1d','1日变化'],['cum3','近3日累计(亿)'],['delta3d','3日变化'],
-  ['cum5','近5日累计(亿)'],['cum10','近10日累计(亿)'],
+  ['today_net','末日(亿)'],['delta1d','1日变化'],['cum3','近3日累计(亿)'],['delta3d','3日变化'],
+  ['cum5','近5日累计(亿)'],['cum10','窗口累计(亿)'],
   ['consec_days','连续流入天'],['days_in','流入天数'],
   ['ma5','站上5日%'],['ma10','站上10日%'],['ma20','站上20日%'],
   ['ret5','板块5日涨%'],['ambush','形态']];
@@ -266,6 +314,7 @@ function renderPersist(){
   data.forEach(r=>{   // 完整渲染全部行业(持续流入榜·去掉旧 slice(0,60) 静默截断)
     h+='<tr class="datarow" data-ind="'+encodeURIComponent(r.industry)+'">'+PCOLS.map(([k])=>{
       let v=r[k];
+      if(k==='delta3d'&&pDates.length<6) return '<td class="neu">—</td>';
       if(k==='industry') return '<td><span class="exp">▸</span>'+v+'</td>';
       if(k==='ambush') return '<td>'+(v?'<span style="color:#f0a020" title="资金连续进但板块价没涨=埋伏">🔥暗流</span>':(r.consec_days>=3?'<span style="color:#f6465d">持续进</span>':'·'))+'</td>';
       if(k==='days_in') return '<td>'+v+'/'+r.n_days+'</td>';

@@ -1,0 +1,184 @@
+<section class="fw" id="flow-watch" hidden aria-label="收盘观察与下一交易日核验"></section>
+<style>
+.fw{margin:0 0 16px;padding:16px;border:1px solid #34436a;border-radius:13px;background:#131829;color:#dbe4fc;font-size:13px;line-height:1.65;overflow-wrap:anywhere}
+.fw-top,.fw-nav,.fw-row{display:flex;align-items:center;flex-wrap:wrap;gap:7px 12px}
+.fw-top,.fw-row{justify-content:space-between}
+.fw strong{font-size:16px;color:#eef3ff}.fw small,.fw details{color:#a7b5cf;font-size:12px}
+.fw-nav{margin:10px 0;gap:6px}
+.fw button,.fw input,.fw a{border:1px solid #384661;border-radius:7px;background:#171f35;color:#c3d6ff;padding:5px 10px;font:inherit;text-decoration:none}
+.fw button,.fw summary{cursor:pointer}.fw input{width:140px;max-width:100%;margin-left:auto}
+.fw button[aria-pressed=true]{background:#29488b;color:white;border-color:#5378cb}
+.fw-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));margin:9px 0}
+.fw article{min-width:0;border-radius:9px;background:#1c243b;padding:12px;border-top:2px solid #7184b6}
+.fw article.focus{border-color:#59cdb6}.fw article.risk{border-color:#e68873}
+.fw article b{color:#ffd185;font-weight:500}.fw .fw-cash{font-variant-numeric:tabular-nums;font-size:14px;color:white}
+.fw .fw-next{color:#9cd9cf;margin-top:7px;border-top:1px solid #35405b;padding-top:7px}
+.fw .fw-stop{color:#f1b6a5}.fw-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}
+.fw-actions>*{font-size:12px!important}
+tr.fw-target td{background:#2f416b!important}
+@media(max-width:700px){.fw{padding:11px}.fw-nav input{width:100%;margin:0;box-sizing:border-box}.kpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi{padding:10px}.kpi .big{font-size:19px}.toolbar{flex-wrap:wrap}}
+</style>
+<script>
+const flowWatch = (() => {
+  const root=document.getElementById('flow-watch');
+  const labels={focus:'优先复核',wait:'等确认',repair:'初步修复',risk:'防背离与走弱',unknown:'数据不足',excluded:'宽概念等'};
+  const el=(p,tag,txt,cls)=>{
+    const v=document.createElement(tag);
+    if(cls) v.className=cls;
+    if(txt!=null) v.textContent=txt;
+    p.appendChild(v); return v;
+  };
+  const btn=(p,txt,fn)=>{const b=el(p,'button',txt); b.type='button'; b.onclick=fn; return b;};
+  const signed=n=>Number.isFinite(n)?(n>0?'+':'')+n.toFixed(2):'—';
+  const day=s=>s?s.slice(0,4)+'-'+s.slice(4,6)+'-'+s.slice(6):'未匹配';
+  const name=r=>r.concept||r.industry;
+  const net=r=>r.flow_ok?(r.net_amount??r.main_flow):null;
+  let data, theme, active, index, query, grid, pager, info, history, pagination;
+  function reset(){
+    data=history=null; root.hidden=true; root.replaceChildren();
+  }
+  function matchHistory(r){
+    if(!history) return '';
+    if(r.rebased) return '同股范围与原榜不同，不能拼接多日金额';
+    const h=history.get(name(r));
+    if(!h || (theme&&h.watch_code!==r.code) || h.today_net==null || h.delta1d==null || h.n_days!==history.days ||
+       !Number.isFinite(net(r)) || !Number.isFinite(r.watch.prior) ||
+       Math.abs(h.today_net-net(r))>0.005 || Math.abs(h.today_net-h.delta1d-r.watch.prior)>0.011)
+      return '多日榜缺项或口径不一致，暂不联读';
+    const extra=theme ? (h.monthly_dir?'月线 '+h.monthly_dir:'月线待核') :
+        (h.ma20!=null?'站上 MA20 占 '+h.ma20+'%':'MA20 广度待核');
+    return '多日榜记录 · 近 '+history.days+' 日末段连入 '+h.consec_days+' 日 · '+extra;
+  }
+  function steps(r){
+    const w=r.watch;
+    if(w.group==='unknown') return ['检查业务日期和两日覆盖，补齐后重看','资料不足，不判断方向'];
+    if(w.group==='excluded') return ['仅作风格背景，拆到细分行业再核实','不参与细分题材排序'];
+    if(w.group==='risk') return ['先看净额转正、价格止跌，再看领涨范围','净额继续为负时不确认修复'];
+    if(net(r)<0) return ['先等净额转正，不能把流出收窄当回流','再度扩大流出，撤销改善判断'];
+    if(net(r)===0) return ['等待净额明确为正并核对上涨范围','净额转负，停止观察'];
+    if(w.group==='repair') return ['下一交易日仍为正，再核对涨势能否扩散','重新转负，回流未延续'];
+    if(w.group==='wait'){
+      if(w.breadth_change<0 && net(r)>=w.prior && r.pct_chg>0)
+        return ['观察上涨占比能否回到上期 '+(100*w.old_up/w.old_n).toFixed(1)+'% 附近','上涨范围继续缩小或资金转负'];
+      if(r.pct_chg<=0) return ['等价格翻红，核实成分是否同步止跌','净额转负或价格再创新低'];
+      if(!theme && (r.up*2<=r.count || r.up*data.review.sample<data.review.up*r.count))
+        return ['等上涨过半且占比不弱于行业样本','领涨股回落且上涨范围继续收缩'];
+      return ['等净流入恢复到本期水平以上，复核价格','价格继续涨、净额却转负'];
+    }
+    if(theme && w.old_pct>r.pct_chg)
+      return ['核实涨幅放缓是否集中在前排，等跟涨股扩散','净额转负或概念涨幅转负'];
+    if(theme && w.old_pct<=0)
+      return ['首日转涨，等前排回踩不破前收，再查净额','收盘吞没本日涨幅或资金转负'];
+    return theme?['核对多只成分回踩后能否收回前收，避免只看龙头','次日净额转负或仅龙头走强']:
+      ['看前排回踩能否缩量收回前收，再核对上涨占比','净额转负或上涨家数降至一半及以下'];
+  }
+  function jump(r){
+    setMode(true);
+    const row=[...document.querySelectorAll('#tbl .datarow')].find(tr=>theme?tr.dataset.code===r.code:tr.dataset.ind===encodeURIComponent(r.industry));
+    if(!row) return;
+    document.querySelectorAll('tr.fw-target').forEach(t=>t.classList.remove('fw-target'));
+    row.classList.add('fw-target'); row.scrollIntoView({block:'center'});
+  }
+  function card(r){
+    const w=r.watch, a=el(grid,'article',null,w.group), top=el(a,'div',null,'fw-row');
+    el(top,'strong',name(r)); el(top,'b',w.state);
+    el(a,'div',signed(w.prior)+' → '+signed(net(r))+' 亿','fw-cash');
+    const price=r.price_ok?signed(r.pct_chg)+'%':'待核';
+    el(a,'div',theme?'概念涨幅 '+price+' · 成分 '+(r.company_num||'未知')+' · 广度未知':
+      '中位涨幅 '+price+' · '+(r.price_ok?'上涨 '+r.up+'/'+r.count+' ('+(100*r.up/r.count).toFixed(1)+'%)':'广度待核'));
+    if(!theme && w.breadth_change!=null)
+      el(a,'small','上期 '+w.old_up+'/'+w.old_n+' · 占比变化 '+(w.breadth_change>0?'+':'')+w.breadth_change+' 个百分点');
+    if(theme && w.old_pct!=null)
+      el(a,'small','上期涨幅 '+signed(w.old_pct)+'% · 本期 '+signed(r.pct_chg)+'%');
+    if(r.rebased) el(a,'div','同期可比 '+r.count+' 只 · 两日原样本 '+r.old_count+' / '+r.full_count);
+    if(!theme&&!r.flow_ok) el(a,'div','资金与行情配对 '+r.flow_n+'/'+r.count);
+    el(a,'div',(query.value.trim()?labels[w.group]+' · ':'')+w.reason);
+    if(history) el(a,'div',matchHistory(r));
+    const [check,stop]=steps(r);
+    el(a,'div','下次看 · '+check,'fw-next'); el(a,'div','失效或限制 · '+stop,'fw-stop');
+    if(r.lead&&r.price_ok) el(a,'small','领涨样本 · '+r.lead);
+    const actions=el(a,'div',null,'fw-actions');
+    btn(actions,'定位原榜',()=>jump(r));
+    if(!theme){
+      const link=el(actions,'a','查股性档案');
+      link.href='/demons?industry='+encodeURIComponent(name(r))+'&from_day='+data.date;
+      link.title='按行业名找最新档案，分类和日期需单独核对';
+    }
+  }
+  function draw(){
+    if(!data) return;
+    const q=query.value.trim().toLowerCase();
+    const list=data.rows.filter(r=>q?name(r).toLowerCase().includes(q):r.watch.group===active);
+    list.sort((a,b)=>{
+      if(active==='focus'&&!theme&&!q) return b.up/b.count-a.up/a.count || net(b)-net(a);
+      return (Math.abs(net(b)??0)-Math.abs(net(a)??0));
+    });
+    info.textContent=(q?'搜索全部分组 · '+list.length+' 项':labels[active]+' · '+list.length+' 项')+
+      (active==='focus'&&!theme&&!q?' · 上涨占比优先，同值按净额':' · 按净额绝对值')+'，仅为复核顺序';
+    index=Math.min(index,Math.max(0,Math.ceil(list.length/3)-1)); grid.replaceChildren(); pager.replaceChildren();
+    if(!list.length) el(grid,'div',q?'未找到该名称':'本组暂无匹配，保留空位，不放宽条件。');
+    list.slice(index*3,index*3+3).forEach(card);
+    pagination.forEach((b,k)=>b.setAttribute('aria-pressed',String(!q&&active===k)));
+    if(list.length>3){
+      btn(pager,'上一页',()=>{index--;draw();}).disabled=index===0;
+      el(pager,'span',(index+1)+' / '+Math.ceil(list.length/3));
+      btn(pager,'下一页',()=>{index++;draw();}).disabled=index*3+3>=list.length;
+    }
+  }
+  function show(d,kind){
+    reset(); if(!d.review) return;
+    theme=kind==='concept'; root.hidden=false;
+    data={...d,rows:d.rows.map(r=>{
+      const a=r.watch.aligned;
+      if(!a) return r;
+      const rebased=a.old_count!==a.count||a.full_count!==a.count;
+      return {...r,...a,rebased,lead:rebased?'':r.lead};
+    })};
+    const t=el(root,'div',null,'fw-top'), m=d.review;
+    el(t,'strong',theme?'细分题材 · 下个交易日看什么':'行业资金 · 下个交易日看什么');
+    el(t,'small',day(m.prior_date)+' → '+day(d.date)+' · '+(m.closed?'日表，非实时':'尚未收盘，不作筛选'));
+    el(root,'div','可比较 '+m.paired+' / '+d.rows.length+' · '+(theme?'同花顺概念净额，成分有重叠，不跨题材相加':
+      '大单及超大单净额估算 · 有效行业样本上涨 '+m.up+'/'+m.sample+'（'+(m.breadth==null?'待核':m.breadth+'%')+'）'));
+    if(!theme && m.common!=null){
+      el(root,'small',(m.hs_only?'北交所至少一日全缺，统一按沪深比较，剔除 '+m.omitted_bj+' 只。':'')+
+        '两日有行情的映射样本 '+m.before+' / '+m.after+'，同股 '+m.common+' 只。下方原榜保留各日范围。');
+    }
+    if(m.closed && m.paired){
+      const relevant=data.rows.filter(r=>r.watch.group!=='excluded'&&r.watch.group!=='unknown');
+      const entries=relevant.filter(r=>net(r)>0).length;
+      const divergence=relevant.filter(r=>net(r)<0&&r.pct_chg>0).length;
+      const advancing=relevant.filter(r=>net(r)>0&&r.watch.prior<0).length;
+      el(root,'div','净流入 '+entries+' 项，其中由负转正 '+advancing+' 项 · 价涨仍流出 '+divergence+' 项');
+    }
+    const nav=el(root,'div',null,'fw-nav'); pagination=new Map();
+    active='focus'; index=0;
+    Object.entries(labels).forEach(([key,title])=>{
+      const n=d.rows.filter(r=>r.watch.group===key).length;
+      if(!n&&key==='excluded') return;
+      pagination.set(key,btn(nav,title+' '+n,()=>{query.value='';active=key;index=0;draw();}));
+    });
+    query=el(nav,'input'); query.type='search';query.placeholder='跨组找板块';query.setAttribute('aria-label',query.placeholder);
+    query.oninput=()=>{index=0;draw();};
+    info=el(root,'small'); grid=el(root,'div',null,'fw-grid');pager=el(root,'div',null,'fw-row');
+    const foot=el(root,'div',null,'fw-nav');
+    if(m.closed && m.paired) btn(foot,'联看多日榜',()=>setMode(false));
+    el(foot,'small','盘中先看回踩和跟涨范围，日资金待收盘入库后复核。');
+    const note=el(foot,'details'); el(note,'summary','分组口径与局限');
+    el(note,'div','优先复核要求相邻两日净额为正、未减少且当日上涨。'+
+      (theme?'排除泛概念、非题材和成分少于五家的小样本，概念涨幅不能代表成分普涨。':
+       '行业还须上涨过半且不弱于有效样本整体，已知上涨占比回落则等确认。两日用相同成员，每组至少三只且行情与资金完整。')+
+      '金额按显示精度比较。两天无法证明资金留存，净额不代表机构持仓。多日榜只在日期、末两日金额均匹配时附注，未复核早期逐日覆盖，不用于分组。');
+    draw();
+  }
+  function supplement(d){
+    history=null;
+    if(d && data && d.date===data.date && d.dates?.at(-1)===day(data.date).slice(5) &&
+       d.dates.length===d.window && d.dates.at(-2)===day(data.review.prior_date).slice(5)){
+      history=new Map();history.days=d.window;
+      for(const r of d.rows) history.set(name(r),history.has(name(r))?null:r);
+    }
+    draw();
+  }
+  return {reset,show,supplement};
+})();
+</script>
