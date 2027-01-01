@@ -1,0 +1,45 @@
+--- a/app/web/main.py
++++ b/app/web/main.py
+@@ -1188,6 +1188,19 @@
+
++@app.get("/sector-desk", response_class=HTMLResponse)
++def sector_desk_page(request: Request, date: str = "", _user: str = Depends(require_auth)):
++    """个人板块全景。同步视图由 FastAPI 在线程池运行，整页只读取一次。"""
++    settings = get_settings()
++    if not settings.web_password:
++        raise HTTPException(403, "板块全景需要主站登录")
++    from app.web.sector_desk import desk
++    result = desk(settings.cache_dir, date)
++    return templates.TemplateResponse(
++        request=request, name="sector_desk.html", context={"page": "sector_desk", "desk": result},
++        headers={"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex"})
++
++
+ @app.get("/industry", response_class=HTMLResponse)
+ async def industry_page(request: Request, _user: str = Depends(require_auth)):
+     """行业资金流仪表盘页面。"""
+-    return templates.TemplateResponse(request=request, name="industry.html", context={})
++    return templates.TemplateResponse(request=request, name="industry.html", context={"page": "industry"})
+
+--- a/app/web/templates/base.html
++++ b/app/web/templates/base.html
+@@ -136,7 +136,5 @@
+       <a href="/sentiment" {% if page=='sentiment' %}class="active"{% endif %}>🌡️ 大盘情绪</a>
+       <a href="/overview" {% if page=='overview' %}class="active"{% endif %}>🩺 大盘体检</a>
+-      <a href="/industry" {% if page=='industry' %}class="active"{% endif %}>💰 行业资金</a>
+-      <a href="/diagnosis" {% if page=='diagnosis' %}class="active"{% endif %}>🩺 板块诊断</a>
+-      <a href="/concept" {% if page=='concept' %}class="active"{% endif %}>🧩 概念资金</a>
++      <a href="/sector-desk" {% if page in ('industry','concept','diagnosis','sector_desk') %}class="active"{% endif %}>🧭 板块全景</a>
+       <a href="/ambush" {% if page=='ambush' %}class="active"{% endif %}>🌊 暗流低吸</a>
+       <a href="/lhb" {% if page=='lhb' %}class="active"{% endif %}>🏛️ 机构动向</a>
+@@ -185,3 +183,10 @@
+ <div class="container">
++  {% if not share_mode and page in ('industry','concept','diagnosis') %}
++  <div style="display:flex;flex-wrap:wrap;gap:8px 18px;margin-bottom:14px;font-size:14px">
++    {% for key, text in [('sector-desk','← 板块全景'),('industry','行业资金'),('concept','概念资金'),('diagnosis','板块诊断')] %}
++      {% if page != key %}<a href="/{{ key }}" style="color:#9cb6ff">{{ text }}</a>{% endif %}
++    {% endfor %}
++  </div>
++  {% endif %}
+   {% block content %}{% endblock %}
+ </div>
