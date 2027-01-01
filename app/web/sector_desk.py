@@ -202,7 +202,7 @@ def _context(a, boards):
         return None
     factors = _optional(_factors, a, prices, default={})
     names = _optional(_names, a, default={})
-    money = _optional(research.money, a)
+    money = _optional(research.money, a, a.day)
     flows = money.to_dict() if money is not None else {}
     for kind, board in boards.items():
         if not board:

@@ -2,6 +2,7 @@
 import ast
 from datetime import datetime, timedelta
 import json
+import os
 from pathlib import Path
 import re
 from shutil import which
@@ -75,6 +76,38 @@ def test_participation_coverage_and_active_not_leaders():
     r = {}
     sd._participation(r,set(codes+['extra']),prices,flags,{}, {}, 'concept')
     assert 'up' not in r and 'stocks' not in r
+
+
+@pytest.mark.parametrize('same_day', [True, False])
+def test_active_stock_money_uses_requested_close_for_both_boards(tmp_path, monkeypatch, same_day):
+    """Exercise the real archive reader, including the date guard and the 万元 to 亿元 conversion."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    codes = [f'{i:06d}.SZ' for i in range(4000)]
+    path = tmp_path/'tushare_moneyflow'/f'{DAY}.parquet'
+    path.parent.mkdir()
+    pq.write_table(pa.table({
+        'ts_code': codes, 'trade_date': [DAY if same_day else DAYS[-2]]*len(codes),
+        'buy_elg_amount': [1000]*len(codes), 'sell_elg_amount': [3000]*len(codes),
+        'buy_lg_amount': [12000, 1000]+[0]*(len(codes)-2),
+        'sell_lg_amount': [0]*len(codes),
+    }), path)
+    os.utime(path, (NOW.timestamp(), NOW.timestamp()))
+    a = sd.research.Archive(tmp_path, NOW+timedelta(days=1), DAYS)
+    prices = {c: (10, 1, 20-i) for i,c in enumerate(codes[:6])}
+    monkeypatch.setattr(sd, '_prices', lambda a: prices)
+    mapping = {'甲': set(prices)}
+    monkeypatch.setattr(sd, '_industry_map', lambda a: mapping)
+    monkeypatch.setattr(sd.research, 'members', lambda a, names: mapping)
+    boards = {k: {'甲': {'ma': [None]*3}} for k in ('industry','concept')}
+    sd._context(a, boards)
+    for board in boards.values():
+        active = board['甲']['stocks']
+        assert [r['code'] for r in active] == codes[:2]
+        assert [r['net'] for r in active] == ([1.0, -.1] if same_day else [None, None])
+    assert path in a.versions
+    a.check()
 
 
 @pytest.mark.parametrize('date',['../../foo','20261232','2026-123-1','20270101','2026-12-31'])
