@@ -1,0 +1,84 @@
+--- a/app/strategy/daily_review.py
++++ b/app/strategy/daily_review.py
+@@ -117,16 +117,9 @@
+-        week = datetime.strptime(d,'%Y%m%d').strftime('%GW%V')
+-        if history is not None and week <= hist[0].stem:
+-            members = _try(members_asof, history, d)
+-            if not members:
+-                continue
+-            source = '成分历史重建'
+-        else:
+-            path = a.root / 'tushare_sw_industry_l3' / (week+'.parquet')
+-            sw = _try(_optional_table, a, path, ['ts_code','l2_name'], 12000)
+-            if sw is None:
+-                continue
+-            when = datetime.fromtimestamp(a.versions[path][3]/1e9, SHANGHAI)
+-            if when.strftime('%GW%V') != week or when.strftime('%Y%m%d') > d:
+-                continue
+-            members = {k:list(v.ts_code.unique()) for k,v in sw.groupby('l2_name') if k not in JUNK_L2}
+-            source = '周快照 '+week
++    _require(history is not None and hist and all(datetime.strptime(d,'%Y%m%d').strftime('%GW%V') <= hist[0].stem for d in days))
++    return stock_names, history
++
++def _map_groups(days, stock_names, history):
++    groups = {}
++    for d in days:
++        members = _try(members_asof, history, d)
++        _require(bool(members))
++        source = '成分历史重建'
+@@ -140,0 +134,6 @@
++    adj = _try(fixed_table, a, 'tushare_adj_factor', d, ['adj_factor'], 4000)
++    mf = _try(fixed_table, a, 'tushare_moneyflow', d, MAIN_FLOW_COLS, 4000)
++    return raw,adj,mf
++
++
++def _materialize(raw,adj,mf):
+@@ -149 +147,0 @@
+-    adj = _try(fixed_table, a, 'tushare_adj_factor', d, ['adj_factor'], 4000)
+@@ -155 +152,0 @@
+-    mf = _try(fixed_table, a, 'tushare_moneyflow', d, MAIN_FLOW_COLS, 4000)
+@@ -423,0 +421 @@
++    tstart=time.monotonic()
+@@ -428,3 +426,6 @@
+-    daily = {d:_try(_read_day,a,d) for d in days}
+-    _require(daily[end] is not None and time.monotonic() < a.deadline)
+-    names,groups = _maps(a,days[WARM-5:])
++    from app.strategy.review_chain import LOOKBACK
++    extra_days = calendar[-LOOKBACK:] if chains else days
++    raw = {d:_try(_read_day,a,d) for d in extra_days}
++    print('projected',len(raw),round(time.monotonic()-tstart,3),len(a.versions))
++    _require(raw[end] is not None and time.monotonic() < a.deadline)
++    map_input = _maps(a,days[WARM-5:])
+@@ -431,0 +433,6 @@
++    print('checked',round(time.monotonic()-tstart,3),len(a.versions))
++    _require(time.monotonic()<a.deadline)
++    a.check()
++    names,groups = _map_groups(days[WARM-5:],*map_input)
++    daily={d:_try(_materialize,*raw.pop(d)) if raw.get(d) else None for d in days}
++    _require(daily[end] is not None)
+@@ -435 +442 @@
+-        extra['chainBook'] = chain_book(a, calendar, daily, groups, days[-WINDOW:])
++        extra['chainBook'] = chain_book(a, calendar, daily, groups, days[-WINDOW:], raw)
+--- a/app/strategy/review_chain.py
++++ b/app/strategy/review_chain.py
+@@ -116 +116,2 @@
+-def chain_book(archive, calendar, daily, groups, visible):
++def chain_book(archive, calendar, daily, groups, visible, raw):
++    from app.strategy.daily_review import _materialize
+@@ -127,2 +128,2 @@
+-            _require(time.monotonic()<archive.deadline)
+-            x = _try(_read_day, archive, day)
++            rows = raw.pop(day)
++            x = _try(_materialize,*rows) if rows else None
+@@ -133 +133,0 @@
+-    _require(time.monotonic()<archive.deadline)
+--- a/app/web/templates/perception.html
++++ b/app/web/templates/perception.html
+@@ -1 +1 @@
+-{% extends "base.html" %}
++{% if request.url.path == "/perception" and request.query_params.get("mode") == "holiday" %}{% include "_holiday_daily_snapshot.html" without context %}{% else %}{% extends "base.html" %}
+@@ -43,0 +44 @@
++<div style="text-align:center;margin:10px 0 16px"><a href="/perception?mode=holiday" style="display:inline-block;background:#203954;padding:10px 16px;border-radius:10px;color:#a6d9ff">假期逐日复盘 · 大盘、产业链与个股 →</a></div>
+@@ -245,0 +247 @@
++{% endif %}
+\ No newline at end of file

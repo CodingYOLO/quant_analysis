@@ -28,3 +28,5 @@ app/web/static/*.js
 # 本地热榜同步(含凭据+运行日志·勿入库)
 scripts/local_hotrank_sync.py
 scripts/hotsync.log
+# 本人登录后的假期历史页含真实日档和练习答案
+/app/web/templates/_holiday_daily_snapshot.html
