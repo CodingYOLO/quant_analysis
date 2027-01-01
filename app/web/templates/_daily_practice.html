@@ -1,0 +1,308 @@
+// The only persistent state is optional, local to the personal offline copy.
+const field=(key,value)=>'<span><small>'+esc(key)+'</small><b>'+value+'</b></span>';
+function profileHtml(q){
+  const p=q.profile;if(!p)return '<p class="caption">股性窗口不完整，不外推。</p>';
+  const side=(s,title)=>'<div><small>'+title+' · '+s.n+' 天</small><br>'+
+    (s.mean==null?'不足 5 天':tone(s.mean,(s.mean>0?'+':'')+s.mean.toFixed(2)+' 个百分点')+' · 跑赢 '+s.beat+'/'+s.n)+'</div>';
+  const prior=q.similar;
+  const history=prior&&prior.n?'更早的同股同形态有 '+prior.n+' 次已走完。五日收涨 '+prior.up+' 次，五次收盘均守线 '+prior.held+' 次。'+
+    (prior.median==null?'不足 3 次，不推断规律。':'历史五日变化中位数 '+pct(prior.median)+'。'):
+    q.topic===5?'中枢结构不做自动类比。':'本段内没有更早且已走完的同股同形态。';
+  return '<div class="inset"><div class="between"><h3>股性档案</h3><small>截至出题日 · 近 20 个日变化</small></div>'+
+    '<div class="strip">'+field('平均振幅',pretty(p.amplitude))+field('最大回撤',pct(p.drawdown))+field('距参考线',pct(p.distance))+'</div>'+
+    '<div class="duo">'+side(p.rising,'市场中位上涨时')+side(p.falling,'市场中位下跌时')+'</div>'+
+    '<p class="caption">相对沪深有效股票日涨幅中位数的日均超额。超额为正也可能只是跌得少。</p><p>'+esc(history)+'</p></div>';
+}
+function mark(i,b,p,why){
+  const a=drills[i].answer;
+  return {valid:!!a,bet:b,pred:p,reason:why,right:!!a&&a.bucket===b,path:!!a&&Number(a.broken!=null)===p};
+}
+const inlineFile=location.protocol==='file:';
+const storeKey='astock-practice-v2-'+(edition||'none');
+let limitErrors=6;
+function persist(){
+  if(!inlineFile)return;
+  try{
+    if(!el('remember').checked){
+      localStorage.removeItem(storeKey);
+      el('storageNote').textContent='仅本页临时记录，刷新后清空。';return;
+    }
+    localStorage.setItem(storeKey,JSON.stringify({
+      first:Array.from(answers,([i,a])=>[i,a.bet,a.pred,a.reason]),seen:[...seen],
+      pins:[...pins],fixed:[...mastered]
+    }));
+    el('storageNote').textContent='仅在本机当前浏览器记住本版进度和关注标记。换设备、移动文件或清理浏览器可能丢失。';
+  }catch{
+    el('storageNote').textContent='浏览器未允许本地存储，当前练习仍可继续。';
+    el('remember').checked=false;
+  }
+}
+function restore(){
+  el('saveOption').hidden=!inlineFile;
+  el('storageNote').textContent='默认仅本页临时记录，刷新后清空。';
+  if(!inlineFile)return;
+  try{
+    const raw=localStorage.getItem(storeKey);
+    if(!raw)return;
+    if(raw.length>65536)throw Error();
+    const box=JSON.parse(raw);
+    if(!box||!['first','seen','fixed','pins'].every(k=>Array.isArray(box[k])))throw Error();
+    const ok=i=>Number.isInteger(i)&&i>=0&&i<drills.length;
+    for(const row of box.first){
+      if(!Array.isArray(row))continue;
+      const [i,b,p,why]=row;
+      if(ok(i)&&buckets.some(k=>k.key===b)&&[0,1].includes(p)&&Number.isInteger(why)&&
+          why>=0&&why<el('basis').options.length&&!answers.has(i))answers.set(i,mark(i,b,p,why));
+    }
+    for(const i of box.seen)if(ok(i))seen.add(i);
+    for(const i of box.fixed)if(answers.has(i))mastered.add(i);
+    for(const i of box.pins)if(poolData?.cards.some(r=>r.position===i))pins.add(i);
+    el('remember').checked=true;
+    el('storageNote').textContent='已恢复本机本版进度。取消勾选可移除保存在本机的记录。';
+  }catch{el('storageNote').textContent='未恢复本机记录，当前练习仍可继续。'}
+}
+el('remember').onchange=persist;
+el('erase').onclick=()=>{
+  if(!confirm('清空本版首答、重练、已看案例和关注标记？'))return;
+  for(const bag of [answers,seen,pins,mastered,deck])bag.clear();
+  qid=-1;el('remember').checked=false;persist();openBook();
+};
+function mistakeRows(){
+  const filter=el('mistake').value;
+  return [...answers].reverse().filter(([i,a])=>a.valid&&(filter==='seen'||
+    ((filter==='return'&&!a.right)||(filter==='path'&&!a.path)||
+    ((filter==='all'||filter==='unfixed'&&!mastered.has(i))&&(!a.right||!a.path)))));
+}
+function showErrors(){
+  const rows=mistakeRows();
+  el('redo').disabled=!rows.length;
+  el('moreErrors').hidden=rows.length<=limitErrors;
+  el('mistakes').innerHTML=rows.slice(0,limitErrors).map(([id,a])=>{
+    const q=drills[id].q,x=drills[id].answer, sc=x.grades[a.bet];
+    const why=a.reason?' · 当时看重'+el('basis').options[a.reason].text:'';
+    const tag=a.right?(a.path?'两项正确':'档位正确，路径看错'):(a.path?'守线判断正确，涨跌档位看错':'档位和路径都看错');
+    const point=a.pred===0&&x.broken?'预计能守住，实际 T+'+x.broken+' 收盘失守':
+      a.pred===1&&!x.broken?'预计会失守，实际收盘均守住':x.broken?'如预判出现收盘失守':'收盘均守住';
+    return '<div class="record between"><div><b>'+esc(topics[q.topic])+'</b>　'+md(q.day)+' '+esc(q.name)+
+      '<p class="caption">'+tag+esc(why)+(mastered.has(id)?' · 已重练答对':'')+'</p><p>预判'+esc(sc.pred_label)+'，实际'+esc(sc.actual_label)+' · '+point+'</p></div>'+
+      '<button data-redo="'+id+'">重新判断</button></div>';
+  }).join('')||'<p class="notice">暂无符合条件的记录。先做几道盲盘题，再来检查判断。</p>';
+}
+function repeat(i){
+  el('topic').value='all';mode('blind');present(i,true);
+}
+el('mistake').onchange=()=>{limitErrors=6;showErrors()};
+el('moreErrors').onclick=()=>{limitErrors+=6;showErrors()};
+el('mistakes').onclick=e=>{const b=e.target.closest('[data-redo]');if(b)repeat(+b.dataset.redo)};
+el('redo').onclick=()=>{const list=mistakeRows();if(list.length)repeat((list.find(([i])=>!mastered.has(i))||list[0])[0])};
+function openBook(){
+  mode('journal');closePairs();limitErrors=6;
+  const done=[...answers].filter(([,a])=>a.valid);
+  const count=f=>done.filter(([i,a])=>f(a,drills[i].answer)).length;
+  const n=done.length, hit=count(a=>a.right),risk=count(a=>a.path);
+  const ignored=count(a=>!a.path&&a.pred===0),tooSoon=count(a=>!a.path&&a.pred===1);
+  el('summary').innerHTML=tile('首答可评',String(n),answers.size-n+' 道缺档')+
+    tile('涨跌档位正确',hit+' / '+n,'按第 5 日收盘')+tile('路径正确',risk+' / '+n,'按五次收盘')+
+    tile('两项都对',String(count(a=>a.path&&a.right)),'重练不加分');
+  el('advice').textContent=n===0?'先做一次判断。答对结局却看错途中风险，也会被单独记下。':
+    '你有 '+ignored+' 次低估了收盘失守的风险，'+tooSoon+' 次预判会失守但最终守住。'+
+    (ignored>tooSoon?'下一轮先标出哪次收盘会推翻原判断。':tooSoon>ignored?'下一轮区分盘中穿线和收盘失守。':
+    hit<n?'下一轮把上涨方向和上涨幅度分开想。':'保留判断依据，再换一种形态练习。')+
+    (n<10?' 当前样本较少，先别给自己的能力下定论。':'');
+  const byReason=Array.from(el('basis').options,(opt,k)=>{
+    const entries=done.filter(([,a])=>k>0&&a.reason===k);
+    const missed=entries.filter(([,a])=>!a.path).length;
+    return {label:opt.text,n:entries.length,missed};
+  }).filter(r=>r.n>=3).sort((a,b)=>b.missed-a.missed||b.n-a.n);
+  const main=byReason[0];
+  el('basisFeedback').textContent=main?'标注过的判断中，你有 '+main.n+' 次最看重「'+main.label+'」，'+main.missed+
+    ' 次看错了路径。'+(main.missed?'可以检查是否忽略了其他证据。':'继续观察不同市场背景下的表现。')+'这只是个人练习记录。':
+    '同一判断依据累计 3 次首答后，这里会显示对应的路径误判次数。';
+  el('byTopic').innerHTML=['形态','首答','档位对','路径对'].map(x=>'<span class="dim">'+x+'</span>').join('')+
+    topics.map((t,j)=>{
+      const list=done.filter(([i])=>drills[i].q.topic===j);
+      return [t,list.length,list.filter(([,a])=>a.right).length,list.filter(([,a])=>a.path).length].map(v=>'<span>'+esc(v)+'</span>').join('');
+    }).join('');
+  showErrors();updateCases();
+}
+el('journal').onclick=el('reviewBack').onclick=openBook;
+
+const pairPlots=[];
+let pairIndex=0, candidatesForReview=[];
+topics.forEach((t,i)=>el('pairTopic').add(new Option(t,String(i))));
+el('pairTopic').add(new Option('自动选形态','any'),0);
+el('pairTopic').value='any';
+function closePairs(){
+  for(const c of pairPlots)c.dispose();
+  pairPlots.length=0;el('pair').replaceChildren();
+}
+function pathType(a){
+  return a.returns[4]>0?(a.broken?'先失守，五日仍收涨':'守住且收涨'):
+    (a.broken?'确认失守，五日未涨':'守住但五日未涨');
+}
+function findPairs(items,cutoff,kind){
+  const qualified=[];
+  items.forEach(({q,answer},i)=>{
+    if(!answer||answer.bars.length!==5||answer.bars[4][0]>cutoff||(kind!=='any'&&+kind!==q.topic))return;
+    qualified.push(i);
+  });
+  const pairs=[];
+  for(const i of qualified){
+    const a=items[i].answer, original=items[i].q;
+    if(a.broken||a.returns[4]<=0)continue;
+    const other=qualified.filter(j=>items[j].q.topic===original.topic&&
+        (items[j].answer.broken||items[j].answer.returns[4]<=0));
+    other.sort((j,k)=>Math.abs(items[j].q.vol-original.vol)-Math.abs(items[k].q.vol-original.vol));
+    const types=new Set();
+    for(const j of other){
+      const type=pathType(items[j].answer);
+      if(!types.has(type)){pairs.push([i,j]);types.add(type)}
+    }
+  }
+  return pairs;
+}
+function updateCases(){
+  closePairs();pairIndex=0;
+  candidatesForReview=findPairs(drills,frames[at].day,el('pairTopic').value);
+  el('loadPair').disabled=!candidatesForReview.length;
+  el('morePair').hidden=true;el('toEnd').hidden=at===last;
+  el('caseNote').textContent='仅使用截至 '+date(frames[at].day)+' 已走完五日的案例。'+
+    (candidatesForReview.length?'同形态中选量比相近的两条不同路径。点开会揭晓答案，已看过的案例退出新题，保留已有首答。':'没有完整对照，可换形态或向后播放。');
+}
+el('pairTopic').onchange=updateCases;
+el('toEnd').onclick=()=>{at=last;updateCases()};
+function displayPair(){
+  closePairs();
+  const pair=candidatesForReview[pairIndex];
+  if(!pair)return;
+  for(const i of pair){
+    seen.add(i);
+    if(qid===i&&!answers.has(i))qid=-1;
+  }
+  persist();
+  const box=el('pair');
+  const rows=pair.map(i=>drills[i]);
+  const paths=rows.map(({q,answer})=>{
+    const origin=q.bars.at(-1)[4];
+    return {line:[0,...answer.returns],guard:(q.guard/origin-1)*100};
+  });
+  const scale=paths.flatMap(p=>[...p.line,p.guard]);
+  box.innerHTML='<h3 class="topline">'+esc(topics[rows[0].q.topic])+' · 两个案例均按出题日收盘归零</h3>'+
+    '<div class="duo">'+rows.map(({q,answer:a},j)=>{
+      const f=frames.find(x=>x.day===q.day);
+      const group=f.sectors.find(s=>s.name===q.sector);
+      return '<div class="inset"><small>'+date(q.day)+' · '+esc(q.name)+' · '+esc(q.sector||'分类缺失')+'</small>'+
+        '<h3>'+pathType(a)+'　'+tone(a.returns[4],pct(a.returns[4]))+'</h3>'+
+        '<div id="compare'+j+'" class="pairChart" aria-label="五日收盘路径和参考线"></div>'+
+        '<p>量比 '+q.vol.toFixed(2)+' 倍 · 当日大单 '+tone(q.net,net(q.net))+'</p>'+
+        '<p>同行业上涨 '+(group?pretty(breadth(group)):'待核')+' · 市场 '+pretty(breadth(f))+'</p>'+
+        '<p>期间相对起点最低 '+pct(a.adverse)+'。'+(a.broken?'T+'+a.broken+' 收盘失守。':a.touch?'盘中跌穿，收盘守住。':'最低也未跌穿。')+'</p>'+
+        '<button class="topline" data-case="'+pair[j]+'">重新看 K 线</button></div>';
+    }).join('')+'</div><p class="caption">蓝线为相对出题日的收盘变化，虚线为固定参考线。两图纵轴相同。按结果挑选的对照可能重复使用案例，不能据此统计成功率。</p>';
+  const a=rows[0].q,b=rows[1].q;
+  const gap=(q)=>(q.bars.at(-1)[4]/q.guard-1)*100;
+  const delta=gap(a)-gap(b);
+  box.insertAdjacentHTML('beforeend','<p class="resultline">'+
+    (rows[1].answer.broken&&rows[1].answer.returns[4]>0?'两个案例最后都涨了，但第二个先收盘失守。只猜终点会漏掉这次风险。':
+      rows[1].answer.broken?'第二个案例没有守住参考线。请回到出题日，比较两只股的成交量和同行的表现。':
+      '两次都守住了，只有第一次收涨。守住支撑不能单独证明向上推进。')+
+    ' 第一例起点高出参考线 '+gap(a).toFixed(2)+'%，第二例高出 '+gap(b).toFixed(2)+'%。'+
+    (Math.abs(delta)>2?'初始距离差异较大，守线难度不同。':'')+'</p>');
+  paths.forEach((p,i)=>{
+    const c=echarts.init(el('compare'+i));pairPlots.push(c);
+    c.setOption({animation:false,tooltip:{trigger:'axis',renderMode:'richText',confine:true},
+      grid:{left:47,right:15,top:18,bottom:27},
+      xAxis:{...axis,type:'category',data:['起点','+1','+2','+3','+4','+5'],axisLabel:{...axis.axisLabel,interval:0}},
+      yAxis:{...axis,type:'value',min:Math.floor(Math.min(...scale))-1,max:Math.ceil(Math.max(...scale))+1,
+        splitNumber:4,axisLabel:{...axis.axisLabel,formatter:'{value}%'}},
+      series:[{type:'line',name:'收盘变化 %',data:p.line,itemStyle:{color:BLUE},symbolSize:6},
+        {type:'line',name:'参考线 %',symbol:'none',data:p.line.map(()=>+p.guard.toFixed(2)),lineStyle:{type:'dashed',color:'#ffd084'}}]});
+  });
+  el('morePair').hidden=candidatesForReview.length<2;
+}
+el('pair').onclick=e=>{const b=e.target.closest('[data-case]');if(b)repeat(+b.dataset.case)};
+el('loadPair').onclick=displayPair;
+el('morePair').onclick=()=>{pairIndex=(pairIndex+1)%candidatesForReview.length;displayPair()};
+
+if(poolData){
+  const labels={rps70:'RPS120 ≥ 70',above20:'收盘高于 MA20',slope_up:'MA20 上行',orders5_in:'五日大单为正',strong_sector:'行业强势',profitable_growth:'单季 ROE ≥ 8% 且净利同比为正'};
+  const states={shrink_reclaim_watch:'缩量触带收回',undercut_recovered:'下穿后收回',not_tested:'未触及前支撑带',review:'需复核'};
+  const band=arr=>arr[0]===arr[1]?arr[0].toFixed(2):arr.map(x=>x.toFixed(2)).join('–');
+  const d=poolData;
+  el('asof').textContent=d.day+' 收盘 · 历史快照';
+  el('universe').textContent='AStock Real · v45 样本 '+d.total+' 只，条件完整 '+d.valid+' 只，缺失 '+(d.total-d.valid)+' 只。RPS120 ≥ 70、收在 MA20 上方、MA20 上行并命中站内缩量回踩 MA10，共 '+d.matched+' 只。仅核对按 RPS120 选出的前 '+d.received+' 只，其中 '+d.cards.length+' 只通过数据校验。';
+  const tested=d.cards.filter(r=>r.state==='shrink_reclaim_watch');
+  const without=d.cards.filter(r=>r.state==='not_tested');
+  el('poolIntro').textContent='先看是否真的回踩，再看资金有没有跟上。'+tested.length+' 只缩量触及并收回前一日支撑带，其中 '+
+    tested.filter(x=>x.metrics.net5>0).length+' 只近五日大单净额为正。'+(without.length?'另有 '+without.length+' 只虽命中形态，但没有触及前一日支撑带。':'')+
+    '复核时要重新取行情，节前的价带和均线只作历史参照。';
+  el('poolOrigin').textContent='来源为 AStock Real 的 screen_v45 与 research_candidates，使用独立收盘因子、日线、复权、资金、筹码。北京时间，因子文件 '+d.factor.slice(0,19).replace('T',' ')+
+    '，核验 '+d.checked.map(t=>t.slice(0,19).replace('T',' ')).join('、')+'。支撑压力为当日锚定前复权价格，单位元。净额为大单含超大单买卖差估算，不代表机构持仓。未获利比例为筹码估算，无法定位精确筹码峰。六项证据为等权计数，未提供财报期。此处独立使用收盘档案。关注标记仅用于复核，不会下单、发送提醒或修改网站自选。';
+  const risks=r=>{
+    const m=r.metrics,parts=r.parts;
+    const signals=[];
+    if(r.state==='not_tested')signals.push('尚未触带，不能用缩量标签证明已有承接。');
+    if(r.state==='undercut_recovered')signals.push('盘中曾穿过下沿，和从未失守的回踩分开看。');
+    if(m.net5<=0)signals.push(parts[2]>0?'当日净流入，五日合计仍未转正。':'五日大单缺乏净流入支持。');
+    else if(parts[0]+parts[1]<0)signals.push('前四日合计净流出，靠最后一天拉正，延续性待核。');
+    else if(parts[2]<0)signals.push('五日合计为正，但最后一天净流出。');
+    else if(parts[2]*5<m.net5)signals.push('当日净额低于五日平均，不能据此判断流入加速。');
+    if(m.nonwinner_pct>50)signals.push('未获利筹码过半，收复参考线仍要观察上方抛压。');
+    return signals.join('')||'价格与大单方向暂时一致，仍需下一交易日检验。';
+  };
+  function makeBrief(){
+    const selected=d.cards.filter(r=>!pins.size||pins.has(r.position));
+    el('briefScope').textContent=(pins.size?'只复核关注的 '+selected.length+' 只。':'未选关注，默认复核本页全部 '+selected.length+' 只。')+
+      '仅供本人粘贴到已授权的 Codex 或普通 ChatGPT。内容含证券代码和收盘参考带。';
+    const levels=selected.map(r=>r.code+'（'+band(r.support)+' 元）').join('、');
+    el('briefText').value='请通过 AStock Real 只读复核以下指定池，括号内是 '+d.day+' 收盘锚定的前复权参考支撑带。'+
+      levels+'。只查这些代码，按最新完整收盘批量比较。先核对数据日、是否已更新、复权是否可比，不能直接比较时明确缺口。'+
+      '如果仍是原交易日，只说明没有新收盘。若已有新收盘，区分未触带、触带收回、下穿收回和收盘失守，必须有实际最低价和收盘证据。'+
+      '对照成交量、行业广度、近五日与此前五日大单净额、未获利筹码，指出最强反证、下一步确认条件和失效条件。'+
+      '盘中观察单列时间，不用盘中数据代替收盘，不用旧结果、模拟或外部行情补数。';
+    el('copyResult').textContent='仅在点按时复制，不会自动发送。';
+  }
+  el('copyBrief').onclick=async()=>{
+    const box=el('briefText');
+    try{
+      await navigator.clipboard.writeText(box.value);
+      el('copyResult').textContent='已复制，未发送。';
+    }catch{
+      box.focus();box.select();box.setSelectionRange(0,box.value.length);
+      el('copyResult').textContent='已选中，请按 ⌘C 或使用系统复制。';
+    }
+  };
+  function renderPool(){
+    makeBrief();
+    const method=el('poolOrder').value;
+    const list=d.cards.filter(r=>!el('pinsOnly').checked||pins.has(r.position));
+    list.sort((a,b)=>(method==='score'?b.score-a.score:method==='flow'?b.metrics.net5-a.metrics.net5:0)||a.position-b.position);
+    el('pinCount').textContent='已关注 '+pins.size+' / '+d.cards.length;
+    el('poolCards').innerHTML=list.map(r=>{
+      const m=r.metrics,lo=r.support[0].toFixed(2),hi=r.support[1].toFixed(2);
+      const signed=(n)=>tone(n,net(n));
+      const focus=r.state==='not_tested'?'先核实是否真的靠近参考带，远离时不记作承接。':
+        r.state==='undercut_recovered'?'看后续能否守住收复的位置，并观察行业是否同步扩散。':
+        r.state==='shrink_reclaim_watch'?'看回探后能否收回 '+hi+'，同时复核行业广度和滚动五日大单净额。':'结构证据不足，先补齐价带与成交量。';
+      return '<article class="record"><div class="between"><div><span class="club">原序 '+r.position+'　</span><strong>'+esc(r.name)+'</strong>　<small>'+esc(r.code)+' · '+esc(r.industry)+'</small></div>'+
+        '<div class="row"><span class="tag gold">'+esc(states[r.state])+'</span><button data-pin="'+r.position+'" aria-pressed="'+pins.has(r.position)+'">'+(pins.has(r.position)?'已关注':'＋ 关注')+'</button></div></div>'+
+        '<div class="strip">'+field('收盘',m.close.toFixed(2))+field('RPS120',m.rps120.toFixed(2))+field('证据',r.score+' / 6')+
+        field('近五日',tone(m.ret5,pct(m.ret5)))+field('五日大单',signed(m.net5))+field('量比',m.volume_ratio.toFixed(2)+' 倍')+field('未获利',pretty(m.nonwinner_pct))+'</div>'+
+        '<p>'+esc(risks(r))+'</p><p class="caption">下一次复核　'+esc(focus)+' 若同口径收盘跌破 '+lo+'，重新评估支撑假设。</p>'+
+        '<details><summary>展开价带、资金分段与反证</summary>'+
+        '<div class="duo"><div class="inset"><h3>前后两条价带</h3><p>'+r.prior+' 支撑　'+band(r.band)+'</p><p>本次支撑　'+band(r.support)+'　压力　'+(r.resistance?.toFixed(2)??'缺报')+'</p>'+
+        '<p>MA10　'+m.ma10.toFixed(3)+'　MA20　'+m.ma20.toFixed(3)+'</p><p class="caption">用前日价带核验已经发生的回踩，用当日价带跟踪后续。</p></div>'+
+        '<div class="inset"><h3>近五日拆分 · 亿元</h3><div class="strip">'+r.parts.map((v,k)=>field(['前两日','中两日','最后一日'][k],signed(v))).join('')+'</div><p>净流入 '+m.positive5+' / 5 天 · 此前五日 '+signed(m.prior5)+'</p><p class="caption">三段互不重叠，显示值四舍五入。</p></div></div>'+
+        '<p>命中　'+r.passed.map(k=>esc(labels[k])).join('、')+'</p><p>未命中　'+(r.failed.map(k=>esc(labels[k])).join('、')||'无')+'</p>'+
+        (r.missing.length?'<p>缺失　'+r.missing.map(k=>esc(labels[k])).join('、')+'</p>':'')+'</details></article>';
+    }).join('')||'<p class="notice">还未关注候选，取消勾选即可查看全组。</p>';
+  }
+  el('poolCards').onclick=e=>{
+    const b=e.target.closest('[data-pin]');if(!b)return;
+    const pos=+b.dataset.pin;
+    if(pins.has(pos))pins.delete(pos);else pins.add(pos);
+    persist();renderPool();
+  };
+  el('poolOrder').onchange=el('pinsOnly').onchange=renderPool;
+  el('pool').onclick=()=>{mode('pool');renderPool()};
+}

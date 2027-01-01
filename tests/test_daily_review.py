@@ -193,3 +193,118 @@ maps[2].delete('X');
 assert.equal(check(6)[1].length,0);
 """
     subprocess.run([node,'-e',function+test],check=True,timeout=8)
+
+def test_profile_never_uses_later_market_days():
+    days,x=raw_study()
+    q,_=lab._case(0,days,20,x,'600001.SH','示例','行业',97,'')
+    market=pd.Series([1]*11+[-1]*15,index=days)
+    p=lab._profile(q,'600001.SH',market)
+    assert p['rising']==dict(n=10,mean=-1.,beat=0)
+    assert p['falling']==dict(n=10,mean=1.,beat=10)
+    market.iloc[21:]=35
+    assert lab._profile(q,'600001.SH',market)==p
+    market.iloc[:7]=None
+    assert lab._profile(q,'600001.SH',market)['rising']['mean'] is None
+
+
+def test_prior_setup_requires_five_complete_days_and_no_overlap():
+    days,x=raw_study()
+    mask=pd.Series(True,index=days)
+    price=pd.Series(97,index=days)
+    assert lab._past_setups(x,mask,price,days[24])['n']==0
+    assert lab._past_setups(x,mask,price,days[25])==dict(n=1,up=0,held=1,median=None)
+    x.loc[days[23],'adj']=None
+    assert lab._past_setups(x,mask,price,days[25])['n']==0
+    days=pd.bdate_range('2026-01-05',periods=40).strftime('%Y%m%d').tolist()
+    raw=pd.DataFrame(dict(close=100.,adj=1.),index=days)
+    res=lab._past_setups(raw,pd.Series(True,index=days),pd.Series(99,index=days),days[-1])
+    assert res==dict(n=3,up=0,held=3,median=0.)
+
+
+def _inputs():
+    # Artificial contract fixtures for independent offline validation.
+    from app.strategy.review_watch import RULES,EVIDENCE
+    stamp='2024-01-03T16:10:00+08:00'
+    base=dict(data_kind='REAL',available=True,live=False,trade_date='2024-01-03',
+              checked_at=stamp,generated_at=stamp,factor_rows=9)
+    codes=['600001.SH','600002.SH']
+    screen=dict(base,version='v45',keys=list(RULES),order='rps120',custom=[],industry='',
+                preset='',scope_rows=9,complete_rows=8,matched=2,candidates=codes)
+    candidates=[]
+    for code in codes:
+        candidates.append(dict(code=code,name='练习',industry='行业',score=6,
+            signals={'passed':['shrink10']},evidence={'passed':sorted(EVIDENCE),'failed':[],'missing':[]},
+            metrics=dict(close=101,ma10=100,ma20=99,ma20_slope=1,rps120=80,ret5=2,ret20=3,net5=3,
+                         prior5=1,positive5=5,nonwinner_pct=15,volume_ratio=.6,main_net_amount=1),
+            structure=dict(support_low=98,support_high=99,resistance_low=103),
+            orders=dict(continuous_days=20,negative5=0,zero5=0,first_two_of_five_yi=1,
+                        middle_two_of_five_yi=1,final_day_yi=1),
+            pullback=dict(prior_session='20240102',prior_low=97,prior_high=99,state='shrink_reclaim_watch',
+                          checks=dict(passed=['tested_prior_band','closed_above_or_at_upper','shrink',
+                                              'at_or_above_ma20','rising_ma20'],failed=[],missing=[]))))
+    return screen,dict(base,candidates=candidates,selection=dict(symbols=codes,strategy='all'),
+                       file_times={'factor_table':stamp})
+
+
+@pytest.mark.parametrize('bad', ['live','unknown','day','version','scope','fund','condition'])
+def test_observation_pair_is_bound_to_one_closed_partition(bad):
+    from app.strategy.review_watch import reduce_watch
+    s,d=_inputs()
+    if bad=='live':d['live']=True
+    if bad=='unknown':s['available']=False
+    if bad=='day':d['trade_date']='2024-01-02'
+    if bad=='version':d['file_times']['factor_table']='2024-01-03T16:11:00+08:00'
+    if bad=='scope':d['selection']['symbols']=[]
+    if bad=='fund':
+        for r in d['candidates']:r['metrics']['net5']=300
+    if bad=='condition':s['keys'].pop()
+    with pytest.raises(ValueError):
+        reduce_watch(s,d)
+
+
+@pytest.mark.parametrize('issue',['broken','missing','money','score','old','unsupported'])
+def test_one_bad_observation_is_quarantined_without_affecting_rank(issue):
+    from app.strategy.review_watch import reduce_watch
+    s,d=_inputs()
+    r=d['candidates'][0]
+    if issue=='broken':r['pullback']['checks']['passed'].append('pierced_lower')
+    if issue=='missing':r['metrics']['ma20']=None
+    if issue=='money':r['orders']['zero5']=1
+    if issue=='score':r['score']=4
+    if issue=='old':r['pullback']['prior_session']='20240104'
+    if issue=='unsupported':r['signals']['passed']=[]
+    result=reduce_watch(s,d)
+    assert len(result['cards'])==1 and result['cards'][0]['position']==2
+
+
+def test_private_cards_not_served_or_serialized_wholesale(monkeypatch,tmp_path):
+    monkeypatch.setattr(lab,'build',lambda *args:{'frames':[]})
+    pair=_inputs()
+    pair[1]['candidates'][0]['extra']='private-marker'
+    with pytest.raises(ValueError):
+        page.render(tmp_path,'20240103',observations=pair)
+    assert 'id="pool"' not in page.render(tmp_path,'20240103')
+    html=page.render(tmp_path,'20240103',offline=True,observations=pair)
+    assert 'id="pool"' in html and 'private-marker' not in html
+
+
+def test_pairing_never_reveals_unfinished_paths_or_mixes_topics():
+    import shutil
+    import subprocess
+    node=shutil.which('node')
+    if not node:
+        pytest.skip('Node required for browser calculation check')
+    src=(page._HOME/'templates'/'_daily_practice.html').read_text()
+    function=src[src.index('function pathType('):src.index('function updateCases(')]
+    test="""
+const assert=require('node:assert/strict');
+function row(last,topic,broken,ret){
+  return {q:{topic,vol:1},answer:{bars:[[1],[2],[3],[4],[last]],broken,returns:[0,0,0,0,ret]}};
+}
+const items=[row(5,0,null,2),row(6,0,1,2),row(5,1,1,-1),row(7,0,null,-1),{q:{topic:0},answer:null}];
+assert.equal(findPairs(items,5,'any').length,0);
+assert.deepEqual(findPairs(items,6,'0'),[[0,1]]);
+assert.deepEqual(findPairs(items,7,'any'),[[0,1],[0,3]]);
+assert.equal(findPairs(items,7,'1').length,0);
+"""
+    subprocess.run([node,'-e',function+test],check=True,timeout=8)

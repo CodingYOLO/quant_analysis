@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 from base64 import b64encode
 from datetime import datetime
+import hashlib
+import json
 import os
 from pathlib import Path
 from threading import Lock
@@ -20,9 +22,17 @@ _BUSY = Lock()
 _LIMIT = 6 << 20
 
 
-def render(root, end, *, offline=False):
+def render(root, end, *, offline=False, observations=None):
     from app.strategy.daily_review import build
+    if observations is not None and not offline:
+        raise ValueError('observation cards are private to the offline copy')
     pack = build(root, end, datetime.now(SHANGHAI))
+    if observations is not None:
+        from app.strategy.review_watch import reduce_watch
+        pack['watch'] = reduce_watch(*observations)
+    if offline:
+        content = (pack.get('drills', []), pack.get('watch'))
+        pack['edition'] = hashlib.sha256(json.dumps(content, sort_keys=True, allow_nan=False).encode()).hexdigest()[:24]
     env = Environment(loader=FileSystemLoader(_HOME/'templates'), autoescape=True, undefined=StrictUndefined)
     library = b64encode((_HOME/'static'/'echarts.min.js').read_bytes()).decode('ascii') if offline else ''
     text = env.get_template('daily_review.html').render(pack=pack, offline=offline, library=library)
@@ -55,13 +65,13 @@ def private_page(settings, end):
         _BUSY.release()
 
 
-def export(root, end, output):
+def export(root, end, output, *, observations=None):
     # Never publish data under the website, source tree, static folder or templates.
     target = output.resolve()
     if (target.is_relative_to(_HOME.parents[1].resolve()) or target.is_relative_to(root.resolve())
             or output.suffix!='.html' or output.is_symlink()):
         raise ValueError('choose a private .html file outside the project')
-    text = render(root, end, offline=True)
+    text = render(root, end, offline=True, observations=observations)
     with os.fdopen(os.open(target, os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),'w',encoding='utf8') as out:
         out.write(text)
 

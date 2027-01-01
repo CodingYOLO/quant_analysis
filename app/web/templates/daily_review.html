@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' {% if offline %}data:{% else %}'self'{% endif %}; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'">
-<title>盘感训练 · 逐日复盘</title>
+<title>盘感训练 · 逐日复盘与观察池</title>
 <style>
 :root{color-scheme:dark;--bg:#0d111a;--card:#151c29;--line:#2b374a;--txt:#f1f4fa;--dim:#aab8cd;--sky:#86c8ff;--up:#ff8881;--dn:#49d8b1;--gold:#ffd084}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
@@ -37,13 +37,31 @@ section{margin-top:16px}.panel{padding:16px 18px;background:var(--card);border:1
 [hidden]{display:none!important}footer{margin-top:17px}details{margin-top:10px}summary{cursor:pointer}.ranktable{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:6px 14px;font-size:12px;text-align:right;align-items:center;margin-top:12px}.ranktable button,.ranktable b:first-child{text-align:left;overflow-wrap:anywhere}.ranktable button{background:none;border:0;padding:2px;color:var(--sky);min-height:30px}
 @media(max-width:820px){.layout{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr;gap:12px}.stats b{font-size:19px}.panel{padding:13px}main{padding:14px}.stats>div{padding-left:9px}}
 @media(max-width:540px){main{padding:12px 9px}h1{font-size:20px}nav{width:100%}nav button{flex:1}.tape{gap:8px}.tape input{order:5;flex-basis:100%;height:25px}.line{grid-template-columns:82px repeat(var(--cols),minmax(0,1fr));gap:3px}.line button{font-size:12px}.ranktable{gap:5px 8px}button,select{padding:6px 9px;min-height:40px}.stats{gap:12px 5px}.stats b{font-size:17px}#candles{height:285px}.stats small{font-size:11px}.line span{font-size:10px}.panel{padding:11px}.call{padding:10px}.pick button{padding:4px 6px;flex-basis:46px}#sort{font-size:13px}.axis{gap:5px 10px}}
+.duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:14px 0}
+.inset{padding:14px;border:1px solid var(--line);background:#111925;border-radius:11px;min-width:0}
+.inset p,.inset .row,.inset h3{margin-top:6px}.inset strong{font-size:16px}
+.record{padding:14px 0;border-top:1px solid var(--line);gap:12px}.record p{margin-top:4px}
+.record:first-child{border-top:none}.strip{display:flex;gap:9px 15px;flex-wrap:wrap;margin:8px 0}
+.strip b{font-weight:550}.strip small{margin-right:6px}.pairChart{height:180px;margin:8px 0}
+.resultline{border-left:2px solid var(--gold);padding-left:10px;line-height:1.75;margin:12px 0}
+.note{max-width:100%;font:inherit;line-height:1.6;padding:8px;background:#0f1520;color:var(--txt);border:1px solid var(--line);border-radius:7px}
+.club{color:var(--sky);font-size:12px;letter-spacing:.07em}
+.chips{display:inline-flex;gap:8px;align-items:center;cursor:pointer}.chips input{width:17px;height:17px}
+#caseShelf,#notebook,#preparation{max-width:1010px;margin:16px auto}
+#preparation details{margin-top:8px}#preparation summary{color:var(--sky)}
+.modeIntro{padding:13px 0 6px}.notice{margin:10px 0;color:var(--dim);font-size:13px}
+#insights{margin-top:10px}#insights .duo{margin:10px 0}
+.gridnotes{display:grid;grid-template-columns:minmax(80px,1fr) repeat(3,minmax(40px,.52fr));text-align:right;align-items:center;gap:9px 8px;font-size:13px;margin-top:12px}
+.gridnotes span:nth-child(4n+1){text-align:left}
+@media(max-width:720px){.duo{grid-template-columns:1fr}.inset{padding:12px}.record{padding:12px 0}.strip{gap:5px 13px}nav{display:grid;grid-template-columns:repeat(var(--tabs),1fr);width:100%}nav button{padding:6px 2px;font-size:13px}}
+@media(max-width:370px){nav button,.gridnotes{font-size:12px}.inset{padding:10px}.gridnotes{gap:8px 4px}}
 </style>
 </head>
 <body>
 <main>
 <header>
-<div><h1>盘感训练 <span class="sky">/</span> 每日收盘</h1><div class="dim" id="period"></div></div>
-<nav aria-label="训练模式"><button id="watch" aria-pressed="true">逐日看盘</button><button id="blind" aria-pressed="false">盲盘练习</button></nav>
+<div><h1>盘感训练 <span class="sky">/</span> <span id="modeName">每日收盘</span></h1><div class="dim" id="period"></div></div>
+<nav style="--tabs:{{ 4 if pack.watch is defined else 3 }}" aria-label="训练模式"><button id="watch" aria-pressed="true">逐日看盘</button><button id="blind" aria-pressed="false">盲盘练习</button><button id="journal" aria-pressed="false">复盘本</button>{% if pack.watch is defined %}<button id="pool" aria-pressed="false">观察池</button>{% endif %}</nav>
 </header>
 <noscript>请用浏览器打开并允许本页脚本运行。</noscript>
 <section id="viewer">
@@ -95,15 +113,49 @@ section{margin-top:16px}.panel{padding:16px 18px;background:var(--card);border:1
 <div class="pick" id="bets"></div>
 <div class="dim">涨跌分界为 ±2% 和 ±8%，临界值归入偏高一档。先选方向，再判断路径。</div>
 <div class="pick" id="paths"><button data-break="1">会收盘跌破参考线</button><button data-break="0">收盘能守住</button></div>
+<div class="row"><label for="basis">最看重哪条证据？</label><select id="basis" aria-label="本次判断依据"><option value="">选填</option><option>价格结构</option><option>缩量或放量</option><option>资金变化</option><option>行业与大盘</option><option>支撑位置</option></select></div>
 </div>
 <div id="reveal" class="call" hidden></div>
-<div class="between topline"><button class="action" id="check" disabled>锁定判断并揭晓</button><div class="row"><button id="revisit" hidden>回到当天</button><button id="another">下一题 ›</button></div></div>
+<div id="insights" hidden></div>
+<div class="between topline"><button class="action" id="check" disabled>锁定判断并揭晓</button><div class="row"><button id="revisit" hidden>回到当天</button><button id="reviewBack" hidden>回到复盘本</button><button id="another">下一题 ›</button></div></div>
 </div>
-<p class="caption">练习按当日已知条件及成交额选例。首答计入本次练习，刷新即清空。缺档不补，题目不保证覆盖每只证券。</p>
+<p class="caption">练习按当日已知条件及成交额选例。仅计首答，已在案例中看过答案的题不计首答。缺档不补。可在复盘本选择记住进度。</p>
 </section>
+<section id="notebook" hidden>
+<div class="panel">
+<div class="between"><h2>判断复盘</h2><div class="row"><label class="chips" id="saveOption"><input type="checkbox" id="remember">在这台设备记住进度</label><button id="erase">清空记录</button></div></div>
+<div class="caption" id="storageNote" aria-live="polite"></div>
+<div id="summary" class="stats"></div>
+<div class="call" id="advice"></div>
+<p class="notice" id="basisFeedback"></p>
+<details id="detailScore"><summary class="sky">按形态拆开看</summary><div class="gridnotes" id="byTopic"></div></details>
+</div>
+<div class="panel topline">
+<div class="between"><h2>我的错题</h2><div class="row"><select id="mistake" aria-label="错题筛选"><option value="all">全部错题</option><option value="return">涨跌档位</option><option value="path">参考线失守</option><option value="unfixed">还没改对</option><option value="seen">全部首答</option></select><button id="redo" class="action">再练一题</button></div></div>
+<div id="mistakes"></div><button id="moreErrors" hidden>再看 6 题</button>
+</div>
+<div id="caseShelf" class="panel">
+<div class="between"><h2>同一形态，两种走法</h2><select id="pairTopic" aria-label="案例形态"></select></div>
+<p class="notice" id="caseNote"></p>
+<div class="row"><button id="loadPair">查看已走完的对照</button><button id="morePair" hidden>换一组</button><button id="toEnd">把回放移到最后一天</button></div>
+<div id="pair"></div>
+</div>
+</section>
+{% if pack.watch is defined %}
+<section id="preparation" hidden>
+<div class="panel"><div class="between"><h2>节后观察池</h2><span id="asof" class="tag gold"></span></div>
+<p id="universe" class="modeIntro"></p><div class="call" id="poolIntro"></div>
+<div class="between topline"><div class="row"><select id="poolOrder" aria-label="候选排序"><option value="position">原筛选顺序</option><option value="score">六项命中数</option><option value="flow">五日大单净额</option></select><label class="chips"><input type="checkbox" id="pinsOnly">仅看关注</label></div><small id="pinCount"></small></div>
+<details class="inset" id="brief"><summary class="sky">生成下一次复核问题</summary>
+<p class="caption" id="briefScope"></p>
+<textarea id="briefText" class="note" rows="8" style="width:100%;margin-top:10px" readonly aria-label="复核问题"></textarea>
+<div class="row"><button class="action" id="copyBrief">复制问题</button><small id="copyResult" aria-live="polite">仅在点按时复制，不会自动发送。</small></div></details>
+<div id="poolCards"></div><div class="caption" id="poolOrigin"></div></div>
+</section>
+{% endif %}
 <footer>
 {% if not offline %}<a href="/perception">返回原盘感训练</a>{% endif %}
-<details><summary>历史数据、计算规则与限制</summary>
+<details id="archiveHelp"><summary>历史数据、计算规则与限制</summary>
 <p>仅本人研究使用。数据来自网站已有 TuShare 日表、交易所日历与申万分类。沪深 A 股取成交量、成交额为正且价量有效的样本，成交额为样本合计。指数单独取原值涨幅。行业至少 5 个有效样本，涨幅取中位数，涨幅排名再按上涨比例和名称排序。涨跌按当日涨跌幅正负，平盘保留在分母内。副榜排序不会改变行业涨幅名次。</p>
 <p>申万二级优先按历史进出日期重建，历史库可能遗漏退市股。周快照只用当日或此前已形成的同周版本。分类切换时中断阶段和累计，成员可能变动。日档可能事后补齐，无法证明当时可得。大单为大单与超大单买卖额之差，属于估算，不能识别资金身份。行业缺资金只保留价格，连续五日不齐不计算五日合计。热图颜色深度表示绝对幅度。</p>
 <p>阶段是基于截至当天的五日数据作出的启发式归类，可以跳跃或退回观察。图中净额和上涨比例可能采用不同有效样本。仅回顾每日收盘，不能还原盘中路径。首日图表带前五日背景。个股均线按复权因子统一到决策日，成交量为原量。参考线在答题后保持不变，按四位小数比较后续低点和收盘。回报为价格变化，未计成本、滑点、成交可行性或现金分红明细。盲练只在界面遮挡未来，供个人练习，不作严格回测。</p>
@@ -117,7 +169,7 @@ section{margin-top:16px}.panel{padding:16px 18px;background:var(--card);border:1
 
 'use strict';
 const el = id => document.getElementById(id);
-const {frames,prefix=[],drills,topics,buckets,generated,updated,missing}=JSON.parse(el('data').textContent);
+const {frames,prefix=[],drills,topics,buckets,generated,updated,missing,watch:poolData,edition}=JSON.parse(el('data').textContent);
 const pct = x=> x==null?'—':(x>0?'+':'')+x.toFixed(2)+'%';
 const date = x=>x.slice(0,4)+'-'+x.slice(4,6)+'-'+x.slice(6);
 const md = d=>date(d).slice(5);
@@ -329,7 +381,7 @@ function draw(){
   const f=frames[at];el('stamp').textContent=date(f.day);el('slider').value=at;
   el('prev').disabled=at===0;el('next').disabled=at===last;
   el('linked').hidden=!f.n;el('stats').hidden=!f.n;
-  const count=drills.filter((x,i)=>x.q.day===f.day&&!answers.has(i)).length;
+  const count=drills.filter((x,i)=>x.q.day===f.day&&!answers.has(i)&&!seen.has(i)).length;
   el('practiceToday').hidden=!count;
   el('practiceToday').textContent='练习当天案例 · '+count+' 题待答 →';
   if(!f.n){el('story').textContent='日表缺失或未通过校验。本日不补数。';el('method').textContent='';stop();return}
@@ -342,17 +394,29 @@ function draw(){
 }
 
 
-let qid=-1,bet='',path=null;
-const answers=new Map(), deck=new Set();
+let qid=-1,bet='',path=null,practice=false;
+const answers=new Map(),deck=new Set(),seen=new Set(),pins=new Set(),mastered=new Set();
 el('topic').add(new Option('各类混合','all'));
 topics.forEach((t,i)=>{const count=drills.filter(x=>x.q.topic===i).length;
   if(count)el('topic').add(new Option(t+' · '+count,i))});
+const originalPeriod=el('period').textContent;
+function mode(id){
+  stop();
+  for(const [btn,section] of [['watch','viewer'],['blind','exercise'],['journal','notebook'],['pool','preparation']]){
+    if(!el(btn))continue;
+    el(btn).setAttribute('aria-pressed',btn===id);
+    el(section).hidden=btn!==id;
+  }
+  el('modeName').textContent={watch:'每日收盘',blind:'盲盘练习',journal:'复盘本',pool:'收盘观察'}[id];
+  el('period').textContent=id==='pool'?poolData.day+' · 独立收盘观察 · 不自动更新':originalPeriod;
+  el('archiveHelp').hidden=id==='pool';
+  if(id!=='journal')closePairs();
+  window.scrollTo(0,0);
+}
 function showBlind(blind,onDay){
-  stop();el('viewer').hidden=blind;el('exercise').hidden=!blind;
-  el('blind').setAttribute('aria-pressed',blind);el('watch').setAttribute('aria-pressed',!blind);
+  mode(blind?'blind':'watch');
   if(blind){if(qid<0||onDay)choose(onDay);candles?.resize()}
   else{draw();chart?.resize()}
-  window.scrollTo(0,0);
 }
 el('blind').onclick=()=>showBlind(true);el('watch').onclick=()=>showBlind(false);
 function bars(q,a){
@@ -377,21 +441,27 @@ function progress(){
   el('tally').textContent='首答 '+answers.size+' · 可评 '+done.length+' · 档位正确 '+done.filter(x=>x.right).length+' · 路径正确 '+done.filter(x=>x.path).length;
 }
 function ready(){
-  el('check').disabled=!bet||path==null||answers.has(qid);
+  el('check').disabled=!bet||path==null||(!practice&&answers.has(qid));
   for(const b of el('bets').children)b.setAttribute('aria-pressed',b.dataset.key===bet);
   for(const b of el('paths').children)b.setAttribute('aria-pressed',+b.dataset.break===path);
 }
 function choose(onDay){
   const filter=el('topic').value;
-  const ids=drills.map((x,i)=>i).filter(i=>(!onDay||drills[i].q.day===onDay)&&(filter==='all'||drills[i].q.topic===+filter));
+  const ids=drills.map((x,i)=>i).filter(i=>!seen.has(i)&&!answers.has(i)&&(!onDay||drills[i].q.day===onDay)&&(filter==='all'||drills[i].q.topic===+filter));
   const free=ids.filter(i=>!deck.has(i));
   if(!free.length){
-    if(ids.length && ids.some(i=>!answers.has(i))){ids.forEach(i=>{if(!answers.has(i))deck.delete(i)});return choose(onDay)}
-    el('clue').textContent=ids.length?'本组已全部作答，可切换其他形态。':'本段历史没有可用题目。';
-    for(const key of ['candles','choices','reveal','check','revisit','another'])el(key).hidden=true;
+    if(ids.length){ids.forEach(i=>deck.delete(i));return choose(onDay)}
+    qid=-1;
+    el('clue').textContent='本组已没有未看过的题目，可切换形态或去复盘本重练。';
+    for(const key of ['candles','choices','reveal','check','revisit','another','insights','reviewBack'])el(key).hidden=true;
     progress();return;
   }
-  qid=free[Math.floor(Math.random()*free.length)];deck.add(qid);
+  present(free[Math.floor(Math.random()*free.length)],false);
+}
+function present(index,isPractice){
+  qid=index;deck.add(qid);practice=isPractice;
+  el('basis').value='';el('insights').hidden=true;el('insights').replaceChildren();
+  el('reviewBack').hidden=!practice;
   const q=drills[qid].q, f=frames.find(d=>d.day===q.day), sector=f.sectors.find(s=>s.name===q.sector);
   bet='';path=null;
   const label=['前五日收盘均价','前20日最高','前20日收盘均价','前20日收盘均价','前20日收盘均价','中枢下沿'][q.topic];
@@ -400,7 +470,7 @@ function choose(onDay){
     '<div class="dim">市场上涨 '+pretty(breadth(f))+' · '+(sector?'同行业 '+sector.up+'/'+sector.n+' 上涨，中位涨幅 '+pct(sector.mid):'同行业缺报')+'</div>';
   for(const key of ['candles','choices','check','another'])el(key).hidden=false;
   el('reveal').hidden=el('revisit').hidden=true;el('reveal').replaceChildren();
-  bars(q,null);ready();progress();
+  bars(q,null);candles.resize();ready();progress();
 }
 el('another').onclick=()=>choose();el('topic').onchange=()=>choose();
 el('practiceToday').onclick=()=>{
@@ -413,11 +483,13 @@ for(const b of buckets){
 }
 for(const b of el('paths').children)b.onclick=()=>{path=+b.dataset.break;ready()};
 el('check').onclick=()=>{
-  if(!bet||path==null||answers.has(qid))return;
+  if(!bet||path==null||el('choices').hidden||(!practice&&(answers.has(qid)||seen.has(qid))))return;
   const {q,answer:a}=drills[qid];
   const sc=a?.grades?.[bet];
   const correct=a&&(path===Number(a.broken!=null));
-  answers.set(qid,{valid:!!a,right:sc?.exact,path:correct});
+  if(!practice)answers.set(qid,mark(qid,bet,path,el('basis').selectedIndex));
+  else if(sc?.exact&&correct&&answers.has(qid))mastered.add(qid);
+  persist();
   el('choices').hidden=el('check').hidden=true;
   el('reveal').hidden=el('revisit').hidden=false;
   el('reveal').textContent=[date(q.day),q.name,q.code,q.sector].filter(Boolean).join(' · ');
@@ -430,13 +502,17 @@ el('check').onclick=()=>{
       '<div class="axis">'+[1,3,5].map(n=>'T+'+n+' '+tone(a.returns[n-1],pct(a.returns[n-1]))).join('')+'</div>'+
       '<p>期间最低价相对起点 '+pct(a.adverse)+'，'+(a.broken?'首次收盘跌破在 T+'+a.broken:'五日收盘均守住参考线')+'。'+warning+'</p>');
   }else el('reveal').append('　后五日存在缺档，保留判断，不评分。');
+  el('insights').hidden=false;
+  el('insights').innerHTML=(practice?'<p class="gold">重练结果单列，保留原来的首答。</p>':'')+profileHtml(q);
   progress();
 };
 el('revisit').onclick=()=>{fixed=drills[qid].q.sector;at=frames.findIndex(f=>f.day===drills[qid].q.day);showBlind(false)};
 window.addEventListener('resize',()=>{
-  if(!el('viewer').hidden){draw();chart?.resize()}else if(!el('candles').hidden)candles?.resize()
+  if(!el('viewer').hidden){draw();chart?.resize()}else if(!el('exercise').hidden&&!el('candles').hidden)candles?.resize();
+  pairPlots.forEach(c=>c.resize());
 });
-go(0);
+{% include '_daily_practice.html' %}
+restore();go(0);
 </script>
 </body>
 </html>

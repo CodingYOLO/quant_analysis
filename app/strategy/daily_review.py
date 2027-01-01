@@ -296,6 +296,47 @@ def _case(topic, days, pos, raw, code, name, sector, support, note):
     return data, outcome
 
 
+def _profile(q, code, market):
+    """Twenty changes known by the decision close. Never inspect the answer."""
+    from app.strategy.stock_profile import _metrics
+    bars = pd.DataFrame(q['bars'][-21:],columns=['day',*BAR]).set_index('day')
+    _require(len(bars)==21 and bars.index[-1]==q['day'] and bars.index.is_unique)
+    bars['pct_chg'] = bars.close.pct_change(fill_method=None)*100
+    stats = _metrics(bars,code,q['name'])
+    ret = bars.pct_chg.iloc[1:]
+    context = market.reindex(ret.index)
+    def excess(mask):
+        diff = (ret - context)[mask].dropna()
+        return dict(n=len(diff), mean=round(float(diff.mean()),2) if len(diff)>=5 else None,
+                    beat=int((diff>0).sum()))
+    return dict(amplitude=stats['amplitude_avg'], drawdown=stats['max_drawdown'],
+                rising=excess(context>0), falling=excess(context<0),
+                distance=round((bars.close.iloc[-1]/q['guard']-1)*100,2) if q['guard']>0 else None)
+
+
+def _past_setups(raw, mask, reference, day):
+    """Mature, non-overlapping earlier examples for the same code and setup."""
+    prefix = raw.loc[:day]
+    index = prefix.index
+    selected = mask.reindex(index).fillna(False)
+    values = prefix.close*prefix.adj
+    returns, held = [],0
+    i = RANGE
+    while i+5<len(prefix):
+        t = index[i]
+        path = values.iloc[i:i+6]
+        floor = reference.get(t)
+        if (selected.at[t] and pd.notna(floor) and floor>0 and path.notna().all()
+                and values.iloc[i-RANGE:i].notna().all()):
+            returns.append(float((path.iloc[-1]/path.iloc[0]-1)*100))
+            held += int(path.iloc[1:].min()>=floor)
+            i += 6
+        else:
+            i += 1
+    return dict(n=len(returns), held=held, up=sum(x>0 for x in returns),
+                median=round(float(np.median(returns)),2) if len(returns)>=3 else None)
+
+
 def _drills(days, data, names, groups, now):
     """Candidate masks use exactly the current and previous sessions. One liquid example per setup."""
     from app.strategy.desk_chan import daily_study
@@ -349,6 +390,10 @@ def _drills(days, data, names, groups, now):
                 ref = z.floor*h.adj.iloc[-1]
             q, ans = _case(topic,days,i,raw,code,str(names[d].get(code,code[:6])),
                            mapping.get(code),ref,note)
+            q['profile'] = _try(_profile,q,code,med)
+            if not chan:
+                mask,reference,_ = masks[topic]
+                q['similar'] = _try(_past_setups,raw,mask[code],reference[code],d)
             items.append(dict(q=q,answer=ans))
             picked.add(code)
             return True
