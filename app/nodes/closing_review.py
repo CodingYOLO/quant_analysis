@@ -1,5 +1,6 @@
 """Render a verified end-of-day selection without another inference or quote fetch."""
 from datetime import datetime
+import logging
 
 from app.strategy.closing_pool import Pending, SHANGHAI
 from app.strategy.stock_pool import _POOL_MIN_FOCUS
@@ -132,6 +133,15 @@ def build_review(state):
         for s in sorted(sectors, key=lambda s: -s.heat_score)[:3]:
             lines.append(f"- {_text(s.industry)}　热度 {s.heat_score:.1f}，近三日热度变化 "
                          f"{s.heat_score_delta_3d:+.1f}，阶段 {_text(s.phase or '未知')}。")
+    extra = ""
+    try:
+        from app.config import get_settings
+        from app.nodes.sector_brief import section
+        extra = section(get_settings().cache_dir, state.trade_date,
+                        candidates=[c.theme for c in passed if getattr(c, "theme", None)])
+    except Exception as exc:
+        logging.getLogger(__name__).warning("跳过行业复核 (%s)", type(exc).__name__)
+    lines.extend(["", extra or "> 本次未取得通过核对的同日板块诊断，不沿用旧判断。"])
     lines.extend([
         "", "## 筛选过程",
         f"- 信号样本 {m['signals']}，策略匹配 {m['matched']}，其中证据缺失 {m['excluded']}。",

@@ -1,0 +1,24 @@
+--- a/app/nodes/quick_report.py
++++ b/app/nodes/quick_report.py
+@@ -83 +83 @@
+-    story = _rotation_section(settings, today) if full_close and not has_content else ""
++    story = _full_close_sections(settings, today) if full_close and not has_content else ""
+@@ -120 +120 @@
+-        story = _rotation_section(settings, today)
++        story = _full_close_sections(settings, today)
+@@ -1238,0 +1239,13 @@
++def _full_close_sections(settings, day):
++    try:
++        from app.nodes.sector_brief import section
++        note = section(settings.cache_dir, day)
++    except Exception as exc:
++        logger.warning("跳过板块复盘 (%s)", type(exc).__name__)
++        note = ""
++    story = _rotation_section(settings, day)
++    if story and not note:
++        note = "> 未取得可核对的同日板块热度与资金配对，不沿用旧榜。"
++    return "\n\n".join(part for part in (note, story) if part)
++
++
+@@ -1439,0 +1453 @@
++热度和板块诊断由站内另行核对，不推测分数。优先解释最值得验证的分歧，不重复铺开热门榜。
