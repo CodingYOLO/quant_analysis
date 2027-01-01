@@ -337,19 +337,14 @@ def _past_setups(raw, mask, reference, day):
                 median=round(float(np.median(returns)),2) if len(returns)>=3 else None)
 
 
-def _drills(days, data, names, groups, now):
-    """Candidate masks use exactly the current and previous sessions. One liquid example per setup."""
-    from app.strategy.desk_chan import daily_study
-    valid = {d:x for d,x in data.items() if x is not None}
-    arrays = {k:pd.DataFrame({d:x[k] for d,x in valid.items()}).reindex(columns=days).T
-              for k in [*BAR,'adj','amount','pct_chg','net']}
+def _setup_masks(arrays, med):
+    """Shared backward-looking definitions for blind examples and event comparisons."""
     prices = {k:arrays[k]*arrays['adj'] for k in BAR[:-1]}
     c,v = prices['close'],arrays['vol']
     ma5,ma20 = c.rolling(5).mean().shift(), c.rolling(20).mean().shift()
     top = prices['high'].rolling(20).max().shift()
     ratio = v / v.rolling(5).mean().shift()
     eligible = c.rolling(RANGE+1).count().eq(RANGE+1)
-    med = arrays['pct_chg'].median(axis=1)
     masks = [
         ((prices['low']<=ma5)&(c>=ma5)&(c.shift()>=ma5)&(ma5>ma20)&(ratio<.7),
          ma5, '触及后收回前五日均线，成交量低于此前五日均量的七成'),
@@ -361,6 +356,17 @@ def _drills(days, data, names, groups, now):
         ((prices['high']>=top)&(c<top)&(c<prices['open'])&(c>ma20),ma20,
          '盘中触及或超过此前20日高点，收阴并回到前高下方'),
     ]
+    return eligible, masks
+
+
+def _drills(days, data, names, groups, now):
+    """Candidate masks use exactly the current and previous sessions. One liquid example per setup."""
+    from app.strategy.desk_chan import daily_study
+    valid = {d:x for d,x in data.items() if x is not None}
+    arrays = {k:pd.DataFrame({d:x[k] for d,x in valid.items()}).reindex(columns=days).T
+              for k in [*BAR,'adj','amount','pct_chg','net']}
+    med = arrays['pct_chg'].median(axis=1)
+    eligible, masks = _setup_masks(arrays, med)
     items = []
     for i in range(WARM,len(days)-5):
         d = days[i]
@@ -409,19 +415,24 @@ def _drills(days, data, names, groups, now):
     return items
 
 
-def build(root: Path, end: str, now: datetime):
+def build(root: Path, end: str, now: datetime, *, chains=False):
     """No date guessing or live fallback. All input files are rechecked at the end."""
     _require(now.tzinfo is not None and not root.is_symlink() and re.fullmatch(r'\d{8}',end))
     now = now.astimezone(SHANGHAI)
     stop = datetime.strptime(end,'%Y%m%d').replace(tzinfo=SHANGHAI,hour=15,minute=2)
     _require(stop<=now)
     a = Archive(root,now,[end])
-    days = wider_calendar(a,a.versions)[-WINDOW-WARM:]
+    calendar = wider_calendar(a,a.versions)
+    days = calendar[-WINDOW-WARM:]
     _require(len(days)==WINDOW+WARM and days[-1]==end)
     daily = {d:_try(_read_day,a,d) for d in days}
     _require(daily[end] is not None and time.monotonic() < a.deadline)
     names,groups = _maps(a,days[WARM-5:])
     indexes = {k:_index_series(a,c,days[WARM-5:]) for c,k in INDICES.items()}
+    extra = {}
+    if chains:
+        from app.strategy.review_chain import chain_book
+        extra['chainBook'] = chain_book(a, calendar, daily, groups, days[-WINDOW:])
     panel = pd.DataFrame({d:x.close*x.adj for d,x in daily.items() if x is not None}).reindex(columns=days)
     above,mask = _breadth_panels(panel,(5,20))
     amounts,frames = [],[]
@@ -449,4 +460,4 @@ def build(root: Path, end: str, now: datetime):
     ]) for f in frames[:-WINDOW]]
     return dict(frames=frames[-WINDOW:],prefix=prefix,drills=items,topics=TOPICS,buckets=trainer.buckets_meta(),
                 generated=now.strftime('%Y-%m-%d %H:%M'), updated=stamp[:16].replace('T',' '),
-                missing=sum(not f['n'] for f in frames[-WINDOW:]))
+                missing=sum(not f['n'] for f in frames[-WINDOW:]), **extra)

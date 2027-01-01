@@ -29,9 +29,11 @@ function persist(){
     }
     localStorage.setItem(storeKey,JSON.stringify({
       first:Array.from(answers,([i,a])=>[i,a.bet,a.pred,a.reason]),seen:[...seen],
-      pins:[...pins],fixed:[...mastered]
+      pins:[...pins],fixed:[...mastered],
+      ...(book?{tape:[reached,...predictions.values()]}:{})
     }));
-    el('storageNote').textContent='仅在本机当前浏览器记住本版进度和关注标记。换设备、移动文件或清理浏览器可能丢失。';
+    el('storageNote').textContent='仅在本机当前浏览器记住本版练习进度'+(book?'、次日判断和回放进度':'')+
+      (poolData?'及关注标记':'')+'。换设备、移动文件或清理浏览器可能丢失。';
   }catch{
     el('storageNote').textContent='浏览器未允许本地存储，当前练习仍可继续。';
     el('remember').checked=false;
@@ -57,14 +59,16 @@ function restore(){
     for(const i of box.seen)if(ok(i))seen.add(i);
     for(const i of box.fixed)if(answers.has(i))mastered.add(i);
     for(const i of box.pins)if(poolData?.cards.some(r=>r.position===i))pins.add(i);
+    if(book)restoreTape(box.tape);
     el('remember').checked=true;
     el('storageNote').textContent='已恢复本机本版进度。取消勾选可移除保存在本机的记录。';
   }catch{el('storageNote').textContent='未恢复本机记录，当前练习仍可继续。'}
 }
 el('remember').onchange=persist;
 el('erase').onclick=()=>{
-  if(!confirm('清空本版首答、重练、已看案例和关注标记？'))return;
+  if(!confirm('清空本版首答、次日判断、重练、已看案例和关注标记？'))return;
   for(const bag of [answers,seen,pins,mastered,deck])bag.clear();
+  if(book)resetTape();
   qid=-1;el('remember').checked=false;persist();openBook();
 };
 function mistakeRows(){
@@ -124,6 +128,7 @@ function openBook(){
       return [t,list.length,list.filter(([,a])=>a.right).length,list.filter(([,a])=>a.path).length].map(v=>'<span>'+esc(v)+'</span>').join('');
     }).join('');
   showErrors();updateCases();
+  if(book)showLedger(true);
 }
 el('journal').onclick=el('reviewBack').onclick=openBook;
 

@@ -55,6 +55,30 @@ section{margin-top:16px}.panel{padding:16px 18px;background:var(--card);border:1
 .gridnotes span:nth-child(4n+1){text-align:left}
 @media(max-width:720px){.duo{grid-template-columns:1fr}.inset{padding:12px}.record{padding:12px 0}.strip{gap:5px 13px}nav{display:grid;grid-template-columns:repeat(var(--tabs),1fr);width:100%}nav button{padding:6px 2px;font-size:13px}}
 @media(max-width:370px){nav button,.gridnotes{font-size:12px}.inset{padding:10px}.gridnotes{gap:8px 4px}}
+{% if pack.chainBook is defined %}
+.lens{display:flex;gap:5px;flex-wrap:wrap;margin:14px 0 0;align-items:center}
+.lens small{margin-left:auto}.lens button[aria-pressed=true]{color:#b4dfff;background:#203954;border-color:#426c93}
+.linkgrid{display:grid;grid-template-columns:minmax(0,.84fr) minmax(0,1.16fr);gap:12px;margin-top:12px}
+.branch{margin:6px 0;display:block;width:100%;text-align:left;background:#111925}
+.branch small{display:block}.branch .branchTitle{font-size:13px;line-height:1.5}
+.stockSearch{width:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.stockSearch input{padding:7px 9px;min-width:0;flex:1;border:1px solid var(--line);border-radius:7px;background:#101825}
+#matches{display:grid;gap:4px}.historyFacts{font-size:13px;color:#d4e1ef;padding:10px 0}
+.shortlist .branch[aria-pressed=true]{background:#1b3449;box-shadow:inset 3px 0 0 var(--sky)}
+.shortlist .branch{padding:7px;text-align:left;border-radius:7px;line-height:1.4;margin:0}
+#chainLane button{background:#101925}#chainLane button[aria-pressed=true]{background:#1b3449}
+#chainLane{margin:12px 0}#chainLane button{flex:1;min-width:32%;font-size:12px}
+#stockLine{height:190px}.linkgrid select{max-width:100%;text-overflow:ellipsis}
+.trial{margin-top:12px;padding:12px 14px;border:1px solid #344961;background:#132233;border-radius:10px}
+.trial button{font-size:13px}.trial .row{gap:6px}.trial p{margin:.4em 0}
+.trialFlavor{font-size:12px;color:var(--sky)}.trailTable{display:grid;grid-template-columns:1fr repeat(4,.87fr);gap:6px;font-size:12px;text-align:right;align-items:center;margin:10px 0}
+.trailTable span:nth-child(5n+1){text-align:left}.trailTable span{min-width:0}
+.chainText{font-size:13px;color:#cfdded}.shortlist{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:10px 0 14px}
+.shortlist button{min-width:0}.shortlist small{font-size:11px}.shortlist label{display:block}
+.focusLine{margin:12px 0;border-top:1px solid var(--line);padding-top:9px}
+@media(max-width:820px){.linkgrid{grid-template-columns:1fr}.lens small{margin:0}.shortlist{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:570px){.shortlist{grid-template-columns:repeat(2,minmax(0,1fr))}.trial{padding:10px}.trial .row{margin-top:5px}.trailTable{font-size:11px;gap:7px 2px}.lanes button{padding:7px 1px}.shortlist button{padding:6px}.shortlist .branchTitle{font-size:12px}}
+{% endif %}
 </style>
 </head>
 <body>
@@ -74,7 +98,36 @@ section{margin-top:16px}.panel{padding:16px 18px;background:var(--card);border:1
 </div>
 <div id="stats" class="stats"></div>
 <div id="story" class="call" aria-live="polite"></div>
+{% if pack.chainBook is defined %}<div id="lastTrial" aria-live="polite" hidden class="resultline"></div>{% endif %}
 </div>
+{% if pack.chainBook is defined %}
+<div class="lens" id="lens"><button id="sectorLens" aria-pressed="true">行业轮动</button>
+<button id="chainLens" aria-pressed="false">产业链与个股</button>
+<button id="predict">判断下一天 ↓</button><small id="lensNote"></small></div>
+<div id="linkedChain" class="linkgrid" hidden>
+<div class="panel">
+<div class="between"><h2>产业链强弱</h2><small>代表股涨幅中位数排序</small></div>
+<div class="stockSearch"><input id="findStock" type="search" placeholder="按名称或代码找代表股" autocomplete="off" maxlength="25" aria-label="在产业链中查找个股"><button id="clearSearch" hidden>清除</button></div>
+<div id="matches" aria-live="polite"></div>
+<div class="shortlist" id="shortlist"></div>
+<h3 id="flowTitle"></h3>
+<div id="chainPlot" style="height:160px;margin-top:10px" aria-label="产业链每日大单和上涨占比"></div>
+<p class="caption">红绿柱为大单净额估算（亿元），蓝线为上涨占比。仅统计当日有效代表股，缺资金不补零。</p>
+</div>
+<div class="panel">
+<div class="between"><h2 id="chainTitle"></h2><button id="followChain">跟随榜首</button></div>
+<p id="chainStory" class="resultline"></p>
+<div class="row" id="chainLane"></div>
+<div class="between"><select id="node" aria-label="细分环节"></select><select id="member" aria-label="查看代表股"></select></div>
+<div id="nodeStory" class="caption"></div>
+<div class="focusLine" id="stockEvidence"></div>
+<div id="stockLine" aria-label="个股、产业链与市场相对涨跌路径"></div>
+<p class="caption" id="traceNote"></p>
+<details id="eventBox"><summary class="sky">同股历史对照 · 看形态与后五日表现</summary>
+<div class="between topline"><select id="pattern" aria-label="个股历史形态"></select><span id="through" class="dim"></span></div><div id="events"></div></details>
+</div>
+</div>
+{% endif %}
 <div class="layout" id="linked">
 <div class="panel">
 <div class="between"><h2>行业轮动</h2><div class="row"><select id="sort" aria-label="行业排序"><option value="mid">领涨</option><option value="weak">领跌</option><option value="net">净流入</option><option value="out">净流出</option></select><select aria-label="热力图指标" id="metric"><option value="mid">涨幅 %</option><option value="net">大单亿元</option><option value="up">上涨占比 %</option></select></div></div>
@@ -91,6 +144,7 @@ section{margin-top:16px}.panel{padding:16px 18px;background:var(--card);border:1
 <div id="track" aria-label="行业大单净额及上涨比例"></div>
 <div class="caption">柱形为大单净额（亿元） · 蓝线为上涨比例（右轴）</div>
 <div id="contrast"></div>
+{% if pack.chainBook is defined %}<div id="related" class="cluster"></div>{% endif %}
 <details id="study">
 <summary class="sky">同样的阶段，后来走得怎样？</summary>
 <div class="between topline"><h3 id="sampleTitle"></h3>
@@ -100,6 +154,18 @@ section{margin-top:16px}.panel{padding:16px 18px;background:var(--card);border:1
 </details>
 </div>
 </div>
+{% if pack.chainBook is defined %}
+<div class="trial" id="forecast">
+<div class="between"><h3 id="forecastTitle"></h3><small id="forecastStatus"></small></div>
+<p class="chainText" id="forecastText"></p>
+<div class="between" id="forecastForm">
+<div class="row"><select id="forecastTarget" hidden aria-label="验证产业链或个股"><option>整条链</option><option>选中个股</option></select>
+<select id="forecastMetric" aria-label="要验证的判断">
+<option>涨幅中位数跑赢市场</option><option>上涨家数超过一半</option><option>大单净额为正</option></select>
+<button id="yes" aria-pressed="false">会</button><button id="no" aria-pressed="false">不会</button></div>
+<button class="action" id="lockNext" disabled>锁定并看次日 →</button></div>
+</div>
+{% endif %}
 <div class="between topline"><div class="caption" id="method"></div><button id="practiceToday" hidden>练习当天案例 →</button></div>
 </section>
 <section id="exercise" hidden>
@@ -130,6 +196,12 @@ section{margin-top:16px}.panel{padding:16px 18px;background:var(--card);border:1
 <p class="notice" id="basisFeedback"></p>
 <details id="detailScore"><summary class="sky">按形态拆开看</summary><div class="gridnotes" id="byTopic"></div></details>
 </div>
+{% if pack.chainBook is defined %}
+<div class="panel topline" id="ledger">
+<div class="between"><h2>次日判断复验</h2><button id="resumeTape">继续逐日看盘</button></div>
+<p class="notice" id="ledgerCounts"></p><div id="ledgerRows"></div>
+<button hidden id="ledgerMore">再看 5 条</button></div>
+{% endif %}
 <div class="panel topline">
 <div class="between"><h2>我的错题</h2><div class="row"><select id="mistake" aria-label="错题筛选"><option value="all">全部错题</option><option value="return">涨跌档位</option><option value="path">参考线失守</option><option value="unfixed">还没改对</option><option value="seen">全部首答</option></select><button id="redo" class="action">再练一题</button></div></div>
 <div id="mistakes"></div><button id="moreErrors" hidden>再看 6 题</button>
@@ -160,6 +232,11 @@ section{margin-top:16px}.panel{padding:16px 18px;background:var(--card);border:1
 <p>申万二级优先按历史进出日期重建，历史库可能遗漏退市股。周快照只用当日或此前已形成的同周版本。分类切换时中断阶段和累计，成员可能变动。日档可能事后补齐，无法证明当时可得。大单为大单与超大单买卖额之差，属于估算，不能识别资金身份。行业缺资金只保留价格，连续五日不齐不计算五日合计。热图颜色深度表示绝对幅度。</p>
 <p>阶段是基于截至当天的五日数据作出的启发式归类，可以跳跃或退回观察。图中净额和上涨比例可能采用不同有效样本。仅回顾每日收盘，不能还原盘中路径。首日图表带前五日背景。个股均线按复权因子统一到决策日，成交量为原量。参考线在答题后保持不变，按四位小数比较后续低点和收盘。回报为价格变化，未计成本、滑点、成交可行性或现金分红明细。盲练只在界面遮挡未来，供个人练习，不作严格回测。</p>
 <div id="updated"></div>
+{% if pack.chainBook is defined %}
+<p>产业链使用网站当前手工梳理的代表股名单做历史对照，存在事后选样偏差，不能代表当时全部成分。每个层级内按代码去重，跨层、跨链有交集，不可相加。按日表有效交易的代表股计算，不足配置数八成时移至榜尾。排名不代表上下游间存在资金转移。历史输入 {{ pack.chainBook.days|length }} 日，整日行情缺 {{ pack.chainBook.missingDays|length }} 日，代表股大单整日缺 {{ pack.chainBook.missingFlow|length }} 日。逐股另核，每次对照按当时可见的有效窗口计算。</p>
+<p>个股价格、均线和参考线统一到各决策日的复权锚。形态用当日或此前数据识别。历史案例同股同形态按先后选取，起点和后五日不重叠，行情或复权缺档保留缺失，不改选。各形态可重叠。市场参照为逐日连乘沪深股票涨幅中位数，非实际可交易收益。</p>
+<p>次日判断按回放日期，每日限一条首判，切换指标也不重复记录。播放过后再回看不计首判。只在新的回放日到达后显示结果。个股比较剔除自身，要求同一组有效对照股。守线按复权同基准比较次日收盘和判断日 MA5，相等算守住，不按次日滚动均线。独立盲练和同形态对照含个股后续走势，练习仅供自我复盘。清空记录会清除本版本地进度。</p>
+{% endif %}
 </details>
 </footer>
 </main>
@@ -169,7 +246,7 @@ section{margin-top:16px}.panel{padding:16px 18px;background:var(--card);border:1
 
 'use strict';
 const el = id => document.getElementById(id);
-const {frames,prefix=[],drills,topics,buckets,generated,updated,missing,watch:poolData,edition}=JSON.parse(el('data').textContent);
+const {frames,prefix=[],drills,topics,buckets,generated,updated,missing,watch:poolData,edition,chainBook:book}=JSON.parse(el('data').textContent);
 const pct = x=> x==null?'—':(x>0?'+':'')+x.toFixed(2)+'%';
 const date = x=>x.slice(0,4)+'-'+x.slice(4,6)+'-'+x.slice(6);
 const md = d=>date(d).slice(5);
@@ -384,10 +461,14 @@ function draw(){
   const count=drills.filter((x,i)=>x.q.day===f.day&&!answers.has(i)&&!seen.has(i)).length;
   el('practiceToday').hidden=!count;
   el('practiceToday').textContent='练习当天案例 · '+count+' 题待答 →';
+  if(book)drawLinked(f);
   if(!f.n){el('story').textContent='日表缺失或未通过校验。本日不补数。';el('method').textContent='';stop();return}
   market(f,frames[at-1]);
   const rows=sortedRows(f), entry=fixed||rows[0]?.name;
-  heat(rows,entry);sector(per[at].get(entry),entry);
+  if(!book||!chainMode){
+    heat(rows,entry);sector(per[at].get(entry),entry);
+    if(book)relatedIndustries(entry);
+  }
   el('method').textContent=(f.mapping||'分类缺报')+' · 分类匹配 '+f.mapped+'/'+f.n+
     (f.conflicts==null?'':' · 剔除兜底分类后，另排除多重归属 '+f.conflicts+' 只')+
     ' · 大单估算 '+f.flowN+'/'+f.n+' · 阶段按过去 5 日观察，非交易信号';
@@ -416,7 +497,7 @@ function mode(id){
 function showBlind(blind,onDay){
   mode(blind?'blind':'watch');
   if(blind){if(qid<0||onDay)choose(onDay);candles?.resize()}
-  else{draw();chart?.resize()}
+  else{draw();if(book&&chainMode)resizeLinked();else chart?.resize()}
 }
 el('blind').onclick=()=>showBlind(true);el('watch').onclick=()=>showBlind(false);
 function bars(q,a){
@@ -510,9 +591,11 @@ el('revisit').onclick=()=>{fixed=drills[qid].q.sector;at=frames.findIndex(f=>f.d
 window.addEventListener('resize',()=>{
   if(!el('viewer').hidden){draw();chart?.resize()}else if(!el('exercise').hidden&&!el('candles').hidden)candles?.resize();
   pairPlots.forEach(c=>c.resize());
+  if(book)resizeLinked();
 });
 {% include '_daily_practice.html' %}
-restore();go(0);
+{% if pack.chainBook is defined %}{% include '_daily_chain.html' %}{% endif %}
+restore();go(book?reached:0);
 </script>
 </body>
 </html>

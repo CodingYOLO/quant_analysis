@@ -22,16 +22,18 @@ _BUSY = Lock()
 _LIMIT = 6 << 20
 
 
-def render(root, end, *, offline=False, observations=None):
+def render(root, end, *, offline=False, observations=None, chains=False):
     from app.strategy.daily_review import build
-    if observations is not None and not offline:
-        raise ValueError('observation cards are private to the offline copy')
-    pack = build(root, end, datetime.now(SHANGHAI))
+    if (observations is not None or chains) and not offline:
+        raise ValueError('observation cards and chain studies are private to the offline copy')
+    pack = build(root, end, datetime.now(SHANGHAI), **({'chains':True} if chains else {}))
     if observations is not None:
         from app.strategy.review_watch import reduce_watch
         pack['watch'] = reduce_watch(*observations)
     if offline:
         content = (pack.get('drills', []), pack.get('watch'))
+        if chains:
+            content += (pack['chainBook'], pack['frames'])
         pack['edition'] = hashlib.sha256(json.dumps(content, sort_keys=True, allow_nan=False).encode()).hexdigest()[:24]
     env = Environment(loader=FileSystemLoader(_HOME/'templates'), autoescape=True, undefined=StrictUndefined)
     library = b64encode((_HOME/'static'/'echarts.min.js').read_bytes()).decode('ascii') if offline else ''
@@ -65,13 +67,13 @@ def private_page(settings, end):
         _BUSY.release()
 
 
-def export(root, end, output, *, observations=None):
+def export(root, end, output, *, observations=None, chains=False):
     # Never publish data under the website, source tree, static folder or templates.
     target = output.resolve()
     if (target.is_relative_to(_HOME.parents[1].resolve()) or target.is_relative_to(root.resolve())
             or output.suffix!='.html' or output.is_symlink()):
         raise ValueError('choose a private .html file outside the project')
-    text = render(root, end, offline=True, observations=observations)
+    text = render(root, end, offline=True, observations=observations, chains=chains)
     with os.fdopen(os.open(target, os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),'w',encoding='utf8') as out:
         out.write(text)
 
@@ -80,5 +82,6 @@ if __name__=='__main__':
     cli = argparse.ArgumentParser(description='导出仅供本人使用的历史日线练习，不连接供应商')
     cli.add_argument('end',help='最后一个交易日 YYYYMMDD')
     cli.add_argument('output',type=Path)
+    cli.add_argument('--chains', action='store_true', help='个人离线版增加产业链、同股回看和次日复验')
     args = cli.parse_args()
-    export(Path('data_cache'),args.end,args.output)
+    export(Path('data_cache'),args.end,args.output,chains=args.chains)
