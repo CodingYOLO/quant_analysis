@@ -1,0 +1,70 @@
+--- a/app/nodes/quick_report.py
++++ b/app/nodes/quick_report.py
+@@ -80 +80,3 @@
+-    if not has_content and evidence.startswith("基准交易日 "):
++    full_close = session == "post" and label_suffix == "完整版"
++    board = _sector_section(settings, today) if full_close and not has_content else ""
++    if not has_content and (board or evidence.startswith("基准交易日 ")):
+@@ -84 +86 @@
+-                   + "\n\n".join(evidence.splitlines()))
++                   + (board+"\n\n" if board else "") + "\n\n".join(evidence.splitlines()))
+@@ -113,0 +116,3 @@
++    if full_close:
++        board = _sector_section(settings, today)
++        content = (board or "> 未取得通过核对的同日板块热度与资金配对，不沿用旧榜。") + "\n\n" + content
+@@ -1220,0 +1226,9 @@
++def _sector_section(settings, day):
++    try:
++        from app.nodes.sector_brief import section
++        return section(settings.cache_dir, day)
++    except Exception as exc:
++        logger.warning("跳过板块复盘 (%s)", type(exc).__name__)
++        return ""
++
++
+@@ -1410,0 +1425,2 @@
++        if label == "盘后完整版":
++            info += "\n热度和板块诊断由站内另行核对，不推测分数。优先解释最值得验证的分歧，不重复铺开热门榜。\n"
+--- a/app/nodes/sector_brief.py
++++ b/app/nodes/sector_brief.py
+@@ -6 +6 @@
+-from datetime import datetime
++from datetime import datetime, timedelta
+@@ -110,0 +111,35 @@
++# Standalone release. The two readers match the pending story's mapping exactly.
++def _optional(fn, *args):
++    try:
++        return fn(*args)
++    except BAD:
++        return None
++
++
++def _mapping(a):
++    import pyarrow.parquet as pq
++    # Match stock_basic's SW override, with the same fallback to the original industry.
++    def read(folder, key, fields):
++        path = a.root / folder / (key + ".parquet")
++        # Mappings may be written before the bell, including on a Monday in the prior year.
++        earliest = a.now - timedelta(days=1 if key == a.day else a.now.weekday()+1)
++        token = a.watch(path, earliest.strftime("%Y%m%d"), 4 << 20)
++        when = datetime.fromtimestamp(token[3]/1e9, SHANGHAI)
++        if when.strftime("%Y%m%d" if key == a.day else "%GW%V") != key:
++            raise ValueError("misdated mapping")
++        with pq.ParquetFile(path) as pf:
++            if (not 1 <= pf.metadata.num_rows <= 15000 or pf.num_row_groups > 64
++                    or sum(pf.metadata.row_group(i).total_byte_size for i in range(pf.num_row_groups)) > 16 << 20):
++                raise ValueError("mapping size")
++            frame = pf.read(columns=["ts_code", *fields], use_threads=False).to_pandas().set_index("ts_code")
++            if not frame.index.is_unique or frame.index.hasnans:
++                raise ValueError("invalid mapping")
++            return frame
++    basic = read("tushare_stock_basic", a.day, ["name", "industry"])
++    sw = _optional(read, "tushare_sw_industry_l3", a.now.strftime("%GW%V"), ["l2_name"])
++    if sw is not None:
++        basic["industry"] = sw.l2_name.reindex(basic.index).fillna(basic.industry)
++    basic["industry"] = basic.industry.where(basic.industry.map(label))
++    return basic, "当周申万二级，缺项用原行业" if sw is not None else "当日基础行业"
++
++
+@@ -112 +146,0 @@
+-    from app.nodes.rotation_story import _mapping
