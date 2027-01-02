@@ -1,0 +1,515 @@
+--- a/app/config.py
++++ b/app/config.py
+@@ -24,7 +24,7 @@
+     # ---------- DeepSeek ----------
+     deepseek_api_key: str = Field(..., description="DeepSeek API Key")
+     deepseek_flash_model: str = Field("deepseek-v4-flash", description="高频低价值任务模型(V4快速)")
+-    deepseek_pro_model: str = Field("deepseek-v4-pro", description="低频高价值任务模型(V4推理,质量最强)")
++    deepseek_pro_model: str = Field("deepseek-v4-pro", description="DeepSeek Pro 档")
+
+     # ---------- Claude（可选）----------
+     claude_api_key: str = Field("", description="Claude API Key（可选备用）")
+@@ -33,7 +33,7 @@
+     # ---------- Kimi / Moonshot（AI投研可选模型·2026-08-02·官方OpenAI兼容） ----------
+     kimi_api_key: str = Field("", description="Kimi(Moonshot) API Key·留空=前端不展示该选项")
+     kimi_base_url: str = Field("https://api.moonshot.ai/v1", description="官方兼容端点(旧文档的 .cn 已迁移)")
+-    kimi_model: str = Field("kimi-k3", description="实测 models.list 该key仅此一个模型·思考常开")
++    kimi_model: str = Field("kimi-k3.1-pro", description="AI 投研 Kimi 模型，K3.1 Pro 使用最高推理强度")
+
+     # ---------- LLM Provider ----------
+     llm_provider: str = Field("deepseek", description="默认LLM提供商: deepseek | claude")
+--- a/app/llm/client.py
++++ b/app/llm/client.py
+@@ -7,6 +7,7 @@
+
+ import json
+ import logging
++import re
+ import sqlite3
+ import time
+ from datetime import datetime, date
+@@ -43,13 +44,57 @@
+     return ((extra_body or {}).get("thinking") or {}).get("type") == "disabled"
+
+
++def _model_id(settings, task: TaskType, research: bool) -> str:
++    """投研按钮和接口共用此映射。其他任务保留配置原值。"""
++    if task == "kimi":
++        return settings.kimi_model
++    if settings.llm_provider == "claude":
++        return settings.claude_model
++    if settings.llm_provider != "deepseek":
++        raise ValueError("不支持的模型提供方")
++    if task == "flash":
++        model = settings.deepseek_flash_model
++        return "deepseek-flash" if research and model == "deepseek-v4-flash" else model
++    return settings.deepseek_pro_model
++
++
++def _public_id(model) -> str:
++    if isinstance(model, str) and re.fullmatch(r"(?:deepseek|kimi|moonshot|claude)[a-zA-Z0-9._:-]{1,64}", model, re.I):
++        return model
++    return ""
++
++
++def _effort(model: str) -> dict:
++    if model in ("kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"):
++        return {"reasoning_effort": "max"}
++    return {}
++
++
++def research_options(settings) -> list[dict]:
++    names = {"deepseek-v4-pro": "DeepSeek V4 Pro", "deepseek-flash": "DeepSeek V4.1 Flash",
++             "kimi-k3.1-pro": "Kimi K3.1 Pro", "kimi-k3.1-pro-highspeed": "Kimi K3.1 Pro 高速"}
++    options = []
++    for task in ("pro", "kimi", "flash"):
++        if task == "kimi" and not settings.kimi_api_key:
++            continue
++        model = _model_id(settings, task, True)
++        safe = _public_id(model)
++        label = names.get(model, safe or "自定义模型")
++        if _effort(model):
++            label += " · Max"
++        options.append({"value": task, "label": label, "model": safe})
++    return options
++
++
+ class LLMClient:
+     """
+     统一 LLM 调用客户端，支持 deepseek / claude provider 切换。
+     通过 task_type 自动选择合适的模型（flash=高频低价值，pro=低频高价值）。
+     """
+
+-    def __init__(self, db_path: Path | None = None) -> None:
++    def __init__(self, db_path: Path | None = None, *, research: bool = False) -> None:
++        self._research = research
++        self.last_reply_model = self.last_requested_model = self.last_tool_model = ""
+         self._settings = get_settings()
+         self._db_path = db_path or (self._settings.cache_dir / "llm_cost.db")
+         self._init_db()
+@@ -86,7 +131,7 @@
+                 base_url=self._settings.kimi_base_url,
+                 timeout=180.0,                   # kimi-k3 思考常开·长答比 deepseek 慢
+             )
+-            return client, self._settings.kimi_model
++            return client, _model_id(self._settings, task_type, self._research)
+
+         if provider == "deepseek":
+             client = OpenAI(
+@@ -96,11 +141,6 @@
+                 #   超时表现为"AI投研卡住"(20260813 用户反馈)。flash 是快模型保持短超时。
+                 timeout=300.0 if task_type == "pro" else 90.0,
+             )
+-            model = (
+-                self._settings.deepseek_flash_model
+-                if task_type == "flash"
+-                else self._settings.deepseek_pro_model
+-            )
+         elif provider == "claude":
+             # Claude 也支持 OpenAI 兼容接口（通过 anthropic SDK 或兼容层）
+             client = OpenAI(
+@@ -108,11 +148,10 @@
+                 base_url="https://api.anthropic.com/v1",
+                 timeout=120.0,
+             )
+-            model = self._settings.claude_model
+         else:
+             raise ValueError(f"不支持的 LLM provider: {provider}")
+
+-        return client, model
++        return client, _model_id(self._settings, task_type, self._research)
+
+     @staticmethod
+     def _fix_temperature(model: str, temperature: float) -> float:
+@@ -183,7 +222,7 @@
+         if content:
+             return content
+
+-        if not _thinking_disabled(extra_body):
++        if task_type != "kimi" and not _thinking_disabled(extra_body):
+             logger.warning("LLM 正文为空(%s)→关闭思考模式重试一次", diag)
+             retry_body = {**(extra_body or {}), "thinking": {"type": "disabled"}}
+             content, diag2 = self._chat_once(messages, task_type, temperature,
+@@ -211,16 +250,20 @@
+
+         # extra_body：供调用方透传 provider 专有参数。实测用例：v4-flash 对数据分析任务会自动
+         # 进思考模式(思考7900字吃光max_tokens·content空)·{"thinking":{"type":"disabled"}} 可关闭
++        self.last_requested_model, self.last_reply_model = _public_id(model), ""
++        if _effort(model):
++            extra_body = {**(extra_body or {}), **_effort(model)}
+         response = self._create(client, model, messages, temperature, max_tokens, extra_body)
+
+         elapsed_ms = int((time.monotonic() - start) * 1000)
++        self.last_reply_model = _public_id(getattr(response, "model", None))
+         usage = response.usage
+         input_tokens = usage.prompt_tokens if usage else 0
+         output_tokens = usage.completion_tokens if usage else 0
+         cost = self._estimate_cost(model, input_tokens, output_tokens)
+
+         self._log_call(
+-            provider=self._settings.llm_provider,
++            provider="kimi" if task_type == "kimi" else self._settings.llm_provider,
+             model=model,
+             task_type=task_type,
+             input_tokens=input_tokens,
+@@ -268,7 +311,7 @@
+         分档：v4系 65536 / reasoner(R1) 64000 / 旧chat(V3) 8000 / kimi 32000。
+         """
+         m = (model or "").lower()
+-        if "v4" in m:
++        if "v4" in m or m == "deepseek-flash":
+             cap = 65536
+         elif "reasoner" in m:
+             cap = 64000
+@@ -287,11 +330,12 @@
+         max_tokens = self._cap_tokens(model, max_tokens)
+         resp = client.chat.completions.create(
+             model=model, messages=messages, tools=tools, tool_choice="auto",
+-            temperature=self._fix_temperature(model, 0.2), max_tokens=max_tokens,
++            temperature=self._fix_temperature(model, 0.2), max_tokens=max_tokens, **_effort(model),
+         )
++        self.last_tool_model = _public_id(getattr(resp, "model", None))
+         u = resp.usage
+         if u:
+-            self._log_call(self._settings.llm_provider, model, "chat_tools",
++            self._log_call("kimi" if task_type == "kimi" else self._settings.llm_provider, model, "chat_tools",
+                            u.prompt_tokens, u.completion_tokens,
+                            self._estimate_cost(model, u.prompt_tokens, u.completion_tokens), 0)
+         return resp.choices[0].message
+@@ -310,8 +354,11 @@
+         if tools:
+             kwargs["tools"] = tools
+             kwargs["tool_choice"] = "none"
+-        stream = client.chat.completions.create(**kwargs)
++        self.last_requested_model, self.last_reply_model = _public_id(model), ""
++        stream = client.chat.completions.create(**kwargs, **_effort(model))
+         for chunk in stream:
++            if not self.last_reply_model:
++                self.last_reply_model = _public_id(getattr(chunk, "model", None))
+             if not chunk.choices:
+                 continue
+             ch = chunk.choices[0]
+--- a/app/strategy/chat_agent.py
++++ b/app/strategy/chat_agent.py
+@@ -786,7 +786,7 @@
+     """
+     task = task if task in ("pro", "flash", "kimi") else _AGENT_TASK
+     provider = provider or CompositeProvider()
+-    client = client or LLMClient()
++    client = client or LLMClient(research=True)
+     messages = [{"role": "system", "content": _SYSTEM + "\n\n" + _now_context()}, *history]
+     try:
+         for _ in range(_MAX_TOOL_ROUNDS):
+@@ -799,6 +799,9 @@
+                 break
+             messages.append({"role": "assistant", "content": msg.content or "",
+                              "tool_calls": [_tc_dict(tc) for tc in msg.tool_calls]})
++            # 只在同一次请求的工具上下文中回传接口所需字段，禁止写进历史或页面。
++            if getattr(msg, "reasoning_content", None):
++                messages[-1]["reasoning_content"] = msg.reasoning_content
+             for tc in msg.tool_calls:
+                 args = _safe_args(tc.function.arguments)
+                 yield {"type": "status", "text": _tool_status(tc.function.name, args)}
+@@ -872,7 +875,7 @@
+             try:
+                 raw = client.chat(retry_msgs, task_type=task, temperature=0.3,
+                                   max_tokens=_ANSWER_TOKENS,
+-                                  extra_body={"thinking": {"type": "disabled"}})
++                                  extra_body=None if task == "kimi" else {"thinking": {"type": "disabled"}})
+                 cand = _clean_leak(raw or "")
+             except Exception as e:                                # noqa: BLE001
+                 logger.warning("[chat] 终答重试失败: %s", e)
+@@ -885,6 +888,9 @@
+                          "把问题换成描述口径通常就好，例如：『用筹码集中+底部+曾涨停的条件扫全市场，"
+                          "列出符合的票并说明各自达标的指标』。）")
+                 yield {"type": "delta", "text": final}
++        if getattr(client, "last_requested_model", ""):
++            yield {"type": "model", "requested": client.last_requested_model,
++                   "reported": client.last_reply_model, "tool": client.last_tool_model}
+         yield {"type": "done", "content": final}
+     except Exception as e:
+         logger.exception("[chat] Agent 运行失败")
+--- a/app/web/main.py
++++ b/app/web/main.py
+@@ -2232,7 +2232,9 @@
+ @app.get("/chat", response_class=HTMLResponse)
+ async def chat_page(request: Request, _user: str = Depends(require_auth)):
+     """🤖 AI 投研助手（全页）：与右下角悬浮窗共用同一套 /api/chat/* 会话与历史，仅入口不同。"""
+-    return templates.TemplateResponse(request=request, name="chat.html", context={"page": "chat"})
++    from app.llm.client import research_options
++    return templates.TemplateResponse(request=request, name="chat.html",
++                                      context={"page": "chat", "chat_models": research_options(get_settings())})
+
+
+ @app.get("/lhb", response_class=HTMLResponse)
+--- a/app/web/templates/chat.html
++++ b/app/web/templates/chat.html
+@@ -64,8 +64,36 @@
+
+ /* 只影响 /chat。已在问答页，不叠加悬浮入口。 */
+ #aic-btn { display:none }
+-.container { max-width:1280px; padding:18px 20px }
+-.cpg { height:calc(100dvh - 140px); min-height:510px; gap:14px }
++.container { max-width:1880px; padding:12px clamp(10px,1.5vw,26px) }
++.cpg { --reading:18px; height:calc(100dvh - var(--top-space,140px)); min-height:455px; gap:14px }
++.cpg.focus .cpg-side { display:none }
++.cpg .cpg-head { flex:none; flex-wrap:wrap }
++.cpg #cpg-size { font-variant-numeric:tabular-nums }
++.cpg .cpg-msgs .aic-msg { max-width:64em; font-size:var(--reading); margin:0 auto 24px }
++.cpg .cpg-msgs .aic-msg .bubble { font-size:inherit; line-height:1.8; overflow-wrap:anywhere }
++.cpg .cpg-msgs .aic-msg.ai .bubble { display:block; width:100%; color:#e4eaf9 }
++.cpg .aic-md :is(h1,h2,h3) { font-size:1.18em; line-height:1.55; color:#b3c7ff; margin:1.1em 0 .5em }
++.cpg .aic-md > :first-child { margin-top:0 }
++.cpg .aic-md li { font-size:inherit; margin:5px 0 }
++.cpg .aic-md code,.cpg .aic-md table { font-size:.94em }
++.cpg .aic-md .aic-table { overflow-x:auto; max-width:100%; margin:12px 0 }
++.cpg .aic-md .aic-table td,.cpg .aic-md .aic-table th { min-width:5em; line-height:1.65 }
++.cpg .aic-md > div + div { margin-top:.55em }
++.cpg .aic-md hr { border:0; border-top:1px solid #343b57; margin:1em 0 }
++.cpg .aic-receipt { margin-top:14px; color:#a2b2cc; font-size:14px; line-height:1.6 }
++.cpg .cpg-side .aic-srow { font-size:15px }
++.cpg .cpg-head h1 { font-size:18px }
++.cpg .cpg-model { font-size:15px }
++.cpg .composer,.cpg .cpg-quick,.cpg .cpg-msgs .intro { width:min(100%,1120px) }
++.cpg .composer textarea { font-size:17px }
++@media(min-width:721px) {
++  nav { padding:7px 16px; gap:14px }
++  nav .navgroups { min-width:0; flex:1; gap:4px }
++  nav:not(.open-nav) .navrow { flex-wrap:nowrap; white-space:nowrap; overflow-x:auto; gap:10px; scrollbar-width:thin }
++  nav .navrow a { flex:none }
++  nav .more-nav { flex:none; background:#252e48; color:#cfdbfa; border:1px solid #3a4666; border-radius:8px; padding:8px; cursor:pointer; font:inherit }
++}
++@media(max-width:720px) { .more-nav { display:none } }
+ #aic-btn { display:none!important }
+ .cpg button,.cpg select { font-family:inherit; cursor:pointer }
+ .cpg :focus-visible { outline:2px solid #92b4ff; outline-offset:2px }
+@@ -134,7 +162,7 @@
+   .navrow { overflow-x:auto; flex-wrap:nowrap; padding:3px 0; gap:6px }
+   .navrow a { white-space:nowrap; font-size:13px }
+   .container { padding:6px }
+-  .cpg { display:block; height:calc(100dvh - 94px); min-height:485px; position:relative }
++  .cpg { display:block; height:calc(100dvh - var(--top-space,94px)); min-height:425px; position:relative }
+   .cpg-side { display:none; position:absolute; top:53px; left:4px; width:min(280px,90%); bottom:8px; z-index:3; box-shadow:10px 14px 34px #080a11cc }
+   .cpg-side.open { display:flex }
+   .cpg-main { height:100% }
+@@ -142,9 +170,14 @@
+   .cpg-mobile { display:block }
+   .cpg-head h1 { font-size:14px }
+   .cpg-head .mini { padding:6px 8px }
+-  .cpg-model { width:97px; font-size:12px }
++  #cpg-focus { display:none }
++  .cpg .cpg-model { flex:1 0 100%; max-width:100%; font-size:16px }
++  .cpg .cpg-head h1 { font-size:16px }
++  .cpg.focus .cpg-side.open { display:flex }
++  .cpg .cpg-msgs .aic-msg.ai .bubble { padding:12px }
++  .cpg .cpg-msgs { padding:10px 6px }
+   .cpg-msgs { padding:12px }
+-  .cpg-msgs .aic-msg.ai .bubble { font-size:15px; padding:11px 12px; line-height:1.75 }
++
+   .cpg-msgs .aic-msg.user .bubble { max-width:94% }
+   .cpg-quick,.cpg-msgs .intro,.composer { padding-left:11px; padding-right:11px }
+   .cpg-msgs .intro { font-size:12px }
+@@ -176,11 +209,13 @@
+       <button class="mini cpg-mobile" id="cpg-list" aria-expanded="false" aria-controls="cpg-history">历史</button>
+       <h1>AI 投研</h1>
+       <button class="mini cpg-mobile" id="cpg-create" aria-label="新对话">＋</button>
++      <button id="cpg-focus" class="mini" aria-controls="cpg-history" aria-pressed="false">隐藏历史</button>
++      <button id="cpg-size" class="mini" aria-label="切换对话字号" title="切换对话字号">字号 18</button>
+       <select id="cpg-model" class="cpg-model" aria-label="回答模型，手选优先">
+-        <option value="auto">自动选模型</option>
+-        <option value="pro">DeepSeek Pro</option>
+-        <option value="kimi">Kimi K3</option>
+-        <option value="flash">DeepSeek Flash</option>
++        <option value="auto">自动 · 按预设</option>
++        {% for item in chat_models|default([]) %}
++        <option value="{{ item.value }}" data-model="{{ item.model }}">{{ item.label }}</option>
++        {% endfor %}
+       </select>
+     </header>
+     <div id="cpg-msgs" class="cpg-msgs"></div>
+@@ -251,6 +286,53 @@
+ window.addEventListener('DOMContentLoaded', () => {
+   const $ = id => document.getElementById('cpg-' + id);
+   const box = $('text'), panel = $('quick'), toggle = $('qtoggle');
++  const root = box.closest('.cpg');
++  const resizePage = () => {
++    const top = root.getBoundingClientRect().top + window.scrollY;
++    root.style.setProperty('--top-space', Math.ceil(top + 10) + 'px');
++  };
++  resizePage();
++  window.addEventListener('resize', resizePage);
++  const nav = document.querySelector('nav');
++  if (nav) {
++    const more = document.createElement('button');
++    more.className = 'more-nav';
++    more.textContent = '全部导航';
++    more.setAttribute('aria-expanded', 'false');
++    more.onclick = () => {
++      const open = nav.classList.toggle('open-nav');
++      more.textContent = open ? '收起导航' : '全部导航';
++      more.setAttribute('aria-expanded', String(open));
++      resizePage();
++    };
++    nav.appendChild(more);
++    resizePage();
++  }
++  if (nav && window.ResizeObserver) new ResizeObserver(resizePage).observe(nav);
++  function reading(size, focus) {
++    root.style.setProperty('--reading', size + 'px');
++    $('size').textContent = '字号 ' + size;
++    root.classList.toggle('focus', focus);
++    $('focus').textContent = focus ? '展开历史' : '隐藏历史';
++    $('focus').setAttribute('aria-pressed', String(focus));
++  }
++  const sizes = [16,18,20,22];
++  let size = Number(localStorage.getItem('aic_read_size'));
++  if (!sizes.includes(size)) size = 18;
++  let focus = localStorage.getItem('aic_read_focus') === '1';
++  reading(size, focus);
++  $('focus').onclick = () => {
++    focus = !focus;
++    reading(size, focus);
++    localStorage.setItem('aic_read_focus', focus ? '1' : '0');
++  };
++  $('size').onclick = () => {
++    const area = $('msgs'), bottom = area.scrollHeight - area.clientHeight - area.scrollTop < 35;
++    size = sizes[(sizes.indexOf(size) + 1) % sizes.length];
++    reading(size, focus);
++    if (bottom) area.scrollTop = area.scrollHeight;
++    localStorage.setItem('aic_read_size', String(size));
++  };
+   const hint = $('hint').textContent;
+   const intro = '<div class="aic-tip intro"><h2>今天想研究什么？</h2><p>直接提问，或选一个预设，编辑后发送。</p></div>';
+   const icons = [
+@@ -326,7 +408,7 @@
+     sesList:'cpg-ses', modelSel:'cpg-model', onNavigate:() => {
+       history(false);
+       manual = false;
+-      expand(!box.value && !!$('msgs').querySelector('.intro'));
++      expand(!box.value && !!$('msgs').querySelector('.intro') && !$('msgs').querySelector('.aic-msg'));
+     }
+   });
+   $('new').onclick = $('create').onclick = () => chat.newSession(true);
+@@ -387,7 +469,7 @@
+       window.history.replaceState(null,'',location.pathname+location.search);
+       return;
+     }
+-    if (!manual && !box.value && $('msgs').querySelector('.intro')) expand(true);
++    if (!manual && !box.value) expand(!!$('msgs').querySelector('.intro') && !$('msgs').querySelector('.aic-msg'));
+   });
+ });
+ </script>
+--- a/app/web/static/chat.js
++++ b/app/web/static/chat.js
+@@ -27,13 +27,14 @@
+       }
+       for (let i = start; i < rows.length; i++)
+         out += "<tr>" + rows[i].split("|").slice(1, -1).map((c) => "<td>" + c.trim() + "</td>").join("") + "</tr>";
+-      return out + "</table>";
++      return '<div class="aic-table">' + out + '</table></div>\n';
+     });
+     t = t.replace(/^### (.*)$/gm, "<h3>$1</h3>").replace(/^## (.*)$/gm, "<h2>$1</h2>").replace(/^# (.*)$/gm, "<h1>$1</h1>");
+     t = t.replace(/^&gt; (.*)$/gm, "<blockquote>$1</blockquote>");
+-    t = t.replace(/^[-*] (.*)$/gm, "<li>$1</li>").replace(/(<li>[\s\S]*?<\/li>\n?)+/g, (m) => "<ul>" + m + "</ul>");
++    t = t.replace(/^[-*] (.*)$/gm, "<li>$1</li>").replace(/(<li>[\s\S]*?<\/li>\n?)+/g, (m) => "<ul>" + m.trimEnd().replace(/\n/g, "") + "</ul>\n");
+     t = t.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+-    t = t.replace(/^(?!\s*<(?:h\d|ul|li|table|tr|blockquote))(.+)$/gm, "<div>$1</div>");
++    t = t.replace(/^---+ *$/gm, "<hr>");
++    t = t.replace(/^(?!\s*<(?:h\d|hr|ul|li|div|table|tr|blockquote))(.+)$/gm, "<div>$1</div>");
+     return t;
+   }
+
+@@ -181,9 +182,26 @@
+     // 模型选择器(可选·仅全页传入)：auto=预设各自档位/手输默认pro；显式选择则覆盖一切
+     const MODEL_KEY = "aic_model";
+     const elModel = () => (cfg.modelSel ? $(cfg.modelSel) : null);
++    function refreshModel() {
++      const select = elModel();
++      if (!select) return;
++      const options = Array.from(select.options);
++      const auto = options.find(o => o.value === "auto");
++      const preset = options.find(o => o.value === (nextTask || "pro"));
++      if (auto && preset) {
++        auto.textContent = "自动 · " + preset.textContent;
++        auto.dataset.model = preset.dataset.model || "";
++      }
++      select.title = select.selectedOptions[0]?.dataset.model || "手选优先于预设";
++    }
+     if (elModel()) {
+       elModel().value = localStorage.getItem(MODEL_KEY) || "auto";
+-      elModel().onchange = function () { localStorage.setItem(MODEL_KEY, this.value); };
++      if (!elModel().value) elModel().value = "auto";
++      elModel().onchange = function () {
++        localStorage.setItem(MODEL_KEY, this.value);
++        refreshModel();
++      };
++      refreshModel();
+     }
+     function pickTask() {
+       const sel = elModel() ? elModel().value : "auto";
+@@ -260,7 +278,7 @@
+     // 读取一条 SSE 流并渲染进 bubble，返回最终答案文本（send 与 attach 复用）
+     async function pump(resp, bubble) {
+       const reader = resp.body.getReader(), dec = new TextDecoder();
+-      let buf = "", answer = "";
++      let buf = "", answer = "", receipt = null;
+       while (true) {
+         const { value, done } = await reader.read();
+         if (done) break;
+@@ -278,6 +296,8 @@
+             answer += ev.text;
+             bubble.innerHTML = '<div class="aic-md">' + md(answer) + "</div>";
+             scrollB();
++          } else if (ev.type === "model") {
++            receipt = ev;
+           } else if (ev.type === "error") {
+             bubble.innerHTML = '<span style="color:#f87171">' + esc(ev.text) + "</span>";
+           }
+@@ -285,6 +305,15 @@
+       }
+       if (answer) {
+         bubble.innerHTML = '<div class="aic-md">' + md(answer) + "</div>";
++        if (receipt && elModel()) {
++          const meta = document.createElement("div");
++          meta.className = "aic-receipt";
++          const actual = receipt.reported || "接口未返回型号";
++          meta.textContent = (receipt.requested === actual ? "回答模型 " + actual :
++            "请求 " + receipt.requested + " · 回答 " + actual) +
++            (receipt.tool && receipt.tool !== actual ? " · 工具轮 " + receipt.tool : "");
++          bubble.appendChild(meta);
++        }
+         addTools(bubble, answer);               // 答完加 复制文字/长图
+       }
+       return answer;
+@@ -293,6 +322,7 @@
+     async function send() {
+       const text = elText().value.trim();
+       if (!text || busy) return;
++      const task = pickTask() || "pro";
+       if (!sid) await newSession(false);
+       busy = true;
+       elSend().disabled = true;
+@@ -301,11 +331,12 @@
+       addMsg("user", esc(text));
+       const bubble = addMsg("ai", '<span class="aic-status">⏳ 正在思考…</span>');
+       try {
+-        const task = pickTask(); nextTask = null;      // 选择器优先·预设档位次之·发完即清
++        nextTask = null;
++        refreshModel();
+         const resp = await fetch("/api/chat/stream", {
+           method: "POST",
+           headers: { "Content-Type": "application/json" },
+-          body: JSON.stringify({ session_id: sid, message: text, task: task || undefined }),
++          body: JSON.stringify({ session_id: sid, message: text, task }),
+         });
+         await pump(resp, bubble);
+         loadSessions();
+@@ -387,7 +418,7 @@
+
+     return {
+       loadSessions, newSession, openSession, delSession, send, showMsgs, resume,
+-      setTask(t) { nextTask = (t === "pro" || t === "flash" || t === "kimi") ? t : null; },
++      setTask(t) { nextTask = (t === "pro" || t === "flash" || t === "kimi") ? t : null; refreshModel(); },
+       get sid() { return sid; },
+     };
+   }
