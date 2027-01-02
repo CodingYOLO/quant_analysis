@@ -134,6 +134,7 @@ def _chain(a, name, prices):
     options = chain_names()
     if not name:
         return dict(options=options)
+    from app.web.close_focus import _headlines, layer_detail
     layers = _CHAIN_BY_NAME[name]["layers"]
     groups = []
     pool = set()
@@ -143,17 +144,21 @@ def _chain(a, name, prices):
         groups.append((layer["layer"], codes))
     stocks = _stocks(a, pool.intersection(prices), prices)
     rows = []
-    for title, codes in groups:
+    for config, (title, codes) in zip(layers, groups):
         parts = [x for x in stocks if x["code"] in codes]
         n = len(parts)
         complete = n >= .9*len(codes) and n > 0
         rows.append(dict(title=title, total=len(codes), count=n,
+                         nodes=[node["name"] for node in config["nodes"]],
                          pct=math.fsum(x["pct"] for x in parts)/n if complete else None,
                          up=sum(x["pct"] > 0 for x in parts),
                          net=math.fsum(x["net"] for x in parts)
                          if complete and all(x["net"] is not None for x in parts) else None,
-                         leaders=parts[:3]))
-    return dict(name=name, options=options, layers=rows, total=len(pool), matched=len(stocks))
+                         leaders=parts[:3], detail=layer_detail(parts,len(codes))))
+    names = {s["code"]:s["name"] for s in stocks}
+    headlines = sd._optional(_headlines,a,groups,names)
+    return dict(name=name, options=options, layers=rows, total=len(pool), matched=len(stocks),
+                headlines=headlines)
 
 
 CAPITAL = ("margin_balance", "margin_buy_ratio", "mainflow_total", "northbound_turnover", "float_release")
@@ -261,7 +266,11 @@ def workspace(root, day, view, kind, name, span, now=None):
     try:
         _require(len(day)==8 and day.isascii() and day.isdigit() and day+"150000" <= now.strftime("%Y%m%d%H%M%S"))
         if view == "capital":
-            data = _capital(root, day, span)
+            from app.web.close_focus import events
+            data = sd._optional(_capital,root,day,span)
+            samples = sd._optional(events,root,day,span,now)
+            _require(data is not None or (samples and any(g["checked"] for g in samples["groups"].values())))
+            data = dict(data or {"series":{},"start":samples["start"]}, events=samples)
         else:
             if view == "wave":
                 from app.web.close_panels import _archive, _swing
@@ -277,7 +286,10 @@ def workspace(root, day, view, kind, name, span, now=None):
                 return dict(ok=True, day=day, days=days[-120:], updated=a.check(),
                             checked=now.isoformat(timespec="seconds"))
             prices = sd._prices(a)
-            if view == "matrix":
+            if view == "focus":
+                from app.web.close_focus import focus
+                data = focus(a, prices, kind, name)
+            elif view == "matrix":
                 pool, key = _members(a, kind, name, prices)
                 origin = "申万二级" if kind=="industry" else a.member_origins.get(name,"同周概念")
                 data = dict(pool=key, name=name, kind=kind, source=origin, stocks=_stocks(a, pool, prices))

@@ -1,0 +1,36 @@
+--- a/app/web/templates/sector_desk.html
++++ b/app/web/templates/sector_desk.html
+@@ -438,4 +438,6 @@
+   function factorLink(parent,r){
+     if(!r.pool)return;
++    const focus=add(parent,'a','优选复核 ↗　');
++    focus.href='/llm#'+new URLSearchParams({scope:r.kind,theme:r.name,day,pool:r.pool});
+     const a=add(parent,'a','因子选股 ↗');
+     a.href='/screener?'+new URLSearchParams({scope:r.kind,theme:r.name,day,pool:r.pool});
+--- a/app/web/templates/llm_theme.html
++++ b/app/web/templates/llm_theme.html
+@@ -63,4 +63,11 @@
+ #rw :is(select,input,button),.rw-bar button{color-scheme:dark;background:#212940;color:#d9e6ff;font:inherit;border:1px solid #3b496d;border-radius:8px;padding:5px 12px;max-width:100%;min-width:0}
+ #rw :is(button,select),.rw-bar button{cursor:pointer}
++#rw .rf-lead{padding:14px 18px;background:linear-gradient(110deg,#182945,#192036);border:1px solid #3e5882;border-radius:12px;margin:10px 0}
++#rw .rf-lead h3{font-size:20px;color:#edf4ff}
++#rw .rw-grid button[aria-pressed=true]{border-color:#89aeff;background:#233962}
++#rw .rw-grid button strong{font-size:21px;color:#edf3ff}
++#rw details{padding:10px 0}
++#rw .rw-scroll td:first-child{position:sticky;left:0;background:#192036;z-index:1}
++#rw .rw-scroll th:first-child{left:0;z-index:3}
+ #rw button:enabled:hover,.rw-bar button:hover{border-color:#80adff}
+ #rw .neu2{color:#b3bed7;font-size:14px;margin:12px 0}
+@@ -92,4 +99,5 @@
+   <a class="subtab" href="/stockpool">研究池 ↗</a>
+   <a class="subtab" href="/sector-desk#quick">板块全景 ↗</a>
++  <button class="subtab" data-research="focus">AI 优选</button>
+   <button class="subtab" data-research="matrix">个股评估矩阵</button>
+   <button class="subtab" data-research="chain">产业链研报分析</button>
+@@ -314,5 +322,5 @@
+ }
+ function kpi(lab,val){ return '<div class="kpi"><div class="lab">'+lab+'</div><div class="big">'+val+'</div></div>'; }
+-loadList();
++if(!CloseWorkspace.fromBoard()) loadList();
+ </script>
+ {% endblock %}
