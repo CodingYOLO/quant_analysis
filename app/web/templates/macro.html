@@ -110,14 +110,72 @@ details.laysec[open] summary .caret::before { content:"▾ "; }
   #liq td:first-child,#liq th:first-child{position:sticky;left:0;background:#1b2035;
     padding:6px;box-shadow:1px 0 #38415d}
 }
-/* 底部讲解 */
-#exp-text { white-space:pre-wrap; font-size:13.5px; line-height:1.8; color:#cdd6f4; }
+/* 底部课堂，链接和排版只作用于本页。 */
+.class-link { color:#a6c6ff; text-decoration:none; font-size:14px; white-space:nowrap }
+.class-link:hover { text-decoration:underline }
+#macro-class { --soft:#b0bdd5; --blue:#9ec0ff; --mint:#74dfca; scroll-margin-top:82px;
+  font-size:16px; line-height:1.75; color:#e3eaf8; overflow-wrap:anywhere; padding:24px }
+#macro-class .mc-top,#macro-class .mc-actions,#mc-topics,#mc-options { display:flex; align-items:center; gap:9px; flex-wrap:wrap }
+#macro-class .mc-top { justify-content:space-between; margin-bottom:14px }
+#macro-class h2 { margin:0; font-size:18px; color:var(--blue) }
+#macro-class h3 { text-wrap:balance; font-size:clamp(20px,2vw,25px); line-height:1.45; margin:18px 0 6px; color:#f1f5ff }
+#macro-class small, #exp-status { font-size:14px; line-height:1.6; color:var(--soft) }
+#macro-class button { font:inherit; font-size:15px; cursor:pointer; color:#d3dff6; border-radius:8px;
+  padding:7px 14px; background:#202941; border:1px solid #384863; min-height:40px }
+#macro-class button:hover, #macro-class button:focus-visible { border-color:var(--blue); color:white }
+#mc-topics button[aria-pressed=true] { background:#2c4474; color:#f0f6ff; border-color:#759ff5 }
+#macro-class #exp-btn { color:#102443; font-weight:700; background:#a9c9ff; border-color:transparent }
+#macro-class #exp-btn:hover { background:#c1daff }
+#macro-class button:disabled { opacity:.56; cursor:wait }
+#mc-plain { max-width:49em }
+#mc-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,228px),1fr)); gap:10px; margin:16px 0 6px }
+#mc-facts div { background:#12192b; padding:12px 16px; border-radius:9px; border:1px solid #283550 }
+#mc-facts strong { display:block; color:white; font-size:22px; font-variant-numeric:tabular-nums }
+#mc-facts small { display:block }
+#mc-facts b { font-size:14px; color:var(--mint); font-weight:500 }
+#macro-class .mc-note { margin:12px 0; padding-left:14px; border-left:3px solid #648fdb; max-width:51em }
+#macro-class .mc-actions { margin-top:16px }
+#exp-text { max-width:49em; margin-top:14px }
+#exp-text:empty { display:none }
+#exp-text h4 { font-size:15px; color:var(--mint); margin:14px 0 3px }
+#exp-text ol { padding:0; margin:12px 0; counter-reset:mc; list-style:none }
+#exp-text li { position:relative; padding:0 0 12px 40px; min-height:36px }
+#exp-text li:last-child { padding-bottom:0 }
+#exp-text li::before { content:counter(mc); counter-increment:mc; font-size:14px; font-weight:700;
+  background:#253963; color:#c6dfff; position:absolute; top:1px; left:0; width:26px; text-align:center; border-radius:50% }
+#exp-text .mc-counter { color:#ffcf88 }
+#mc-quiz { background:#142332; padding:15px 18px; margin-top:19px; border-radius:10px; border:1px solid #274050 }
+#mc-quiz strong { color:var(--mint); font-size:14px }
+#mc-options { margin-top:10px }
+#mc-options button[aria-pressed=true] { border-color:var(--mint); background:#1c4049; color:#d2fff5 }
+#mc-feedback:not(:empty) { max-width:47em; margin-top:12px; color:#c5f2ec }
+#mc-old, #mc-terms { margin-top:14px; color:var(--soft); max-width:48em }
+#mc-old summary, #mc-terms summary { cursor:pointer; color:var(--blue); font-size:15px }
+#mc-terms p { margin-top:6px }
+#mc-old p { white-space:pre-wrap }
+#mc-lab { margin-top:14px; padding-top:13px; border-top:1px solid #31445c }
+#mc-repay { display:block; width:min(100%,380px); min-height:36px; accent-color:var(--mint) }
+#mc-result { color:var(--mint); font-weight:600 }
+@media(max-width:590px) {
+  #macro-class { padding:15px }
+  #mc-topics { display:grid; grid-template-columns:1fr 1fr; gap:6px }
+  #macro-class button { padding:8px; min-height:44px }
+  #mc-facts { gap:7px }
+  #mc-facts div { padding:8px 10px; display:grid; grid-template-columns:auto 1fr; gap:0 10px; align-items:center }
+  #mc-facts b,#mc-facts strong { text-align:right }
+  #mc-facts small:last-child { grid-row:2; grid-column:1 }
+  #mc-facts small,#mc-facts b { font-size:13px }
+  #mc-facts strong { font-size:19px }
+  #mc-options button { width:100%; text-align:left; padding:9px 12px }
+  #mc-quiz { padding:12px }
+}
 {% endblock %}
 
 {% block content %}
 <div class="mac-toolbar">
   <h2 style="margin:0;color:#e8e8e8;font-size:18px">🌐 宏观传导面板</h2>
   <span class="neu" style="font-size:12px">约束器：只答"环境在什么位置、今天什么变了"——不产生买卖信号</span>
+  <a class="class-link" href="#macro-class">零基础课堂 ↓</a>
   <span style="flex:1"></span>
   <button class="mac-btn" id="d-prev">◀ 前一日</button>
   <input type="date" id="d-pick">
@@ -145,14 +203,41 @@ details.laysec[open] summary .caret::before { content:"▾ "; }
   <div class="cal-note" id="cal-note" style="margin-top:6px"></div></div>
 
 <!-- 讲解固定放页面底部(用户定档)：先自己读一遍数据形成判断·讲解做校正而非替代 -->
-<div class="card"><h2>📖 当日讲解（LLM·讲解≠结论）</h2>
-  <div class="neu" style="font-size:11.5px;margin-bottom:8px">
-    每条四段：【现象】数值高低罕见度 →【怎么传导】因果逐步走不跳步 →【落到A股的钱上】
-    哪类钱·什么通道·变多变少·快慢 →【配合看】用哪个指标验证。只讲机制不含操作含义(禁词校验)。
-    先自己读完上方数据再展开；回看历史关键日(如 2024-09-24)同样可生成。</div>
+<section class="card" id="macro-class" aria-labelledby="mc-title">
+  <div class="mc-top">
+    <h2 id="mc-title">零基础课堂</h2>
+    <small id="mc-day">先选一个问题，读完试一题</small>
+  </div>
+  <div id="mc-topics" role="group" aria-label="选择主题"></div>
+  <h3 id="mc-question"></h3>
+  <p id="mc-plain"></p>
+  <div id="mc-facts"></div>
+  <small id="mc-window"></small>
+  <p class="mc-note" id="mc-example"></p>
+  <details id="mc-terms">
+    <summary>读数小抄 · 基点、利差和分位怎么看</summary>
+    <p>基点用来量很小的利率变化。假设年利率从 2.00% 变成 2.10%，相差 0.10 个百分点，也叫 10 个基点，写作 10 BP。</p>
+    <p>利差就是两种利率相减。上面的回购表把范围较广的定盘利率 FR 减去存款类机构的 FDR。只比较同期限、同日、同批的两项。差距变大时，先分清哪个涨、哪个跌，单凭差值无法知道哪家机构缺钱。</p>
+    <p>原始分位像按身高排队。第 90 分位表示读数在自身有效样本中排得较高。它不能告诉你明天上涨的概率。图中按评分方向调整过的分位，还可能与原始高低次序相反。</p>
+  </details>
+  <div class="mc-actions">
+    <button type="button" disabled id="exp-btn">用这天的数据讲解</button>
+    <span id="exp-status" role="status"></span>
+  </div>
   <div id="exp-text"></div>
-  <button class="mac-btn" id="exp-btn" style="margin-top:8px">生成讲解</button>
-  <span class="neu" id="exp-status" style="font-size:11px;margin-left:8px"></span></div>
+  <div id="mc-quiz">
+    <strong>换个情境，自己判断 · 假设题</strong>
+    <p id="mc-test"></p>
+    <div id="mc-options" role="group" aria-labelledby="mc-test"></div>
+    <p id="mc-feedback" role="status"></p>
+    <div id="mc-lab" hidden>
+      <label for="mc-repay">动手试一试 · 新借仍是 20 元，只改变还款额</label>
+      <input id="mc-repay" type="range" min="0" max="50" step="5" value="30">
+      <output for="mc-repay" id="mc-result"></output>
+    </div>
+  </div>
+  <details id="mc-old" hidden><summary>查看这一天的旧版讲解</summary><p></p></details>
+</section>
 
 <script>
 // 去尾零只能在有小数点时做：旧版 /\.?0+$/ 的 \.? 可选·会把整数 "60"→"6"、"100"→"1"
@@ -373,25 +458,186 @@ async function loadBreakdown(layer) {
   panel.innerHTML = h;
 }
 
-async function genExplain(force) {
-  const st = document.getElementById('exp-status');
-  const btn = document.getElementById('exp-btn');
-  btn.disabled = true; st.textContent = '生成中(LLM·约20-60秒)…';
-  try {
-    const r = await fetch('/api/macro/explain', {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({date: window._mac ? window._mac.date : '', force: !!force})});
-    const d = await r.json();
-    if (d.ok) {
-      document.getElementById('exp-text').textContent = d.text;
-      st.textContent = (d.cached ? '（缓存）' : '（新生成）') + ' 已过禁词校验';
-      btn.textContent = '重新生成';
-    } else st.textContent = d.error || '生成失败';
-  } catch (e) { st.textContent = '请求失败'; }
-  btn.disabled = false;
+// 课堂原理和练习不触发请求。数据随面板，解读按日期人工生成，模型输出只作为文本。
+const courses = {
+  bank: {
+    title:'银行借钱', keys:['fdr007','shibor_3m','turnover_total'],
+    question:'银行借钱便宜，股市就会热吗？',
+    plain:'一家银行临时缺钱，用国债作抵押，向另一家借七天。FDR007 根据上午这类借款的利率定出一个参考价，按年表示。想知道股票交易有没有变热，还要看投资者的行动。',
+    example:'借钱像租车。租金降了，有出行需要的人才会租。银行短期周转省了钱，还要有人愿意承担风险，才可能带动股票交易。三个月的 Shibor 是无抵押拆借报价，期限和担保条件都不同。',
+    test:'如果短期借款利率下降，沪深成交额却缩小，哪句解释更稳妥？',
+    options:['借钱省下的钱已经买了股票','银行短期借钱更便宜，股票成交额却减少'],
+    answer:1, why:'利率回答“借钱贵不贵”，成交额回答“交换了多少钱的股票”。两者之间还隔着借款需求、能否借到和钱的用途。'
+  },
+  credit: {
+    title:'融资与还款', keys:['margin_balance','margin_buy_ratio'],
+    question:'借钱买股的占比升了，欠的钱也会变多吗？',
+    plain:'融资就是向券商借钱买证券。融资余额是还欠多少。每天有人新借，也有人还钱。把两者相减，才知道欠款增加还是减少。',
+    example:'想象一个水池。借新钱是进水，还钱是出水，余额是水位。本站用三所融资买入额除以沪深成交额估算参与度，分母缩小也会推高占比。看清数据所属日，别把上一期的借款算到今天。',
+    test:'假设原先欠 100 元，今天融资买入 20 元，偿还 30 元。现在还欠多少？',
+    options:['90 元','120 元'], answer:0,
+    why:'从昨天的 100 元出发，加上 20 元再减去 30 元，剩下 90 元。即使有人借钱买，偿还更多时，总欠款仍会减少。'
+  },
+  market: {
+    title:'成交与涨跌', keys:['turnover_total','adv_dec_ratio','median_ret'],
+    question:'成交更热闹，为什么很多股票还会跌？',
+    plain:'一笔交易有买家也有卖家，成交额记录成交的金额。卖家急着卖，愿意接受更低的价格，也能成交很多。涨跌家数比才告诉你上涨和下跌哪边股票更多。',
+    example:'像菜市场临近收摊，摊主降价，交易更热闹。要了解普通股票的表现，把有效股票按涨跌幅排序，看处在中间的涨跌幅。沪深成交额不含北交所，市场广度另按各自有效样本统计。',
+    test:'假如成交额增加，涨跌家数比只有 0.5，哪句话说得通？',
+    options:['每 1 家上涨，约有 2 家下跌','有一半股票上涨'],
+    answer:0, why:'上涨家数除以下跌家数等于 0.5。其中每 3 家有涨跌的股票，约 1 家上涨。平盘家数没有参与这个比值，无法直接算出全部股票的上涨比例。'
+  },
+  fx: {
+    title:'汇率与回报', keys:['usdcnh','turnover_total'],
+    question:'股票价格没动，换回美元为什么可能变少？',
+    plain:'美元兑离岸人民币说的是换 1 美元需要多少离岸人民币。读数越大，换同样的美元要付的人民币越多。',
+    example:'想象出国旅行，固定一笔人民币预算，每美元越贵，能换到的美元越少。用美元记账、没有提前锁定汇率的投资者，也可能遇到相同的换算问题。',
+    test:'假设要把 700 元离岸人民币换回美元，汇率从 7 变到 7.5，忽略手续费，会怎样？',
+    options:['换回更多美元','换回更少美元'], answer:1,
+    why:'700 除以 7 能换 100 美元，除以 7.5 约为 93.33 美元。能换多少和投资者实际有没有卖出股票，是两个问题。'
+  }
+};
+const mc = id => document.getElementById(id);
+const classDate = value => String(value||'').replace(/^(....)(..)(..)$/, '$1-$2-$3');
+let course = 'bank', classCache = null, classPending = false, panelLoading = true;
+function classNode(parent, tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  parent.appendChild(node);
+  return node;
 }
-document.addEventListener('DOMContentLoaded', () => {
-  document.getElementById('exp-btn').onclick = () => genExplain(document.getElementById('exp-btn').textContent==='重新生成');
-});
+function classPanel(d) {
+  return d?.liquidity?.ok && d.liquidity.date===d.date ? d.liquidity : null;
+}
+function classMatches(doc, d) {
+  const panel = classPanel(d);
+  if (!panel || doc?.kind!=='macro-class-1' || doc.date!==d.date || !doc.lessons || !doc.facts) return false;
+  return Object.entries(courses).every(([key,c])=>{
+    const lesson=doc.lessons[key];
+    if (Number.isFinite(panel.metrics[c.keys[0]]?.value)) {
+      if (!Array.isArray(lesson?.steps) || lesson.steps.length!==3 ||
+          ![lesson.read,...lesson.steps,lesson.counter,lesson.check].every(v=>typeof v==='string' && v.trim())) return false;
+    } else if (lesson) return false;
+    return c.keys.every(code=>{
+      const r=panel.metrics[code], old=doc.facts[code];
+      if(!Number.isFinite(r?.value)) return !old;
+      return old && r.as_of===old.as_of && r.value===old.value && r.delta['5']===old.change;
+    });
+  });
+}
+function showClassData(d) {
+  classCache = null;
+  const raw = d.explain_cached || '', old = mc('mc-old');
+  old.hidden=true; old.open=false; old.querySelector('p').textContent='';
+  if (raw) {
+    try {
+      const cached=JSON.parse(raw);
+      if (classMatches(cached,d)) classCache=cached;
+    } catch(e) {
+      if(!raw.trimStart().startsWith('{')) {
+        old.hidden=false;
+        old.querySelector('p').textContent=raw;
+      }
+    }
+  }
+  mc('mc-day').textContent=classDate(d.date)+' · '+(d.is_lookback?'历史回看':'面板日期');
+  mc('exp-status').textContent=classCache?'已保存，可直接切换主题':
+    !old.hidden?'旧稿保留在下方，重讲成功后替换':raw?'读数或版本有变化，旧讲解已隐藏':'只在点击时调用模型，一次讲解有数据的主题';
+  mc('exp-btn').textContent=classCache?'重新讲解这一天':'用这天的数据讲解';
+  renderCourse();
+}
+function classButtons() {
+  const panel=classPanel(window._mac);
+  const available=Object.values(courses).some(c=>Number.isFinite(panel?.metrics[c.keys[0]]?.value));
+  mc('exp-btn').disabled=classPending || panelLoading || !available;
+  if (!panelLoading && !available) mc('exp-status').textContent='本期读数不足，先用基础课和假设题练习。';
+}
+function renderCourse() {
+  const c=courses[course], panel=classPanel(window._mac), box=mc('exp-text'), facts=mc('mc-facts');
+  mc('mc-terms').hidden=course!=='bank';
+  for (const topic of mc('mc-topics').children) topic.setAttribute('aria-pressed',String(course===topic.dataset.topic));
+  mc('mc-question').textContent=c.question;
+  mc('mc-plain').textContent=c.plain;
+  mc('mc-example').textContent=c.example;
+  facts.replaceChildren();
+  if(panel) for(const code of c.keys) {
+    const r=panel.metrics[code], spec=panel.fields.find(a=>a[0]===code);
+    if (!r || !spec) continue;
+    const [,name,unit,du,n]=spec, cell=classNode(facts,'div','');
+    classNode(cell,'small',name);
+    if (!Number.isFinite(r.value)) { classNode(cell,'strong','本期缺测'); continue; }
+    const change=r.delta['5'];
+    classNode(cell,'strong',fmt(r.value,n)+unit);
+    const gap=!Number.isFinite(change)?'缺少比较值':change===0?'持平':
+      (change>0?'升高 ':'降低 ')+fmt(Math.abs(change),Math.max(n,4))+du;
+    classNode(cell,'b','较 5 期前 · '+gap);
+    classNode(cell,'small','数据日 '+classDate(r.as_of));
+  }
+  mc('mc-window').textContent=panel?'对照本次和 5 个面板日前的读数。中间可能有反复。':'';
+  box.replaceChildren();
+  const lesson=classCache?.lessons[course];
+  if(lesson) {
+    classNode(box,'h4','面板读数说明了什么');
+    classNode(box,'p',lesson.read);
+    classNode(box,'h4','为什么 · AI 举例与传导条件');
+    const steps=classNode(box,'ol','');
+    lesson.steps.forEach(step=>classNode(steps,'li',step));
+    classNode(box,'h4','换个条件再想想').className='mc-counter';
+    classNode(box,'p',lesson.counter);
+    classNode(box,'h4','下次自己怎么验证');
+    classNode(box,'p',lesson.check);
+  } else if(panel && !Number.isFinite(panel.metrics[c.keys[0]]?.value)) {
+    box.textContent='这个主题缺少核心读数，保留原理和练习。';
+  }
+  mc('mc-test').textContent=c.test;
+  const lab=mc('mc-lab'), slider=mc('mc-repay');
+  lab.hidden=true; slider.value='30';
+  slider.oninput=()=>{
+    const payment=Number(slider.value);
+    const direction=payment>20?'下降':payment<20?'上升':'持平';
+    mc('mc-result').textContent='100 ＋ 20 － '+payment+' ＝ '+(120-payment)+' 元，欠款'+direction;
+  };
+  const options=mc('mc-options'), feedback=mc('mc-feedback');
+  options.replaceChildren(); feedback.textContent='';
+  c.options.forEach((text,i)=>{
+    const button=classNode(options,'button',text);
+    button.type='button'; button.setAttribute('aria-pressed','false');
+    button.onclick=()=>{
+      for(const b of options.children) b.setAttribute('aria-pressed',String(b===button));
+      if (course==='credit') { lab.hidden=false; slider.oninput(); }
+      feedback.textContent=(i===c.answer?'答对了。':'再想一层。')+c.why;
+    };
+  });
+  classButtons();
+}
+for (const [key,c] of Object.entries(courses)) {
+  const button=classNode(mc('mc-topics'),'button',c.title);
+  button.dataset.topic=key; button.type='button';
+  button.onclick=()=>{course=key; renderCourse();};
+}
+renderCourse();
+async function genExplain() {
+  const panel=window._mac, seq=panelSequence, st=mc('exp-status');
+  if (!panel || mc('exp-btn').disabled) return;
+  classPending=true; classButtons(); st.textContent='老师正在结合读数讲解，先试试下面的小题。';
+  try {
+    const r=await fetch('/api/macro/explain',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({date:panel.date,force:!!panel.explain_cached})});
+    const d=await r.json();
+    if (seq!==panelSequence) return;
+    if (!r.ok || !d.ok) { st.textContent='讲解未更新。请稍后再试，原稿和练习仍可查看。'; return; }
+    if (d.date!==panel.date || !classMatches(JSON.parse(d.text),panel)) {
+      st.textContent='讲解与当前读数不一致，请刷新面板。'; return;
+    }
+    panel.explain_cached=d.text;
+    showClassData(panel);
+  } catch(e) {
+    if (seq===panelSequence) st.textContent='讲解暂时不可用，原稿和练习仍可查看。';
+  } finally {
+    classPending=false; classButtons();
+  }
+}
+mc('exp-btn').onclick=genExplain;
 
 // 流动性数据只来自同一次面板返回。所有窗口分别保留缺口。
 let liqPeriod = 5;
@@ -478,6 +724,7 @@ let panelSequence = 0;
 async function load(date) {
   const seq=++panelSequence, target=document.getElementById('liq');
   const q = date ? ('?date='+encodeURIComponent(date)) : '';
+  panelLoading=true; classButtons();
   target.textContent='正在核对数据日期…';
   let d;
   try {
@@ -485,7 +732,9 @@ async function load(date) {
     if (r.ok) d = await r.json();
   } catch (e) { d=null; }
   if (seq!==panelSequence) return;
+  panelLoading=false;
   if (!d?.ok || (date && d.date>date.replaceAll('-',''))) {
+    if (window._mac) showClassData(window._mac); else classButtons();
     target.textContent='所选日期数据不可用，未切换面板。';
     document.getElementById('d-pick').value=(window._mac?.date||'').replace(/^(....)(..)(..)$/, '$1-$2-$3');
     return;
@@ -497,14 +746,12 @@ async function load(date) {
   document.getElementById('d-pick').value = iso;
   const bn = document.getElementById('lb-banner');
   if (d.is_lookback) { bn.style.display='block';
-    bn.textContent = `⏪ 回看模式 · ${iso} · 所有数值/分位/评分均为该日真实可得口径（严格 point-in-time·不含之后的任何数据）`; }
+    bn.textContent = `⏪ 回看模式 · ${iso} · 按所选面板日回看，指标所属日见各卡片`; }
   else bn.style.display='none';
   renderThermo(d.thermo); renderAnomalies(d.anomalies); renderChain(d.chain); renderLayers(d.layers);
   renderCalendar(d.calendar);
   const bp = document.getElementById('bd-panel'); if (bp) bp.style.display='none';
-  document.getElementById('exp-text').textContent = d.explain_cached || '';
-  document.getElementById('exp-btn').textContent = d.explain_cached ? '重新生成' : '生成讲解';
-  document.getElementById('exp-status').textContent = d.explain_cached ? '（缓存·'+d.date+'）' : '';
+  showClassData(d);
   history.replaceState(null,'', d.is_lookback ? ('/macro?date='+d.date) : '/macro');
 }
 

@@ -9,13 +9,15 @@
 功能：
   read_liquidity  同日融资分层与股票市场对照，纯计算，不送模型
   score_breakdown  「为什么是 64?」——纯数学拆解·不用 LLM
-  daily_explain    「今天发生了什么」——LLM·3-5句·禁词硬校验
+  daily_explain    「零基础课堂」——同次生成分主题讲解，禁词和结构校验
   (卡片级「这是什么」在 registry.EXPLAIN·静态·也不用 LLM)
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 from datetime import datetime, timedelta
 from math import isfinite
 from statistics import mean, median
@@ -26,7 +28,7 @@ from app.macro import store
 
 logger = logging.getLogger(__name__)
 
-# 用户点名的禁用词（出现任何一个 = 越界成结论型/建议型 → 重试一次·仍犯则如实报错）
+# 用户点名的禁用词（出现任何一个都不保存）
 FORBIDDEN = ("建议", "应该", "可以考虑", "看多", "看空", "加仓", "减仓", "机会",
              "风险偏好上升", "风险偏好下降")
 
@@ -81,121 +83,196 @@ def score_breakdown(layer: str, date: str) -> dict:
 
 
 # ──────────────────────────────────────────────
-# ②「今天发生了什么」——LLM 讲解（禁词硬校验）
+# ② 零基础课堂。按面板日期生成，正文与确定性读数分开。
 # ──────────────────────────────────────────────
 
-# ⚠️空输出排查实录（2026-08-02·当时误判为荐股过滤·实测纠正）：真凶是 **deepseek-v4-flash
-# 对数据分析类任务自动进入思考模式**——finish_reason=length·reasoning_content 1041字·
-# content 0字：max_tokens=700 全被思考吃光·正文没开始写就截断。偶发"成功"只是那次思考短。
-# 修法：max_tokens 给足(2500) + 空content且length截断时加倍重试。禁词清单仍**只放输出侧**
-# 校验(validate_text)——prompt 里列敏感词没必要冒过滤风险。
-# 讲解质量定档(2026-08-02 用户反馈"太模糊太晦涩·学不到东西")：
-# 套话式传导("收紧金融条件")只报通道名不讲因果·必须逐步走链并落到"对流入流出A股的钱"上。
-_SYSTEM = """你是一位宏观数据讲解老师。读者是一位正在学习独立分析宏观数据的普通投资者，不熟悉术语。
-任务：从当天数据里挑 3-4 条最重要的信息，每条讲透。每条固定用这四段结构（保留【】标题）：
+# 每个主题只读现有传导面板的白名单投影，禁止把新增的定盘配对列交给模型。
+_LESSON_VERSION = "macro-class-1"
+_TOPICS = {
+    "bank": (("fdr007", "shibor_3m", "turnover_total"),
+             "银行借钱便宜，股市就会热吗？讲清抵押品、短借成本、谁有需求。"
+             "存款类机构用利率债作质押的七天回购定盘与三个月无担保拆借报价不能直接作差判断分层。"),
+    "credit": (("margin_balance", "margin_buy_ratio"),
+               "融资买入占比提高，欠款会变多吗？解释借新、还旧和分母变化。"
+               "余额为三所，比例为三所融资买入额除以沪深成交额。均滞后，禁止推断面板日借款。"),
+    "market": (("turnover_total", "adv_dec_ratio", "median_ret"),
+               "放量，为什么仍会有很多股票下跌？从一笔成交讲到上涨范围。"
+               "沪深成交金额不含北交所，涨跌家数比和涨跌幅中位数是全市场各自有效样本。"),
+    "fx": (("usdcnh", "turnover_total"),
+           "汇率怎么影响一笔跨境投资？美元兑离岸人民币升高表示换一美元需要更多离岸人民币。"
+           "用未做汇率保护的美元投资者举例，不推断实际跨境流向。"),
+}
 
-【现象】指标名=数值（分位X，即比过去三年约X%的日子更高/更低）——一句白话说这个数是高是低、罕不罕见。
-【怎么传导】把因果链完整写出来，形如"A高了 → 所以B → 于是C → 最终D"。每一步都要说清"为什么
-会导致下一步"，像给完全外行讲一样，不许跳步。可以打比方。
-【落到A股的钱上】明确说这条链的终点对"进出A股的钱"意味着什么：是哪类钱（外资、融资盘、
-场外基金申购、居民存款搬家）、走什么通道、变多还是变少、大概快慢（当天就反应还是要几个月）。
-只描述机制，不给任何操作含义。
-【配合看】指出面板上应同时看哪1-2个其它指标来验证这条链，并说"如果链条成立，那个指标应该长什么样"。
+_SYSTEM = """给第一次接触金融的读者上小课。只用所给面板日可见资料，每个主题单独成课。
+先在心里分清谁向谁借钱、谁承担成本、钱怎么转手，再用生活中的具体人物和动作讲清道理。
+仅输出一个 JSON 对象，键严格等于输入中的主题英文键。每个主题都按以下格式回答：
+{"steps":["生活中的具体类比，准确点明它对应哪个量","回到真实参与者，结合实际方向解释谁的成本或行为可能变化，为什么"],
+"counter":"换一个条件，同样的起点为何会导致不同结果。融资反例必须明确比较新借和偿还"}
+网站另行展示读数和验证标尺。涨跌家数比的分界是一，不能用正负来判断，中位数才看正负。
+银行借钱不会直接转入股市。不要暗示借款是股票成交增加的必要条件。融资买入占比与欠款变化不可互推。
+题目是假设，不代表当天事件。先按数据回答实际方向，再讲假设。每句不超过六十个汉字。类比、反例用假如或可能明确标出。解释新词，句子说完整，不用行话、交易指令、评级或涨跌预测。
+数值由页面单独排版，正文用中文简称，不写阿拉伯数字、英文代码、日期、Markdown 或标题。
+比较只看给定变化，缺失不填零。不同归属日分别讲，五期差不能当作连续变化。成交额不能说明净流入。
+区分观察和假说，不把同步当成因果，不补新闻、历史规律、身份或未提供的现象。"""
 
-硬性要求：
-1. 禁用模糊套话："收紧/放松金融条件""风险偏好""流动性环境""承压""边际"——必须换成具体白话；
-   说"资金"必须说清是哪里的资金（银行间的钱/股市里的钱/居民的钱）。
-2. 数字只能来自输入数据，不能编造。
-3. 挑选优先级：标了异动的 > 分位≥90或≤10的 > 传导链路上的关键堵点。
-4. 属于教学讲解，不涉及任何交易或资产配置内容。
-5. 措辞规范（最重要·输出前逐词自查）：全程只用**描述句**。以下词语一个都不能出现：
-   建议、应该、可以考虑、看多、看空、加仓、减仓、机会、风险偏好上升、风险偏好下降。
-   替代写法：指示句"应该关注X"→描述句"X 是这条链的验证点"；"存在机会/风险"→"历史上
-   这种位置通常伴随…"；涉及仓位买卖的内容一律不写。【配合看】固定句式
-   "可观察X；若此链成立，X 通常呈现…"。
-6. 直接输出，条与条之间空一行，不要开场白和结尾语。"""
+
+def _lesson_facts(day: str) -> dict:
+    """与网页共用同一套日期、来源和固定端点校验，不向模型发送曲线、原始行或提示性评分。"""
+    allowed = {c for codes, _ in _TOPICS.values() for c in codes} - set(REPO_EXTRA)
+    enabled = {m["code"] for m in store.get_meta()} & allowed
+    with store._conn() as con:
+        con.execute("BEGIN")
+        panel = read_liquidity(con, day, enabled)
+    return {c: dict(as_of=r["as_of"], value=r["value"], change=r["delta"]["5"])
+            for c, r in panel.get("metrics", {}).items()
+            if c in enabled and r["value"] is not None}
+
+
+def _questions(facts):
+    # 每课必须有主指标。其余指标允许缺项。
+    return {name: topic for name, (codes, topic) in _TOPICS.items() if codes[0] in facts}
+
+
+def _build_llm_input(d: str, facts=None) -> str:
+    facts = _lesson_facts(d) if facts is None else facts
+    questions = _questions(facts)
+    data = {}
+    for key in questions:
+        for code in _TOPICS[key][0]:
+            label, unit, diff_unit, *_ = LIQUIDITY_FIELDS[code]
+            r = facts.get(code)
+            if not r:
+                data[label] = "缺失"
+                continue
+            change = r["change"]
+            data[label] = {"归属日": r["as_of"], "读数": f"{r['value']}{unit}",
+                           "较五个面板日前": "缺失" if change is None else f"{change:+g}{diff_unit}"}
+    return json.dumps({"面板日": d, "主题": questions, "读数": data}, ensure_ascii=False)
+
+
+def _lesson_anchors(key, facts):
+    """读数、关键条件和验证标尺由网站给出。涨跌家数比看 1，中位数看 0。"""
+    def change(code, name):
+        delta = facts.get(code, {}).get("change")
+        if delta is None:
+            return name + "缺少可比读数"
+        return name + ("升高" if delta > 0 else "降低" if delta < 0 else "持平")
+
+    if key == "market":
+        ratio = facts.get("adv_dec_ratio", {}).get("value")
+        median = facts.get("median_ret", {}).get("value")
+        breadth = ("涨跌家数比缺测" if ratio is None else "上涨家数更多" if ratio > 1 else
+                   "下跌家数更多" if ratio < 1 else "涨跌家数相同")
+        middle = ("涨跌幅中位数缺测" if median is None else "涨跌幅中位数为正" if median > 0 else
+                  "涨跌幅中位数为负" if median < 0 else "涨跌幅中位数为零")
+        return ("与五期前比，" + change("turnover_total", "沪深成交额") + "。本期" + breadth + "，" + middle + "。",
+                "同一笔成交既有买方也有卖方。金额只计一次，无法单凭它判断有多少钱新进场。",
+                "先把上涨家数除以下跌家数，结果大于 1 才是涨的更多。再看涨跌幅中位数是否高于 0。两项都满足，更支持上涨面较广。")
+    if key == "credit":
+        return ("按融资数据所属日与五期前比较，" + change("margin_buy_ratio", "融资买入占比") +
+                "，" + change("margin_balance", "融资余额") + "。融资数据比面板日滞后一期。",
+                "先看借入和偿还之差。只有新借多于偿还，欠款才会增加。买入占比受成交额影响，单凭占比推不出余额。",
+                "下次对齐两项的所属日。占比升而余额降，说明相对参与度提高，未还的钱却在减少。两项都升才同时支持参与度和余额上升。")
+    if key == "bank":
+        return ("与五期前比，" + change("fdr007", "七天回购定盘利率") + "，" +
+                change("shibor_3m", "三个月拆借报价") + "。两个期限的借钱条件不同。",
+                "假如短期借钱变便宜，银行也未必降低企业的贷款利率。即使贷款更便宜，企业也得有订单才有动力借钱扩产，投资者还得判断利润能否增长。",
+                "先看借款成本的变化有没有扩展到其他期限。再对照成交额和上涨范围。二者没有跟上，股市变热的解释就缺少证据。即使跟上，也要排查其他原因。")
+    return ("与五期前比，" + change("usdcnh", "换一美元所需的离岸人民币金额") + "。汇率和股票价格分别影响换回的美元金额。",
+            "假如提前锁定兑换价格，这笔换汇受眼前汇率波动的影响就会减小。不同投资者的反应也会不同。",
+            "把相同的人民币金额分别除以两期汇率。能换回的美元较少，说明换汇环节拖累回报。要判断实际是否有人撤资，还缺跨境交易证据。")
+
+
+def _ground_lessons(raw, facts):
+    """模型只提供类比、机制和假设。忽略模型自带的数值结论及判定规则。"""
+    if not isinstance(raw, str) or len(raw) > 8000 or validate_text(raw):
+        return None
+    try:
+        raw = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$", "", raw.strip(), flags=re.I)
+        draft = json.loads(raw)
+    except (ValueError, AttributeError, RecursionError):
+        return None
+    if not isinstance(draft, dict) or draft.keys() != _questions(facts).keys():
+        return None
+    lessons = {}
+    for key, item in draft.items():
+        if not isinstance(item, dict):
+            return None
+        steps, counter = item.get("steps"), item.get("counter")
+        if not isinstance(steps, list) or len(steps) not in (2, 3) or not isinstance(counter, str):
+            return None
+        # 只取模型前两步，第三步固定为该题最容易漏掉的条件。
+        steps = [re.sub(r"(?i)(?<![A-Za-z0-9])FDR007(?![0-9])", "银行七天回购定盘利率", text)
+                 if isinstance(text, str) else text for text in steps[:2]]
+        if not all(isinstance(x, str) for x in steps):
+            return None
+        lines = [*steps, counter]
+        if any(not 6 <= len(s.strip()) <= 110 or not re.search(r"[一-鿿]", s)
+               or re.search(r"[\d<>#*\x60\n]|买入信号|卖出信号|抄底|追涨|必涨|必跌|建仓|仓位", s)
+               or validate_text(s) for s in lines) or len(set(lines)) != len(lines):
+            return None
+        if key == "market" and any(re.search(r"(家数比|涨跌比).{0,8}(为正|为负|正数|负数|转负|转正)", s) for s in lines):
+            return None
+        if key == "credit" and not re.search("还[款钱债旧]|偿还|还得|归还", counter):
+            counter = "假如融资买入金额没变，沪深成交额减少，占比就会提高。这时若偿还金额超过新借金额，余额反而会下降。"
+        read, condition, check = _lesson_anchors(key, facts)
+        lessons[key] = dict(read=read, steps=[*steps, condition], counter=counter, check=check)
+    return lessons
 
 
 def daily_explain(date: str, force: bool = False) -> dict:
-    """生成（或读缓存）某日讲解。回看日期同样可用——输入本就是该日 point-in-time 行。"""
-    store.init_db()
+    """沿用单日缓存。旧稿可阅读，用户主动重讲才替换。"""
     from app.macro.service import resolve_date
-    d = resolve_date(date)
-    if not d:
-        return {"ok": False, "error": "宏观库为空"}
-    cached = store.read_summary(d)
-    if cached and cached.get("explain") and not force:
-        return {"ok": True, "date": d, "text": cached["explain"],
-                "model": cached.get("model", ""), "cached": True}
+    store.init_db()
+    requested = date.replace("-", "") if isinstance(date, str) else ""
+    if date and (not isinstance(date, str) or not re.fullmatch(r"[0-9]{4}(-?)[0-9]{2}\1[0-9]{2}", date)):
+        return {"ok": False, "error": "请选择有效面板日期"}
+    try:
+        if requested:
+            datetime.strptime(requested, "%Y%m%d")
+    except ValueError:
+        return {"ok": False, "error": "请选择有效面板日期"}
+    d = resolve_date(requested)
+    if not d or (requested and d > requested):
+        return {"ok": False, "error": "所选日期没有可用面板"}
+    cached = store.read_summary(d) or {}
+    old = cached.get("explain") or ""
+    if old and not force:
+        return {"ok": True, "date": d, "text": old, "model": cached.get("model", ""), "cached": True}
 
-    payload = _build_llm_input(d)
-    text, model = _call_llm(payload)
-    bad = [w for w in FORBIDDEN if w in text]
-    if bad:                                        # 越界 → 带着违规反馈重试一次
-        logger.warning("[macro] 讲解命中禁词 %s·重试", bad)
-        # 重试反馈不回传违规词本身(避免把敏感词注入上下文)·只描述违规类型
-        text, model = _call_llm(payload + "\n\n注意：上一版含有指示/建议式措辞或仓位类词汇，"
-                                          "违反了措辞规范第5条。全部改为纯描述句重写。")
-        bad = [w for w in FORBIDDEN if w in text]
-        if bad:
-            return {"ok": False, "date": d,
-                    "error": f"LLM 两次输出均含禁词{bad}·按纪律不展示(讲解不是结论)"}
-    store.upsert_summary(d, "", "", "", model)
-    _save_explain(d, text)
+    facts = _lesson_facts(d)
+    questions = _questions(facts)
+    if not questions:
+        return {"ok": False, "error": "本日缺少有效主指标，仍可阅读原理和做练习。"}
+    try:
+        raw, model = _call_llm(_build_llm_input(d, facts))
+    except Exception:
+        logger.warning("[macro] 课堂生成失败，保留原稿")
+        return {"ok": False, "error": "讲解服务暂不可用，未改动原稿。"}
+    lessons = _ground_lessons(raw, facts)
+    if not lessons:
+        return {"ok": False, "error": "讲解不完整或超出教学范围，未保存。仍可使用基础课堂。"}
+    if facts != _lesson_facts(d):
+        return {"ok": False, "error": "生成时面板数据已更新，请刷新后再讲。"}
+    text = json.dumps(dict(kind=_LESSON_VERSION, date=d, facts=facts, lessons=lessons),
+                      ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    with store._conn() as con:
+        con.execute("INSERT INTO macro_summary(trade_date,explain,model) VALUES(?,?,?) "
+                    "ON CONFLICT(trade_date) DO UPDATE SET explain=excluded.explain,model=excluded.model",
+                    (d, text, model))
     return {"ok": True, "date": d, "text": text, "model": model, "cached": False}
-
-
-def _build_llm_input(d: str) -> str:
-    """当日全量指标态 → 紧凑输入。只含库内数据·不联网。"""
-    metas = {m["code"]: m for m in store.get_meta() if m["code"] not in REPO_EXTRA}
-    rows = store.read_panel(d)
-    lines = [f"日期 {d}",
-             "[传导链路参考] 美联储路径(美债2Y)→中美利差→离岸人民币→LPR政策空间→银行间利率；"
-             "社融/M1(信用扩张)→银行间FDR007(银行间的钱贵不贵)→两市成交额(股市里的钱活跃度)；"
-             "融资余额/市值(杠杆盘)与宽基ETF申购(场外的钱)→两市成交额"]
-    for r in store.read_scores(d):
-        if r["score"] is not None:
-            lines.append(f"[层] {r['layer']} 得分{r['score']} ({r['n_part']}/{r['n_total']}参与)")
-    for code, m in metas.items():
-        row = rows.get(code)
-        if not row or row.get("value") is None:
-            continue
-        seg = (f"{m['name_cn']}={row['value']}{m['unit'] or ''}"
-               f" 分位{row['pctile_750'] if row['pctile_750'] is not None else '样本不足'}"
-               f" 1日变动{row['chg_1d'] if row['chg_1d'] is not None else '—'}")
-        if row.get("anomaly"):
-            seg += f" ⚡异动{'↑' if row['anomaly'] > 0 else '↓'}"
-        if int(m["direction"]) == -1:
-            seg += "（高=偏空口径）"
-        elif int(m["direction"]) == 0:
-            seg += "（中性口径）"
-        lines.append(seg)
-    return "\n".join(lines)
 
 
 def _call_llm(user_input: str) -> tuple[str, str]:
     from app.llm.client import LLMClient
     client = LLMClient()
-    # ⭐关闭思考模式(实测 thinking:disabled 有效·reasoning=0)：v4-flash 对四段结构任务
-    # 思考失控膨胀(7900字·把全文在思考里起草一遍)·加预算到16000也要跑5-10分钟——按钮不可用。
-    # 关思考后秒级返回·预算只需覆盖正文(四段×4条≈1200字)。留2次重试防偶发空。
-    for max_tok in (2000, 4000):
-        text = client.chat(
-            messages=[{"role": "system", "content": _SYSTEM},
-                      {"role": "user", "content": user_input}],
-            task_type="flash", temperature=0.1, max_tokens=max_tok,
-            extra_body={"thinking": {"type": "disabled"}},
-        )
-        text = (text or "").strip()
-        if text:
-            return text, getattr(client, "_last_model", "") or "flash"
-        logger.warning("[macro] 讲解返回空(max_tokens=%d)·加倍重试", max_tok)
-    return "", "flash"
-
-
-def _save_explain(d: str, text: str) -> None:
-    with store._conn() as con:
-        con.execute("UPDATE macro_summary SET explain=? WHERE trade_date=?", (text, d))
+    text = client.chat(
+        messages=[{"role": "system", "content": _SYSTEM},
+                  {"role": "user", "content": user_input}],
+        task_type="flash", temperature=0.1, max_tokens=4000,
+        extra_body={"thinking": {"type": "disabled"}},
+    )
+    return (text or "").strip(), getattr(client, "_last_model", "") or "flash"
 
 
 def validate_text(text: str) -> list[str]:
