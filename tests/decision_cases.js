@@ -25,6 +25,22 @@ window.addEventListener('load',()=>setTimeout(async()=>{
   const fits=()=>test(document.documentElement.scrollWidth<=innerWidth,'overflow '+document.documentElement.scrollWidth);
   try{
     test(views.join()==='risks,overview,scan','order '+views.join());fits();
+    const nav=q('body>nav'), rows=[...nav.querySelectorAll('.navrow')];
+    test(nav.offsetHeight>0&&rows.length===2&&rows.every(r=>r.offsetHeight>0),'navigation hidden');
+    test(q('nav [aria-current=page]')?.getAttribute('href')==='/','home marker');
+    for(const href of ['/realtime','/sector-desk','/portfolio','/?reports=1']){
+      test(q('nav a[href="'+href+'"]')?.offsetWidth&&q('.bar a[href="'+href+'"]')?.offsetWidth,'missing '+href);
+    }
+    test(q('nav a[href="/chat"]')?.offsetWidth&&q('nav a[href="/macro"]')?.offsetWidth,'missing full menu');
+    const allFit=()=>test(rows.every(r=>r.scrollWidth<=r.clientWidth+1),'clipped navigation');
+    if(innerWidth<=980){
+      test(rows.every(r=>r.scrollWidth>r.clientWidth&&getComputedStyle(r).overflowX==='auto'),'swipe');
+      const toggle=q('#expand-nav');
+      toggle.click();fits();allFit();
+      test(toggle.getAttribute('aria-expanded')==='true','expand');
+      toggle.click();fits();
+      test(toggle.getAttribute('aria-expanded')==='false'&&nav.offsetHeight>0,'collapse');
+    }else allFit();
     test(document.querySelectorAll('.item').length===5,'first five');
     test(!q('#risk').innerText.includes('专属示例'),'privacy');
     test(q('#verdict').innerText.includes('暂不新增买入计划')&&q('#verdict').innerText.includes('样本甲'),'verdict');
@@ -39,7 +55,13 @@ window.addEventListener('load',()=>setTimeout(async()=>{
     q('#dismiss').click();q('.direction button').click();await pause();test(q('#scope').textContent==='先进制造（示例）','scope');
     q('#actions button').click();await pause();test(q('#scope').textContent==='全市场','reset');
     q('#modes button:nth-child(2)').click();await pause();test(q('#modes button:nth-child(2)').ariaPressed==='true','mode');
-    q('#tools').click();fits();q('#tools').click();
+    const count=views.length;
+    if(innerWidth<=980)rows[0].scrollLeft=80;
+    window.scrollTo(0,600);
+    test(q('.bar').getBoundingClientRect().top===0,'shortcut position');
+    q('#tools').click();fits();
+    test(scrollY===0&&rows[0].scrollLeft===0&&document.activeElement===q('nav [aria-current=page]'),'return to navigation');
+    test(count===views.length,'unexpected refresh');
     document.body.dataset.result='OK'+innerWidth;
   }catch(e){document.body.dataset.result=e.message}
 },180));
