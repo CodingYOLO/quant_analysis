@@ -7,7 +7,7 @@ import sqlite3
 
 from fastapi.responses import JSONResponse
 
-from app.web import decision_scan as scan, sector_desk as sd, sector_study as ss
+from app.web import decision_plan, decision_scan as scan, sector_desk as sd, sector_study as ss
 from mcp_server import v3_history, v3_research as research, v33_diagnosis as diag
 from mcp_server.closed_research import _require
 
@@ -47,7 +47,8 @@ def focus(rows):
 
 
 def overview(root,now,day):
-    data = sd._build(root,now,day)
+    evidence = {}
+    data = sd._build(root,now,day,evidence=evidence)
     a = _archive(root,now,day)
     market = data["market"]
     _require(market and market["n"]>0)
@@ -64,22 +65,15 @@ def overview(root,now,day):
     latest = series[-1]
     _require(latest and latest["n"]==market["n"] and latest["up"]==market["up"])
     verified = a.check()
-    broad = latest["up"]*2>latest["n"]
     change = None
-    if all(series):
+    if len(series)==6 and all(series):
         change = (latest["turnover"]*5/math.fsum(x["turnover"] for x in series[:-1])-1)*100
     picks = focus(data["rows"])
-    if not broad:
-        heading, note = "先查风险，等上涨面扩散", "上涨家数未过半。先看持仓是否破位，再观察强势板块能否带动更多个股。"
-    elif change is None:
-        heading, note = "上涨过半，量能待核", "前五日成交额资料不足，暂不判断放量。"
-    elif change<0:
-        heading, note = "上涨过半，成交偏低", "成交额低于此前五日均值。留意板块走强时，跟涨家数能否继续增加。"
-    elif not picks:
-        heading, note = "量能跟上，方向待核", "成交额达到前五日均值，尚无同时通过资金、广度和相对强度检查的方向。"
-    else:
-        heading, note = "量能与广度相互支持", "上涨过半，成交额达到前五日均值。优先复核强势方向回踩后能否守住支撑。"
-    return dict(day=day,heading=heading,note=note,market=market,turnover=latest["turnover"],
+    for path, version in a.versions.items():
+        _require(evidence["versions"].get(path,version)==version)
+        evidence["versions"][path] = version
+    plan = decision_plan.bind(root,day,picks,evidence,market,change)
+    return dict(plan,day=day,market=market,turnover=latest["turnover"],
                 change=change,series=series,dates=a.days[-6:],picks=picks,updated=verified,
                 boards={k:sum(r["kind"]==k for r in data["rows"]) for k in ("industry","concept")})
 
@@ -223,6 +217,9 @@ def response(root,query):
             result = risks(root,now,day)
         elif view=="scan":
             result = scan.scan(root,now,day,query)
+            if query.get("brief") and not result.get("pending"):
+                result["plans"] = sd._optional(decision_plan.combine, root,day,
+                                                query["brief"],result["version"],_space)
         elif view=="card":
             result = card(root,now,day,query.get("symbol","").strip(),query.get("version"))
         else:

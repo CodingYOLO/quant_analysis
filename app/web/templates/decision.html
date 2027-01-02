@@ -109,6 +109,38 @@ body>.container{max-width:1164px;padding:0 28px 54px}
   #home .thead{display:none}
   #home .line{gap:5px 10px}
 }
+/* One next-session question per card. Keep the full screener and evidence below it. */
+#home .hero .market p,#home .hero .risk p{font-size:15px}
+#home .direction{display:flex;flex-direction:column;gap:10px;align-items:stretch;padding:18px}
+#home .direction .meter{height:3px}
+#home .direction .meter i{height:3px}
+#home .direction .idea>small{font-size:14px;color:#bac8df}
+#home .direction .flowline small{font-size:14px;color:#b9cbe7}
+#home .direction .idea{border-top:1px solid #303b50;padding-top:14px;flex:1;line-height:1.65;font-size:15px}
+#home .direction .idea h3{font-size:19px;color:#f4f8ff}
+#home .idea .quote{font-size:14px;color:#becce2}
+#home .idea .state{font-size:14px;color:#ffd397;background:#382f23;padding:2px 8px;border-radius:6px}
+#home .idea .ready{background:#143931;color:#83e4c0}
+#home .idea .range{display:block;margin:10px 0 4px;padding:9px 12px;background:#1c2b43;border-radius:9px}
+#home .range strong{font-size:17px;font-weight:600;color:#c6ddff}
+#home .idea .note{color:#f4c68f;font-size:14px;margin-top:5px}
+#home .idea .rule{margin:9px 0 0}
+#home .direction .card-actions{margin-top:2px;gap:8px}
+#home .direction .card-actions button{padding:7px 10px;font-size:14px}
+#home .direction .card-actions button:last-child{color:#aecdff;background:transparent}
+#home .idea details{font-size:14px;margin-top:10px;color:#bfcee6}
+#home #verdict{font-size:16px;line-height:1.6;margin:4px 0 14px;color:#d6e5ff}
+#home #verdict:empty{display:none}
+#home .eyebrow,#home .stats small,#home .direction .quiet,#home .mini,#home .pill{font-size:14px}
+#home .stats small{font-size:13px}
+#home .foot{font-size:14px}
+@media(max-width:740px){
+  #home .direction{padding:14px;gap:7px}
+  #home .direction .idea{padding-top:10px}
+  #home .direction a.title{font-size:18px}
+  #home .direction .idea h3{font-size:18px}
+  #home .stats small{font-size:12px}
+}
 {% endblock %}
 {% block content %}
 {% if not share_mode %}
@@ -127,7 +159,8 @@ body>.container{max-width:1164px;padding:0 28px 54px}
       <div id="risk" aria-live="polite">正在核对个人持仓…</div>
     </section>
   </div>
-  <div class="section spread"><div class="line"><h2>优先观察</h2><small id="coverage"></small></div><a href="/sector-desk">板块全景 ↗</a></div>
+  <div class="section spread"><div class="line"><h2>下一交易日怎么做</h2><small id="coverage"></small></div><a href="/sector-desk">板块全景 ↗</a></div>
+  <p id="verdict" aria-live="polite"></p>
   <section class="focus" id="picks">核对资金、广度和个股参与情况…</section>
   <section class="sheet" id="screen">
     <div class="spread"><div class="line"><h2>回踩与机会</h2><span id="scope"></span></div><div id="actions" class="line"></div></div>
@@ -135,6 +168,8 @@ body>.container{max-width:1164px;padding:0 28px 54px}
     <div class="quiet" id="progress" role="status"></div>
     <div id="entries"></div><div class="line" id="pager"></div>
     <details class="foot"><summary>筛选依据与数据边界</summary>
+      <p>次日计划独立于下方筛选。在上述板块内，要求当日和五日大单均为正、收盘在 MA20 上方、量可比，满足年线金叉、趋势回踩或平台突破之一，且没有形态失守。排除已识别风险警示名称，按收回状态、离参考位的距离和成交额，每个方向复核前五只的支撑压力，跨板块去重。同级按原板块次序。观察规则未做收益回测。</p>
+      <p>观察区为参考价上下 1%，下沿取形态失效位与前收支撑下沿较高者。复核上限取观察区上沿与失效位至已知阻力中点的较低值。该阻力取参考位上方最近的前收压力下沿或本次最高价，专供下一交易日回踩后复核。所有条件均按收盘观察，未检查临时公告、停复牌、交易成本或实际可成交性。</p>
       <p>按所选收盘日锚定前复权。年线金叉、均线多头、平台突破先找前一日已存在的结构，未触及也会列入对应观察组。缩量收回只取这三组中实际触及前日参考位上下 1%、收盘收回且不低于开盘、成交量低于此前五日均量八成的个股。复权变化时不确认缩量。</p>
       <p>二买三买是近五日可观察且尚未失效的日线笔段候选。资金潜伏需当日和五日净额均正、五日涨跌幅绝对值小于 3%。相对抗跌仅在市场等权下跌时看不跌且站上 MA20 的个股。</p>
       <p>按收回状态、五日资金方向、成交额、代码排序。每个代码只列一次。板块观察沿用行业和概念各自资金口径，按流入天数、上涨比例和相对表现排序。估算不代表实际机构买卖。收盘条件不代替盘中确认或交易指令。</p>
@@ -170,6 +205,7 @@ body>.container{max-width:1164px;padding:0 28px 54px}
   const button=(box,text,fn,cls='')=>{
     const b=add(box,'button',text,cls);b.type='button';b.onclick=fn;return b;
   };
+  let brief=null,ideas=[],planVersion=null,planDone=false;
   let pending=Promise.resolve(),lastDay=null,serial=0,mode=modes[0],expanded=false,scope=null;
   if(query.has('kind')||query.has('name')||query.has('pool')){
     scope={kind:query.get('kind')||'unknown',name:query.get('name')||'',pool:query.get('pool')||''};
@@ -266,6 +302,8 @@ body>.container{max-width:1164px;padding:0 28px 54px}
     try{
       const r=await request('overview');
       market(r);
+      brief=r.brief;ideas=[];planVersion=null;planDone=false;
+      $('verdict').textContent=brief?'正在核对板块内的回踩、个股大单和前期压力…':'';
       $('coverage').textContent='行业 '+r.boards.industry+' · 概念 '+r.boards.concept;
       const box=$('picks');box.replaceChildren();
       if(!r.picks.length)add(box,'div',r.boards.industry&&r.boards.concept?'没有同时通过多日资金、内部广度和相对表现核对的方向。':'部分板块资料缺失，当前不提供优先项。','sheet quiet');
@@ -281,13 +319,74 @@ body>.container{max-width:1164px;padding:0 28px 54px}
         add(add(card,'div','','meter'),'i').style.width=(p.up*100/p.matched)+'%';
         const row=add(card,'div','','spread');
         add(row,'small','5 日流入 '+p.positive+' 天 · 净额 '+delta(p.five,' 亿'));
-        button(row,'筛板块 →',()=>{scope={kind:p.kind,name:p.name,pool:p.pool};start(mode,true)});
+        row.classList.add('flowline');
+        const slot=add(card,'div','','idea'),buttons=add(card,'div','','spread card-actions');
+        ideas.push({p,box:slot,buttons,card});
+        button(buttons,'筛板块 →',()=>{scope={kind:p.kind,name:p.name,pool:p.pool};start(mode,true)});
       }
+      if(brief&&lastScan&&!loadingScan)start(mode);
       $('sources').textContent='站内申万二级诊断、同花顺概念日表、TuShare 日线及资金。成交额按当日有效个股合计，原始千元折算为亿元，按各日样本比较。核对时间 '+r.checked+'。';
     }catch(e){
       $('asof').textContent='收盘资料待核';
       failed($('market'),e,overview);$('picks').textContent='板块证据不足，仍可独立查看个股。';
     }
+  }
+  let loadingScan=false,lastScan=false;
+  function plans(x){
+    if(!brief)return;
+    if(planDone&&planVersion===x.version)return;
+    planVersion=x.version;planDone=true;
+    const ranked=[];
+    for(const {p,box,buttons,card} of ideas){
+      box.replaceChildren();
+      buttons.querySelector('.study')?.remove();
+      const match=x.plans?.find(v=>v.name===p.name&&v.kind===p.kind&&v.pool===p.pool);
+      if(!match||match.unavailable){
+        box.textContent='成分或数据版本待核，请刷新后再看个股。';continue;
+      }
+      const r=match.stock;
+      if(!r){
+        box.textContent=match.count?'前列个股未通过支撑复核，先看板块。':'未找到新的合格回踩结构，暂不选股。';continue;
+      }
+      const money=n=>Number(n.toFixed(3)).toString();
+      const head=add(box,'div','','spread');
+      add(head,'h3',r.name);add(head,'span',r.status,'state'+(r.priority===0?' ready':''));
+      add(box,'div',r.code+'　收盘 '+fmt(r.close,2)+' 元 · '+r.mode,'quote');
+      const band=add(box,'div','','range');
+      add(band,'span','回踩观察　');
+      add(band,'strong',r.zone.map(money).join(' – ')+' 元');
+      add(box,'div','近 5 日大单 '+delta(r.net5,' 亿',2)+' · '+r.positive+' 天流入','quote');
+      const valid=r.priority<=2&&r.ceiling!=null;
+      let rule=r.priority===3?'等近五日至少三天流入，且前四天合计为正，再核对回踩。':'暂不列入买入计划，等支撑与压力重新明确。';
+      if(valid){
+        rule=(r.climate==='open'?'':'大盘确认后，')+'缩量回踩，收盘回到 '+money(r.level)+'–'+money(r.ceiling)+' 元且板块过半上涨，再复核买入条件。';
+      }
+      add(box,'p',rule,'rule');
+      add(box,'p',r.caution,'note');
+      add(box,'small','收盘低于 '+money(r.zone[0])+' 元，放弃这次回踩。');
+      const details=add(box,'details');
+      add(details,'summary','确认条件与反证');
+      add(details,'p',r.reason+'。本次'+r.test+'，成交量为此前五日均量的 '+fmt(r.volume,2)+' 倍。');
+      add(details,'p','前四日大单合计 '+delta(r.previous,' 亿',2)+'，当日 '+delta(r.net,' 亿',2)+'。近五日涨跌 '+delta(r.ret5,'%',2)+'。大单净额为估算。');
+      if(r.climate!=='open')add(details,'p','先等上涨占比过半且成交额达到此前五日均值。');
+      if(valid)add(details,'p','成交量低于前五日均量八成、收盘不低于开盘、当日与此前四日大单净额均为正，且五日至少三天流入。高于复核区间不追价。');
+      if(r.obstacle!=null)add(details,'p','若回踩后反弹，先观察 '+money(r.obstacle)+' 元附近的前期压力或最近高点。');
+      add(details,'p','收盘低于 '+money(r.zone[0])+' 元，或板块上涨面降至一半及以下，放弃本次计划。');
+      add(details,'p','板块有效 '+p.matched+' 只，排重后初选 '+match.count+' 只，复核前 '+match.checked+' 只的关键位。');
+      button(buttons,'看个股依据 ↗',()=>inspect(r.code,x.version),'study');
+      ranked.push({p,r,card});
+    }
+    ranked.sort((a,b)=>a.r.priority-b.r.priority);
+    for(const i of ideas)i.card.style.order='99';
+    ranked.forEach(({card},i)=>card.style.order=String(i));
+    const lead=ranked[0],v=$('verdict');
+    if(!x.plans){v.textContent='个股与板块数据未能对齐，暂不提供买入判断。';return}
+    if(!lead){v.textContent='方向值得跟踪，尚未核实合适的个股条件。';return}
+    const who=lead.p.name+'的'+lead.r.name;
+    if(lead.r.priority>=3)v.textContent='暂无通过全部检查的买入候选。'+who+'仅作板块跟踪。';
+    else if(lead.r.climate!=='open')v.textContent='暂不新增买入计划。先观察'+who+'，等大盘条件改善。';
+    else if(!lead.r.priority)v.textContent='优先复核'+who+'。下一交易日守住观察区、板块同步走强后再考虑。';
+    else v.textContent='暂时不追。先看'+who+'，'+lead.r.status+'，收盘确认前不介入。';
   }
   function display(x){
     const el=$('entries'),pager=$('pager');
@@ -330,21 +429,26 @@ body>.container{max-width:1164px;padding:0 28px 54px}
     if(scroll)$('screen').scrollIntoView({block:'start'});
   }
   async function run(page,revision=''){
-    const token=++serial;
+    const token=++serial;loadingScan=true;
     const status=$('progress');
     $('pager').replaceChildren();$('entries').replaceChildren();
     $('screen-source').textContent='';
     status.textContent='正在核对全部有效成分…';
     try{
       while(token===serial){
-        const x=await request('scan',{mode,page,...scope,...(revision?{revision}:{})},token);
+        const x=await request('scan',{mode,page,...scope,...(brief&&!planDone?{brief}:{}),...(revision?{revision}:{})},token);
         if(token!==serial||!x)return;
-        if(!x.pending){display(x);return}
+        if(!x.pending){lastScan=true;display(x);plans(x);return}
         status.textContent=x.stage+'　'+x.done+' / '+x.count;
         revision=x.revision||'';
         await new Promise(resolve=>setTimeout(resolve,130));
       }
-    }catch(e){if(token===serial)failed(status,e,()=>start(mode))}
+    }catch(e){
+      if(token===serial){
+        failed(status,e,()=>start(mode));
+        if(brief&&!planDone)$('verdict').textContent='个股条件待核，请在下方重新核对。';
+      }
+    }finally{if(token===serial)loadingScan=false}
   }
   for(const m of modes)button($('modes'),m,()=>start(m));
   async function init(){

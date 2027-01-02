@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
+{% if not share_mode %}{% include "_sector_reader.html" %}{% endif %}
 <style>
   .card { background:#12141c; border:1px solid #22263a; border-radius:12px; padding:16px 18px; margin-bottom:16px; }
   .disc { font-size:12px; color:#fbbf24; background:#2a2410; border:1px solid #4a3d15; border-radius:8px; padding:8px 12px; line-height:1.7; }

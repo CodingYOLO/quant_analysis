@@ -1,0 +1,141 @@
+{# Private sector pages only. Keep typography independent of site zoom and of chart coordinates. #}
+<style>
+.container.sector-read{--read:18px;--data:16px;--meta:14px;--sub:#b4bdd4;
+  max-width:1300px;padding:22px clamp(12px,2.6vw,32px) 85px;
+  font-size:var(--data);line-height:1.7;font-variant-numeric:tabular-nums}
+.sector-read[data-size="normal"]{--read:16px;--data:15px;--meta:14px}
+.sector-read[data-size="larger"]{--read:21px;--data:19px;--meta:16px}
+.sector-read .reading-nav{display:flex;align-items:center;gap:10px 20px!important;flex-wrap:wrap}
+.sector-read .reading-nav a{font-size:var(--data);text-decoration:none;color:#afcaff!important}
+.sector-read .reading-nav a:hover{text-decoration:underline}
+.sector-read .size-picker{display:flex;align-items:center;gap:2px;margin-left:auto;padding:3px;border-radius:10px;background:#161b2b;border:1px solid #313c57}
+.sector-read .size-picker button{background:none;border:0;cursor:pointer;color:#c2cce3;font-weight:500;padding:6px 13px;border-radius:7px}
+.sector-read .size-picker button[aria-pressed="true"]{color:#ecf5ff;background:#2c4975;box-shadow:inset 0 0 0 1px #426699}
+.sector-read .size-picker button:hover{color:white}
+.sector-read :focus-visible{outline:2px solid #aac9ff;outline-offset:2px}
+.sector-read :is(button,input,select){font-size:var(--data)!important;max-width:100%;min-height:36px}
+.sector-read :is(input,select){font-size:max(16px,var(--data))!important}
+.sector-read .toolbar label,.sector-read #winwrap{font-size:var(--data)!important}
+.sector-read .toolbar,.sector-read .toolbar>span{max-width:100%}
+.sector-read .toolbar>span>button{white-space:normal}
+.sector-read .toolbar>span{display:flex!important}
+.sector-read .neu,.sector-read .kpi .label,.sector-read .evid,.sector-read .verline{color:var(--sub)}
+.sector-read :is(.chart-card,.card,.disc,#dash,#persistcard,#mainline-card){min-width:0;overflow-wrap:anywhere}
+.sector-read :is(.chart-card,.card){padding:clamp(13px,1.7vw,24px)}
+.sector-read :is(h2,h3),.sector-read .chart-card h3{font-size:calc(var(--read) + 2px)!important;line-height:1.55;color:#e4ecff}
+.sector-read :is(h2,h3) .neu,.sector-read .kpi .label,.sector-read .verline,
+.sector-read :is(.hbrank,.hmhead,.hmtag,.tierbadge,.divtag,.turn,.avoid,.malabel,.fhead,.flowhead,.d-meta),
+.sector-read :is(div,span,td,th,li)[style*="font-size:1"],.sector-read [style*="font-size:9"]{font-size:var(--meta)!important}
+.sector-read :is(.hbrank,.hmhead,.fhead,.flowhead,.d-meta),.sector-read [style*="color:#6b7280"]{color:var(--sub)!important}
+.sector-read :is(.disc,.collapse-head,.grouphead,.evid,.hbrow,.kv,.frow,.chip,.d-sec>b,.comprow,.detail,.detail .d-comment,.hmname,
+  .mgrid,.flowgrid,table,table td,#tbl td.lead,#ptbl td,.flowgrid>span,.mgrid>span){font-size:var(--data)!important}
+.sector-read .chart-card table :is(td,th) [style*="font-size"],.sector-read .card table :is(td,th) [style*="font-size"]{font-size:var(--meta)!important}
+.sector-read .chart-card table td,.sector-read .card table td{font-size:var(--data)!important}
+.sector-read .chart-card table th,.sector-read .card table th{white-space:nowrap;font-size:var(--meta)!important;color:#c1cbe1}
+.sector-read :is(.disc,#persist-note,.toolbar ~ div[style*="background:#2a2410"]){font-size:var(--data)!important;line-height:1.8!important}
+.sector-read :is(#ml-analysis,#mtf-ai,#sr-events,#mtf-events,.detail .d-comment){font-size:var(--read)!important;line-height:1.88!important;color:#e4ebfc!important;overflow-wrap:anywhere}
+.sector-read #mainline-card{padding:clamp(15px,2.1vw,30px)!important;background:#171d2e!important;border-radius:15px!important}
+.sector-read #mainline-card>div:first-child{border-bottom:1px solid #303a56;padding-bottom:14px;margin-bottom:14px}
+.sector-read #mainline-card>div:first-child>div{flex-wrap:wrap}
+.sector-read #mainline-card h3{font-size:calc(var(--read) + 4px)!important}
+.sector-read #mainline-card h3 span,.sector-read #mainline-card #ml-date,.sector-read #ml-sources li span{font-size:var(--meta)!important;color:var(--sub)!important}
+.sector-read #mainline-card #ml-analysis{max-width:54em;margin:0 auto!important;letter-spacing:.015em}
+.sector-read #ml-analysis p{margin:.72em 0}
+.sector-read #ml-analysis strong{color:#f7dda6;font-weight:600}
+.sector-read #ml-analysis h4{font-size:1.12em;line-height:1.65;margin:1.2em 0 .45em;color:#f3f6ff;border-left:3px solid #84afff;padding-left:.65em}
+.sector-read #ml-analysis h4:first-child{margin-top:0}
+.sector-read #ml-analysis h4 strong{color:inherit}
+.sector-read #ml-analysis hr{border:0;border-top:1px solid #313b55;margin:1.15em 0}
+.sector-read #ml-analysis hr+h4{margin-top:0}
+.sector-read #ml-analysis .ml-mark{color:#9fc2ff;font-weight:650}
+.sector-read #ml-sources,.sector-read #ml-evidence,.sector-read #ml-disclaimer{max-width:calc(var(--read)*54);margin-inline:auto!important}
+.sector-read #ml-sources li,.sector-read #ml-evidence span{font-size:var(--data)!important}
+.sector-read #ml-sources a{color:#accaff!important}
+.sector-read #ml-loading,.sector-read #ml-toggle,.sector-read #ml-refresh{color:#bfd4ff!important}
+.sector-read #ml-refresh,.sector-read #ml-toggle{padding:5px 12px!important}
+.sector-read .kpi-row{grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
+.sector-read .kpi{min-width:0}
+.sector-read .kpi .big{font-size:calc(var(--read) + 6px)}
+.sector-read :is(#tbl,#ptbl){width:100%;border-collapse:separate;border-spacing:0}
+.sector-read :is(#tbl,#ptbl)>thead>tr>th,.sector-read :is(#tbl,#ptbl)>tbody>.datarow>td{padding:11px 13px;white-space:nowrap}
+.sector-read #tbl>tbody>tr:not(.detailrow)>td:first-child,.sector-read #tbl>thead>tr>th:first-child,
+.sector-read #ptbl>tbody>tr:not(.detailrow)>td:nth-child(2),.sector-read #ptbl>thead>tr>th:nth-child(2){
+  background:#1e263c;position:sticky;left:0;z-index:1;box-shadow:1px 0 #333d5b;max-width:min(44vw,16em);white-space:normal}
+.sector-read #tbl .lead{min-width:12em;white-space:normal!important}
+.sector-read :is(.detail,.sttbl){white-space:normal}
+.sector-read :is(.detail,#mtflead){width:min(100%,1180px,calc(100vw - 6rem));overflow-x:auto}
+.sector-read :is(#fulltbl,#ambushtbl,#acceltbl,#macrobars,#capbars,#tl-lists,#tl-searchres,
+  #tm-body,.chart-card:has(#c-flow),.chart-card:has(table),.card:has(table),.card:has(.hmrow)){overflow-x:auto}
+.sector-read :is(.flowhead,.flowgrid){min-width:55em;grid-template-columns:10em 5em 5.2em 4.5em 4.5em minmax(9em,1fr) 9.5em;gap:.55em;padding:8px 0}
+.sector-read :is(.flowhead,.fhead){font-size:var(--data)!important}
+.sector-read :is(.flowhead,.flowgrid)>span:first-child{position:sticky;left:0;background:#151a29;z-index:1;white-space:normal}
+.sector-read :is(.fhead,.mgrid){min-width:45em;grid-template-columns:7em 13em 6em 5em minmax(9em,1fr)}
+.sector-read .hmrow{min-width:36em;grid-template-columns:9em repeat(5,1fr) 6em}
+.sector-read .hmcell{height:1.3em}
+.sector-read .comprow{flex-wrap:wrap}
+.sector-read :is(#sw-cols,#mtf-rot)>div{min-width:0!important;overflow-x:auto}
+.sector-read :is(.chart-card,.card) table:not(#tbl,#ptbl){min-width:max-content}
+.sector-read :is(.chart-card,.card) table :is(td,th){line-height:1.65}
+.sector-read #c-flow{min-width:calc(var(--data)*62);height:430px}
+@media(max-width:760px){
+  .sector-read .reading-nav{gap:8px 14px!important}
+  .sector-read .size-picker{margin-left:0}
+  .sector-read .toolbar{gap:10px 8px}
+  .sector-read .toolbar>span,.sector-read #winwrap{margin-left:0!important}
+  .sector-read .kpi-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .sector-read .kpi{padding:12px}
+  .sector-read .kpi .big{font-size:calc(var(--data) + 2px)}
+  .sector-read #mainline-card h3 span{display:block;margin:6px 0 0;line-height:1.6}
+  .sector-read #mainline-card>div:first-child>div{gap:4px!important}
+  .sector-read #ml-date{width:100%}
+  .sector-read :is(.flowhead,.flowgrid){grid-template-columns:7em 5em 5.2em 4.5em 4.5em 10em 9.5em}
+  .sector-read .card>div[style*="display:flex"]{flex-wrap:wrap}
+}
+</style>
+<div class="size-picker" role="group" aria-label="正文字号">
+  <button type="button" data-size="normal">标准</button>
+  <button type="button" data-size="large">大字</button>
+  <button type="button" data-size="larger">特大</button>
+</div>
+<script>
+(()=>{
+  const script=document.currentScript, picker=script.previousElementSibling, root=script.closest('.container');
+  if(!root)return;
+  root.classList.add('sector-read');
+  const row=root.querySelector('a[href="/sector-desk"]')?.parentElement;
+  if(row && row.parentElement===root){row.classList.add('reading-nav');row.append(picker)}
+  const key='astock.sector.readSize', buttons=[...picker.querySelectorAll('button')];
+  // The two flow pages draw labels in a canvas. Keep original series, axes and pointer coordinates.
+  function labels(){
+    const chart=window._flowChart, node=document.getElementById('c-flow');
+    if(!node || !chart || chart.isDisposed() || !node.clientWidth)return;
+    const font=parseInt(getComputedStyle(root).getPropertyValue('--data'),10)-1;
+    chart.resize();
+    chart.setOption({grid:{left:76,right:50,bottom:150,top:42},
+      xAxis:{axisLabel:{fontSize:font,rotate:47,width:162,overflow:'truncate'}},
+      yAxis:{axisLabel:{fontSize:font},nameTextStyle:{fontSize:font}},
+      series:[{label:{fontSize:font}}]});
+  }
+  function apply(size){
+    root.dataset.size=buttons.some(b=>b.dataset.size===size)?size:'large';
+    for(const b of buttons)b.setAttribute('aria-pressed',String(b.dataset.size===root.dataset.size));
+    labels();
+  }
+  let pref;
+  try{pref=localStorage.getItem(key)}catch{}
+  apply(pref);
+  for(const b of buttons)b.addEventListener('click',()=>{
+    apply(b.dataset.size);
+    try{localStorage.setItem(key,b.dataset.size)}catch{}
+  });
+  window.addEventListener('storage',e=>{if(e.key===key)apply(e.newValue)});
+  document.addEventListener('DOMContentLoaded',()=>{
+    const table=document.getElementById('tbl');
+    if(!table)return;
+    labels();
+    // renderTable follows each fresh chart draw. Avoid altering chart data or scheduling network calls.
+    new MutationObserver(()=>{if(window._flowChart?.getOption().series?.[0]?.label?.fontSize===10)labels()})
+      .observe(table,{childList:true});
+  });
+})();
+</script>

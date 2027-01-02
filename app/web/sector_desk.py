@@ -207,7 +207,7 @@ def _participation(row, codes, prices, factors, names, flows, kind):
                 row["ma"][i] = round(100*sum(vals)/len(vals), 2)
 
 
-def _context(a, boards):
+def _context(a, boards, *, evidence=None):
     prices = _optional(_prices, a, default={})
     if not prices:
         for board in boards.values():
@@ -225,6 +225,9 @@ def _context(a, boards):
             mapping = _optional(_industry_map, a, default={})
         else:
             mapping = _optional(research.members, a, list(board), default={})
+        if evidence is not None:
+            # Internal only. Reuse the exact memberships without a second concept read.
+            evidence[kind] = mapping
         for name, row in board.items():
             _participation(row, mapping.get(name, set()), prices, factors, names, flows, kind)
         if kind == "concept":
@@ -352,12 +355,12 @@ def _phase(r, market):
     return "分歧" if r["tag"]=="价资分歧" else "等待确认"
 
 
-def _build(root, now, requested):
+def _build(root, now, requested, *, evidence=None):
     days, versions = _sessions(root, now, requested)
     a = research.Archive(root, now, days)
     a.versions.update(versions)
     boards = dict(industry=_optional(_industry, a, default={}), concept=_optional(_concept, a, default={}))
-    market = _context(a, boards)
+    market = _context(a, boards, evidence=evidence)
     heat = _optional(_heat, a, boards)
     rows = []
     for kind, board in boards.items():
@@ -372,6 +375,8 @@ def _build(root, now, requested):
             for key in ("heat","ai","delta","news"):
                 row.pop(key, None)
     a.check()
+    if evidence is not None:
+        evidence["versions"] = dict(a.versions)
     if not requested:
         _require(cached_session(root, now)[1] == a.day)
     updated = {path.parent.name: datetime.fromtimestamp(stamp[3]/1e9, research.SHANGHAI).strftime("%m-%d %H:%M")

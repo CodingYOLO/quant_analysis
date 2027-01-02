@@ -1,4 +1,5 @@
 {# 共享组件：板块资金页 / 概念资金页 顶部「今日主线研判」卡片。数据走 /api/mainline（两页共用·日缓存）。 #}
+{% if not share_mode %}{% include "_sector_reader.html" %}{% endif %}
 <div id="mainline-card" style="background:linear-gradient(135deg,#1a1d2e,#171a29);border:1px solid #2d3350;border-radius:12px;padding:15px 18px;margin-bottom:18px">
   <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
     <h3 style="font-size:15px;color:#e8ecff;margin:0;font-weight:700">🧭 今日主线研判
@@ -22,14 +23,39 @@
 <script>
 (function(){
   const $=id=>document.getElementById(id);
-  // 极简 markdown：转义 + **加粗** + 换行（LLM 偶尔用 markdown 强调）
-  function md(t){ return (t||'').replace(/&/g,'&amp;').replace(/</g,'&lt;')
-    .replace(/^\s*#{1,6}\s+/gm,'')                                   // 去 markdown 标题井号
-    .replace(/^\s*-{3,}\s*$/gm,'§HR§')                               // 分隔线占位
-    .replace(/\*\*(.+?)\*\*/g,'<b style="color:#f0a020">$1</b>')
-    .replace(/\n{2,}/g,'<br><br>').replace(/\n/g,'<br>')
-    .replace(/§HR§/g,'<hr style="border:none;border-top:1px solid #2a2f4d;margin:8px 0">'); }
-  function chip(html,color){ return '<span style="display:inline-block;background:#1e2138;border:1px solid #2a2f4d;border-radius:10px;padding:3px 10px;font-size:12px;margin:3px 4px 0 0;color:'+(color||'#c9d2f8')+'">'+html+'</span>'; }
+  // Keep the original order and figures. Only text nodes are created for model output.
+  function analysis(text){
+    const box=$('ml-analysis');
+    box.replaceChildren();
+    for(const line of String(text||'').split(/\r?\n/)){
+      const raw=line.trim();
+      if(!raw)continue;
+      if(/^-{3,}$/.test(raw)){box.append(document.createElement('hr'));continue}
+      const clean=raw.replace(/^#{1,6}\s+/,'');
+      const title=clean!==raw||/^(?:\*\*)?(?:【[^】]+】$|主线候选[一二三四五六七八九十\d])/.test(clean);
+      const block=document.createElement(title?'h4':'p');
+      for(const part of clean.split(/(\*\*[^*]+\*\*)/g)){
+        if(part.startsWith('**')&&part.endsWith('**')&&part.length>4){
+          const strong=document.createElement('strong');
+          strong.textContent=part.slice(2,-2);
+          if(/^(资金证据|催化剂|风险|证伪|反向证据)/.test(strong.textContent))strong.className='ml-mark';
+          block.append(strong);
+        }else block.append(part);
+      }
+      box.append(block);
+    }
+  }
+  function node(parent,tag,text=''){
+    const out=document.createElement(tag);
+    out.textContent=text;
+    parent.append(out);
+    return out;
+  }
+  function chip(text,color){
+    const el=node($('ml-evidence'),'span',text);
+    el.style.cssText='display:inline-block;background:#1e2138;border:1px solid #354468;border-radius:9px;padding:4px 10px;margin:5px 5px 0 0';
+    el.style.color=color;
+  }
   async function loadML(force){
     $('ml-loading').style.display='block'; $('ml-content').style.display='none';
     if(force) $('ml-loading').textContent='🧭 重新调用 AI 研判中…（约 15-20 秒）';
@@ -41,15 +67,33 @@
     }catch(e){ $('ml-loading').textContent='❌ '+e; }
   }
   function renderML(d){
-    $('ml-analysis').innerHTML=md(d.analysis);
-    let ev='<div style="font-size:11px;color:#8b93b8;margin-bottom:2px">📊 资金证据（供核对·详见下方表格）</div>';
-    (d.ind_evidence||[]).forEach(r=>{ ev+=chip('🏭'+r.name+' 净'+(r.cum5>=0?'+':'')+r.cum5+'亿'+(r.ambush?' 🔥暗流':''), r.cum5>=0?'#f6465d':'#2ebd85'); });
-    (d.con_evidence||[]).forEach(r=>{ const p=(r.pen5!=null)?(' 渗'+r.pen5+'%'):''; ev+=chip('💡'+r.name+p+(r.ambush?' 🔥':''), '#f0a020'); });
-    $('ml-evidence').innerHTML=ev;
-    let src='';
-    if((d.web||[]).length){ src+='<div style="font-size:11px;color:#8b93b8;margin:8px 0 2px">🌐 联网检索来源（博查·点击核对）</div><ul style="margin:0 0 0 16px;padding:0">'+d.web.map(w=>{const m=[w.date,w.site].filter(Boolean).join(' · ');return '<li style="margin:2px 0;font-size:12px"><a href="'+(w.url||'#')+'" target="_blank" rel="noopener" style="color:#7c9ef8">'+(w.title||'')+'</a>'+(m?' <span class="neu">（'+m+'）</span>':'')+'</li>';}).join('')+'</ul>'; }
-    if((d.news||[]).length){ src+='<div style="font-size:11px;color:#8b93b8;margin:8px 0 2px">📰 相关新闻（财联社电报·已精筛）</div><ul style="margin:0 0 0 16px;padding:0">'+d.news.map(n=>'<li style="margin:2px 0;font-size:12px;color:#b8c2e8">'+n+'</li>').join('')+'</ul>'; }
-    $('ml-sources').innerHTML=src;
+    analysis(d.analysis);
+    const ev=$('ml-evidence'),src=$('ml-sources');
+    ev.replaceChildren();src.replaceChildren();
+    if(d.ind_evidence?.length||d.con_evidence?.length)node(ev,'b','资金证据 · 详见下方表格').style.display='block';
+    for(const r of d.ind_evidence||[]){
+      chip('🏭 '+r.name+' 净'+(r.cum5>=0?'+':'')+r.cum5+'亿'+(r.ambush?' 🔥暗流':''),r.cum5>=0?'#ff8995':'#53dbad');
+    }
+    for(const r of d.con_evidence||[])chip('💡 '+r.name+(r.pen5!=null?' 渗'+r.pen5+'%':'')+(r.ambush?' 🔥':''),'#f5c674');
+    if(d.web?.length){
+      node(src,'b','联网检索来源 · 博查');
+      const ul=node(src,'ul');
+      for(const w of d.web){
+        const li=node(ul,'li'), meta=[w.date,w.site].filter(Boolean).join(' · ');
+        let url;
+        try{url=new URL(w.url)}catch{}
+        if(url && ['https:','http:'].includes(url.protocol)){
+          const a=node(li,'a',w.title||url.hostname);
+          a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';
+        }else li.append(w.title||'无可核对链接');
+        if(meta)node(li,'span',' （'+meta+'）');
+      }
+    }
+    if(d.news?.length){
+      node(src,'b','相关新闻 · 财联社电报');
+      const ul=node(src,'ul');
+      for(const n of d.news)node(ul,'li',n);
+    }
     $('ml-disclaimer').textContent='⚠️ '+(d.disclaimer||'')+(d.cached?'（已缓存·当日一次）':'');
     if(d.date){ const s=String(d.date).replace(/-/g,''); $('ml-date').textContent='数据日 '+(s.length===8?s.replace(/(\d{4})(\d{2})(\d{2})/,'$1-$2-$3'):s); }
     $('ml-loading').style.display='none'; $('ml-content').style.display='block';
