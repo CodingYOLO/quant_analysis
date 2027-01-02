@@ -1,0 +1,23 @@
+--- a/app/web/templates/chat.html
++++ b/app/web/templates/chat.html
+@@ -372,4 +372,20 @@
+   }).observe($('msgs'), {childList:true});
+   chat.resume().then(() => {
++    // Only prepare an editable question. Never pass a free-form prompt or send on navigation.
++    const q=new URLSearchParams(location.hash.slice(1));
++    const day=q.get('day'), sector=q.get('sector'), code=q.get('stock');
++    const kind=({industry:'行业',concept:'概念'})[q.get('kind')];
++    if(typeof kind==='string' && sector && /^[\p{L}\p{N} .+&（）()·_\/%、↑↓=\-]{1,40}$/u.test(sector)
++        && /^[0-9]{8}$/.test(day||'') && (!code||/^[0-9]{6}\.(SH|SZ|BJ)$/.test(code))
++        && !manual && !box.value){
++      const scope=kind+'「'+sector+'」'+(code?'，重点核查 '+code:'');
++      fill(['板块复核','', '请按 '+day+' 已收盘归档研究'+scope+'。先核对日期、来源、样本与可用工具。'+
++        '结合大盘收涨比例，比较板块内部扩散、MA20广度和资金前两日、中两日、末日的日均变化，区分流出收窄与转正。'+
++        (code?'再独立检查这只股票的短线股性、前收支撑、实际触带与缩量收回、上方压力和资金反证。':
++              '识别题材成分重叠与少数活跃股拉动，区分单日修复和趋势延续。')+
++        '给出下一交易日要观察的条件、反证与判断失效条件。缺档明确指出，不补用其他日期或猜测资金身份。']);
++      window.history.replaceState(null,'',location.pathname+location.search);
++      return;
++    }
+     if (!manual && !box.value && $('msgs').querySelector('.intro')) expand(true);
+   });

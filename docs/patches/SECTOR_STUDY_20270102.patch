@@ -1,0 +1,10 @@
+--- a/app/web/main.py
++++ b/app/web/main.py
+@@ -1185,4 +1185,7 @@
+     if not settings.web_password:
+         raise HTTPException(403, "板块全景需要主站登录")
++    if "study" in request.query_params:
++        from app.web.sector_study import response
++        return response(settings.cache_dir, request.query_params)
+     from app.web.sector_desk import desk
+     result = desk(settings.cache_dir, date)

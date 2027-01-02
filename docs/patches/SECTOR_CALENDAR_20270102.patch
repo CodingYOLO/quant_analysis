@@ -1,0 +1,192 @@
+--- a/app/strategy/tail_archive.py
++++ b/app/strategy/tail_archive.py
+@@ -27,5 +27,7 @@
+ import tempfile
+ import time
++from datetime import datetime, timedelta
+ from pathlib import Path
++from zoneinfo import ZoneInfo
+
+ logger = logging.getLogger(__name__)
+@@ -48,12 +50,52 @@
+
+
++_BJ = ZoneInfo("Asia/Shanghai")
++
++
++def _calendar_root():
++    from app.config import get_settings
++    return get_settings().cache_dir
++
++
++def _open_session(day: str) -> bool | None:
++    """Only trust an existing calendar. Do not contact providers from the scanner."""
++    from app.strategy.trade_calendar import cached_trading_day
++    from mcp_server.factor_screen_preview import cached_session
++    from mcp_server.closed_research import _version
++    import pyarrow.parquet as pq
++
++    date = datetime.strptime(day, "%Y%m%d").replace(hour=16, tzinfo=_BJ)
++    if date.weekday() >= 5:
++        return False
++    root = _calendar_root()
++    known = {x for x in (cached_trading_day(day), cached_session(root, date)[0]) if x is not None}
++    # A daily v45 calendar may be the only partition left for a historical session.
++    for span in (530, 57):
++        p = root/"tushare_trade_cal"/f"{date-timedelta(days=span):%Y%m%d}_{day}.parquet"
++        if not p.exists():
++            continue
++        before = _version(p, 2 << 20)
++        with pq.ParquetFile(p) as pf:
++            if pf.metadata.num_rows != span+1 or pf.num_row_groups > 16:
++                return None
++            rows = pf.read(columns=["cal_date","is_open"], use_threads=False).to_pylist()
++        flags = [r["is_open"] for r in rows if str(r["cal_date"]) == day]
++        if len(flags) != 1 or flags[0] not in (0, 1) or _version(p, 2 << 20) != before:
++            return None
++        known.add(bool(flags[0]))
++    return known.pop() if len(known) == 1 else None
++
++
+ def tick(now: float | None = None) -> None:
+     """扫描线程每 ~30s 调用。按时段分派：记基准 → 缓存看板 → 收盘归档。全程不抛异常。"""
+     try:
+         t = now or time.time()
+-        lt = time.localtime(t)
+-        if lt.tm_wday >= 5:                              # 周末直接 no-op(节假日靠快照空自然跳过)
++        local = datetime.fromtimestamp(t, _BJ)
++        hm = local.strftime("%H%M")
++        if local.weekday() >= 5 or not any(start <= hm < end for start,end in (_BASE_WIN,_BOARD_WIN,_SAVE_WIN)):
+             return
+-        hm = time.strftime("%H%M", lt)
++        day = local.strftime("%Y%m%d")
++        if _DONE_DATE == day or _open_session(day) is not True:
++            return
+         if _BASE_WIN[0] <= hm < _BASE_WIN[1]:
+             _ensure_baseline(t)
+@@ -75,5 +117,5 @@
+ def _ensure_baseline(t: float) -> None:
+     """当日首个 14:25+ tick 捕获基准并落盘；重启后优先从盘上恢复（幂等）。"""
+-    today = time.strftime("%Y%m%d", time.localtime(t))
++    today = datetime.fromtimestamp(t, _BJ).strftime("%Y%m%d")
+     if _BASE["date"] == today and _BASE["data"]:
+         return
+@@ -86,5 +128,5 @@
+     if not rows:
+         return
+-    at = time.strftime("%H:%M:%S", time.localtime(t))
++    at = datetime.fromtimestamp(t, _BJ).strftime("%H:%M:%S")
+     _BASE.update(date=today, at=at, data=_baseline_of(rows))
+     f.write_text(json.dumps({"at": at, "data": _BASE["data"]}, ensure_ascii=False))
+@@ -110,6 +152,6 @@
+     if b and b.get("count"):
+         # 只保留指数缓存和诊断计数。旧看板的广度、榜单、自选均不进入收盘快照。
+-        _LAST_BOARD.update(date=time.strftime("%Y%m%d", time.localtime(t)),
+-                           at=time.strftime("%H:%M:%S", time.localtime(t)),
++        _LAST_BOARD.update(date=datetime.fromtimestamp(t, _BJ).strftime("%Y%m%d"),
++                           at=datetime.fromtimestamp(t, _BJ).strftime("%H:%M:%S"),
+                            board={"count": b["count"], "indices": b.get("indices", [])})
+
+@@ -120,5 +162,5 @@
+     from app.strategy import realtime_hub as hub
+
+-    today = time.strftime("%Y%m%d", time.localtime(t))
++    today = datetime.fromtimestamp(t, _BJ).strftime("%Y%m%d")
+     if _DONE_DATE == today:
+         return
+@@ -136,5 +178,5 @@
+     stamp = status["updated_at"]
+     if (status["count"] < _MIN_STOCKS or not 0 <= t - stamp <= 300
+-            or time.strftime("%Y%m%d%H", time.localtime(stamp)) != today + "15"):
++            or datetime.fromtimestamp(stamp, _BJ).strftime("%Y%m%d%H") != today + "15"):
+         return
+     # read_l1 在锁内复制映射，全推和补价都替换整行。复制前后有更新则等下一次自然 tick。
+@@ -150,5 +192,5 @@
+     base, base_at = (_BASE["data"], _BASE["at"]) if _BASE["date"] == today else ({}, "")
+     tail = _tail_rows(rows, base, today, base_at, imap)
+-    doc = dict(date=today, saved_at=time.strftime("%H:%M:%S", time.localtime(t)), board=board,
++    doc = dict(date=today, saved_at=datetime.fromtimestamp(t, _BJ).strftime("%H:%M:%S"), board=board,
+                index_board_at=_LAST_BOARD["at"] if indices else None)
+     _publish_pair(pq, board_path, tail, doc)
+@@ -282,11 +324,23 @@
+     """最近一份归档看板（/api/realtime/replay 用）。无归档返回 {ok:False}。"""
+     try:
+-        files = sorted(_dir().glob("board_*.json"))
+-        if not files:
+-            return {"ok": False, "msg": "暂无归档（首个交易日15:02后生成）"}
+-        doc = json.loads(files[-1].read_text())
+-        return {"ok": True, "date": doc.get("date", ""), "saved_at": doc.get("saved_at", ""),
+-                "is_today": doc.get("date") == time.strftime("%Y%m%d"),
+-                "board": doc.get("board")}
++        now = datetime.now(_BJ)
++        for path in sorted(_dir().glob("board_*.json"), reverse=True)[:32]:
++            match = re.fullmatch(r"board_([0-9]{8})\.json", path.name)
++            if not match or path.is_symlink():
++                continue
++            day = match[1]
++            if day+"150000" > now.strftime("%Y%m%d%H%M%S"):
++                continue
++            try:
++                if _open_session(day) is not True or path.stat().st_size > (1 << 20):
++                    continue
++                doc = json.loads(path.read_text())
++                if doc.get("date") != day or not isinstance(doc.get("board"),dict) or not doc["board"] or doc["board"].get("ok") is False:
++                    continue
++            except (ValueError, TypeError, OSError, KeyError, AttributeError):
++                continue
++            return {"ok": True, "date": day, "saved_at": doc.get("saved_at", ""),
++                    "is_today": day == now.strftime("%Y%m%d"), "board": doc["board"]}
++        return {"ok": False, "msg": "暂无可核对交易日的收盘回放"}
+     except Exception as e:                               # noqa: BLE001
+         logger.warning("[尾盘归档] 回放读取失败: %s", e)
+--- a/tests/test_tail_archive.py
++++ b/tests/test_tail_archive.py
+@@ -38,4 +38,12 @@
+
+
++def _calendar(root, day, flag, span=57):
++    folder = root / "tushare_trade_cal"
++    folder.mkdir(parents=True, exist_ok=True)
++    dates = pd.date_range(end=day, periods=span+1).strftime("%Y%m%d")
++    pd.DataFrame(dict(cal_date=dates, is_open=[0]*span+[flag])).to_parquet(
++        folder/f"{dates[0]}_{day}.parquet", index=False)
++
++
+ @pytest.fixture()
+ def _arch(tmp_path, monkeypatch):
+@@ -43,4 +51,8 @@
+     from app.strategy import db, follow_radar, market_volume, realtime_hub as hub
+
++    calendar = tmp_path.parent / (tmp_path.name + "-calendar")
++    monkeypatch.setattr(TA, "_calendar_root", lambda: calendar)
++    _calendar(calendar, "20260824", 1)
++    _calendar(calendar, "20260820", 1)
+     snap = MarketSnapshot()
+     snap.update_many(_ROWS_CLOSE)
+@@ -258,2 +270,26 @@
+     assert not TA._DONE_DATE
+     assert sorted(p.read_bytes() for p in _arch.iterdir()) == ([] if case=="second_link" else [b"prior"])
++
++
++def test_holiday_does_not_capture_or_replace_valid_replay(_arch, monkeypatch):
++    _calendar(TA._calendar_root(), "20260824", 0)
++    for day in ("20260820", "20260824"):
++        (_arch / f"board_{day}.json").write_text(json.dumps(dict(date=day, board=dict(ok=True))))
++    before = {p.name:p.read_bytes() for p in _arch.iterdir()}
++    for fn in ("_ensure_baseline","_refresh_last_board","_archive_once"):
++        monkeypatch.setattr(TA, fn, lambda t: pytest.fail("holiday should never reach a writer"))
++    for hhmm in ("1426", "1451", "1503"):
++        TA.tick(_ts(hhmm))
++    assert TA.load_replay()["date"] == "20260820"
++    assert before == {p.name:p.read_bytes() for p in _arch.iterdir()}
++
++
++def test_calendar_unknown_conflict_and_same_day_revision(_arch, monkeypatch):
++    root = TA._calendar_root()
++    assert TA._open_session("20260825") is None
++    _calendar(root,"20260824",0,530)
++    assert TA._open_session("20260824") is None
++    _calendar(root,"20260824",1,530)
++    assert TA._open_session("20260824") is True
++    (_arch / "board_20260824.json").write_text(json.dumps(dict(date="20260820", board=dict(ok=True))))
++    assert not TA.load_replay()["ok"]

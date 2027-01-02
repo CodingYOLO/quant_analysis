@@ -174,6 +174,9 @@ def overlay(tmp_path):
     if 'def sector_desk_page(' not in src.read_text():
         subprocess.run(['git','apply',str(ROOT/'docs/patches/SECTOR_DESK_20270101.patch')],
                        check=True,cwd=tmp_path)
+    if 'from app.web.sector_study import response' not in src.read_text():
+        subprocess.run(['git','apply',str(ROOT/'docs/patches/SECTOR_STUDY_20270102.patch')],
+                       check=True,cwd=tmp_path)
     return src.read_text(), Jinja2Templates(directory=str(tpl))
 
 
@@ -189,9 +192,11 @@ def test_login_render_and_executable_js(tmp_path,monkeypatch):
     exec(compile(ast.Module(body=[route],type_ignores=[]),'sector_desk_route','exec'),scope)
     client=TestClient(app)
     assert client.get('/sector-desk').status_code==401
+    assert client.get('/sector-desk?study=concept').status_code==401
     app.dependency_overrides[auth]=lambda:'test'
     assert client.get('/sector-desk').status_code==403
     settings.web_password='local-test'
+    assert client.get('/sector-desk?study=industry').status_code==422
     r=client.get('/sector-desk?date=not-a-day')
     assert '校验未通过' in r.text and 'id="sd-data"' not in r.text
     data = dict(day=DAY,rows=[row([1]*5,name='</script><script>bad()')],market=None,updated={},
@@ -224,7 +229,8 @@ def browser_fixture(tmp_path):
             stocks = [dict(code='示例A',name='样本甲',pct=3.5,net=1.2),
                       dict(code='示例B',name='样本乙',pct=-1.2,net=-.7)]
             demo.append(row(path,name=name,state=None,up=4 if i==4 else 6,kind=kind,
-                            stocks=stocks,heat=80-i,delta=-1,ai=75))
+                            stocks=stocks,heat=80-i,delta=-1,ai=75,pool='a'*24,
+                            relative=1.5,pressure=1,phase='主升观察' if i==0 else '等待确认',pace=[sum(path[:2])/2,sum(path[2:4])/2,path[-1]],paired=10))
     data = dict(rows=demo, updated={}, checked='界面测试', day=DAY,
                 dates=['20261225','20261228','20261229','20261230',DAY],market=dict(n=100,up=50))
     html = templates.env.get_template('sector_desk.html').render(

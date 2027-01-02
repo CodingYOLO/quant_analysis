@@ -1,0 +1,211 @@
+--- a/app/web/templates/demons.html
++++ b/app/web/templates/demons.html
+@@ -40,28 +40,32 @@
+ </style>
+
+-<h1>🐉 板块股性档案 <span style="font-size:12px;color:#8b93a7;font-weight:400">每个板块最能涨/最易连板的票 · 旗手=板块情绪温度计 · 点行展开详情</span></h1>
+-
+-<div class="dm-note">
+-  ⚠️ <b style="color:#e0a030">用途边界（先读这个）</b>：这页是<b>温度计和熟悉度工具，不是买入清单</b>。
+-  ① 主线判断后先看旗手状态——旗手涨停=板块情绪确认、旗手趴窝=主线存疑；
+-  ② 盯住这一百来只股性票深看，胜过五千只浅扫；
+-  ③ <b style="color:#f6465d">接力妖股是负期望</b>——游资接力因子 IC -0.07（全系统最稳定的负值），
+-  启动档案是描述性归档、未验证预测力。数据每日随因子表更新。
+-</div>
++<h1>🐉 板块股性档案 <span style="font-size:12px;color:#8b93a7;font-weight:400">每个板块最能涨/最易连板的票 · 旗手仅代表活跃样本 · 点行展开详情</span></h1>
++
++<div class="dm-note">先辨别旗手独涨还是同伴跟涨，再核实回调股的承接。涨幅按当前可用时点展示，回调、资金与股性均按档案日。活跃样本无法代表全行业，档案资金为入档样本的估算，历史活跃度不能预测收益。</div>
++<style>
++#dm-review{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:10px;margin:10px 0 16px}
++#dm-review article{min-width:0;color:#c5d3ee;font-size:13px;line-height:1.7;border:1px solid #324263;background:#151c30;border-radius:10px;padding:12px}
++#dm-review b{display:block;color:#f5f8ff;font-size:15px}
++#dm-review a{color:#9abaff;text-decoration:underline}
++#dm-review .dm-check{color:#89d9cb}#dm-review .dm-warn{color:#f2bfa3}
++.dm-bar{flex-wrap:wrap}
++</style>
+
+ <div class="dm-bar">
+   <input id="dm-search" placeholder="🔍 搜板块/股票名…">
+   <span class="neu" style="font-size:11.5px">排序：</span>
+-  <button class="dm-sort on" data-k="today">🔥 今日最强</button>
++  <button class="dm-sort on" data-k="today">活跃样本涨幅</button>
+   <button class="dm-sort" data-k="heat">📈 近期最热(60日)</button>
+   <button class="dm-sort" data-k="promote">🪜 旗手晋级率</button>
+   <button class="dm-sort" id="dm-watch" style="border-color:#5a4a1a;color:#f6c343"
+-          title="只看有'👀回调关注'的板块：股性票近5日回调但没破MA20·且板块当日主力净流入>0。⚠️状态描述非买入信号——本站五次回测证明埋伏类无超额；破MA20标记即消失(=放弃观察)">👀 回调+资金关注</button>
++          title="只看有'👀回调关注'的板块：股性票近5日回调但没破MA20·且档案样本净额>0。⚠️状态描述非买入信号——本站五次回测证明埋伏类无超额；破MA20标记即消失(=放弃观察)">👀 回调+资金关注</button>
+   <span id="dm-live" class="neu" style="font-size:11.5px"></span>
+   <span id="dm-meta" class="neu" style="font-size:11.5px;margin-left:auto"></span>
+ </div>
+
++<div class="neu" id="dm-context"></div>
++<div id="dm-review"></div>
+ <div class="dm-wrap"><table class="dm-m">
+-  <thead><tr><th>板块</th><th>今日强度</th><th>近期热度</th><th>🐉旗手</th><th>旗手今日</th><th>首板/晋级率</th><th>板块资金</th><th>👀关注</th><th></th></tr></thead>
++  <thead><tr><th>板块</th><th>样本均涨</th><th>近期热度</th><th>🐉旗手</th><th>旗手涨幅</th><th>首板/晋级率</th><th>档案样本净额</th><th>👀关注</th><th></th></tr></thead>
+   <tbody id="dm-body"><tr><td colspan="7" class="neu">⏳ 加载中（新交易日首次约1-3分钟·会顺带建当日因子表）…</td></tr></tbody>
+ </table></div>
+@@ -92,18 +96,22 @@
+ }
+
+-// 今日强度 = 板块Top5当日涨幅均值——"哪个板块今天人气在动"的直接读数
++// 样本均涨 = 板块Top5当日涨幅均值——"哪个板块今天人气在动"的直接读数
+ function todayStrength(s){
+   const v = s.stocks.map(x=>x.pct_chg).filter(x=>x!=null);
+-  return v.length ? v.reduce((a,b)=>a+b,0)/v.length : -999;
+-}
+-function promoteRate(s){ const a=s.flagship.archive||{}; return a.promote_rate!=null?a.promote_rate:-1; }
++  return v.length && v.length===s.stocks.length ? v.reduce((a,b)=>a+b,0)/v.length : -999;
++}
++function archiveRate(a){
++  // 旧档案的分母含还没有次日结果的首板，隐藏该比率。
++  return (a.recent||[]).some(r=>r.next_lu==null) ? null : a.promote_rate;
++}
++function promoteRate(s){ return archiveRate(s.flagship.archive||{})??-1; }
+
+ function detailHtml(s){
+   const fl = s.flagship, a = fl.archive || {};
+   const arc = a.n_first
+-    ? ('近一年首板 <b>'+a.n_first+'</b> 次 · 次日晋级率 <b>'+a.promote_rate+'%</b>'
++    ? ('近一年首板 <b>'+a.n_first+'</b> 次 · 次日晋级率 <b>'+(archiveRate(a)==null?'待核':archiveRate(a)+'%')+'</b>'
+        + (a.vr20_median ? ' · 首板日中位量比 <b>'+a.vr20_median+'</b>' : '')
+        + (a.recent && a.recent.length ? '<br>最近首板：' + a.recent.slice(0,3).map(r =>
+-           r.date.slice(4,6)+'/'+r.date.slice(6,8)+'(量比'+r.vr20+(r.next_lu?'·次日板':'·次日断')+')').join(' · ') : ''))
++           r.date.slice(4,6)+'/'+r.date.slice(6,8)+'(量比'+r.vr20+(r.next_lu==null?'·次日待核':r.next_lu?'·次日板':'·次日断')+')').join(' · ') : ''))
+     : (a.n_first === 0 ? '近一年无首板记录' : '档案暂缺');
+   const rows = s.stocks.map((x,i)=>'<tr><td>'+(i===0?'🐉 ':'')+stk(x.code,x.name)
+@@ -115,21 +123,75 @@
+     + '<td>'+x.youzi_days+'</td><td>'+(x.act_rank?('#'+x.act_rank):'—')+'</td>'
+     + '<td>'+(x.circ_yi||'—')+'</td><td>'+pct(x.pct_chg)+'</td></tr>').join('');
+-  return '<div class="dm-flag">🐉 旗手 <b>'+stk(fl.code, fl.name)+'</b> 今日 '+pct(fl.pct_chg)
++  return '<div class="dm-flag">🐉 旗手 <b>'+stk(fl.code, fl.name)+'</b> 涨幅 '+pct(fl.pct_chg)
+     + '<div class="dm-arc">'+arc+'</div></div>'
+     + '<table class="dm-t"><thead><tr><th>股票</th>'
+     + '<th title="近3日涨跌在它自己近一年分布的位置(0冷100热·每票自己的尺子)。≤10超跌区·≥90超涨区(回测:追超涨T+20 -1.3%)。股性活跃+自己节奏的冷端=波段观察组合">🌡温度</th>'
+     + '<th>股性</th><th>60日板</th><th>连板</th>'
+-    + '<th>游资</th><th>人气</th><th>流通亿</th><th>今日</th></tr></thead><tbody>'+rows+'</tbody></table>';
+-}
+-
++    + '<th>游资</th><th>人气</th><th>流通亿</th><th>涨幅</th></tr></thead><tbody>'+rows+'</tbody></table>';
++}
++
++const dmOrigin=new URLSearchParams(location.search);
++let exactIndustry=dmOrigin.get('industry')||'', liveQuotes=null;
++document.getElementById('dm-search').value=exactIndustry;
++
++function snapshotSector(s){
++  if(!liveQuotes) return s;
++  const update=x=>({...x,pct_chg:liveQuotes[x.ts_code]??null});
++  return {...s, stocks:s.stocks.map(update), flagship:update(s.flagship)};
++}
++function reviewSectors(secs){
++  const root=document.getElementById('dm-review'), hint=document.getElementById('dm-context');
++  const from=dmOrigin.get('from_day');
++  const cross=exactIndustry && from && from!==DM.date;
++  hint.textContent=(exactIndustry?'按行业同名定位，分类可能不同。'+(cross?'来自其他交易日，禁止合并。':''):'')+
++    (exactIndustry&&!secs.length?'无同名档案或被筛选隐藏，清空搜索后重新选择。':
++      '按当前排序优先展示有回调记录的行业，最多三组。观察条件按 '+DM.date+' 档案，需另查成交量。');
++  const picked=secs.filter(s=>s.watch?.length);
++  const pool=picked.length?picked:secs;
++  const cards=[];
++  const add=(a,text,cls='')=>{const e=document.createElement('div');e.textContent=text;e.className=cls;a.append(e);};
++  for(const s of pool.slice(0,3)){
++    const a=document.createElement('article'), b=document.createElement('b');
++    const others=s.stocks.filter(x=>x.ts_code!==s.flagship.ts_code);
++    const known=others.filter(x=>Number.isFinite(x.pct_chg));
++    const up=known.filter(x=>x.pct_chg>0).length;
++    const flag=s.flagship.pct_chg;
++    const state=known.length!==others.length||!known.length||flag==null?'样本不足':
++      flag>0?(up*2>known.length?'旗手与多数同伴同涨':up?'跟涨分化':'旗手独涨'):
++      (up*2>known.length?'同伴走强，旗手未跟':'未形成共振');
++    b.textContent=s.industry+' · '+state;a.append(b);
++    add(a,'旗手 '+s.flagship.name+' '+(flag==null?'缺报价':flag+'%')+(known.length?' · 其余上涨 '+up+'/'+known.length:' · 无可对照涨幅')+
++        (known.length<others.length?'，缺 '+(others.length-known.length)+' 只':''));
++    add(a,s.watch?.length?'五日回调且守住 MA20 · '+s.watch.join('、'):'无符合回调和资金条件的入档股');
++    add(a,s.watch?.length?'待核 · 回踩量低于前五日均量，收回支撑后同伴是否跟涨':'待核 · 先找守住 MA20 的回调股，再检查样本净额和风险标签','dm-check');
++    add(a,'失效 · 收盘失守 MA20 或档案净额转为非正','dm-warn');
++    const link=document.createElement('a');link.textContent='股票学习（另选行业）';
++    link.href='/learn';
++    a.append(link);
++    const risks=s.stocks.filter(x=>x.mines?.length);
++    if(risks.length) add(a,'先核风险 · '+risks.slice(0,3).map(x=>x.name+' '+x.mines.join('、')).join(' / '),'dm-warn');
++    if(/^\d{8}$/.test(DM.date)){
++      const desk=document.createElement('a');
++      desk.href='/sector-desk?'+new URLSearchParams({date:DM.date,industry:s.industry,from_day:DM.date});
++      desk.textContent='同日行业与回踩核对 →';
++      desk.style.marginLeft='12px';
++      a.append(desk);
++    }
++    cards.push(a);
++  }
++  // 轮询不改变正在使用的链接焦点。
++  if(root.contains(document.activeElement)) return;
++  root.replaceChildren(...cards);
++}
+ function render(){
+   const body = document.getElementById('dm-body');
+   if(!DM || !DM.ok){ body.innerHTML = '<tr><td colspan="7" style="color:#f6465d">加载失败：'+((DM&&DM.error)||'未知')+'</td></tr>'; return; }
+   const f = document.getElementById('dm-search').value.trim();
+-  let secs = DM.sectors.filter(s => !f || s.industry.includes(f) || s.stocks.some(x=>x.name.includes(f)));
++  let secs = DM.sectors.map(snapshotSector).filter(s => exactIndustry ? s.industry===exactIndustry : !f || s.industry.includes(f) || s.stocks.some(x=>x.name.includes(f)));
+   if (ONLY_WATCH) secs = secs.filter(s => (s.watch || []).length);
+   const key = SORT==='today' ? todayStrength : (SORT==='heat' ? (s=>s.heat) : promoteRate);
+   secs = [...secs].sort((a,b)=>key(b)-key(a));
+   document.getElementById('dm-meta').textContent = '📅 '+DM.date+' · '+secs.length+'/'+DM.n_sectors+' 板块';
++  reviewSectors(secs);
+   body.innerHTML = secs.map(s=>{
+     const ts = todayStrength(s), a = s.flagship.archive || {};
+@@ -139,10 +201,10 @@
+       + '<td><span class="dm-ind">'+s.industry+hot+'</span></td>'
+       + '<td>'+pct(ts>-900?Math.round(ts*100)/100:null)+'</td>'
+-      + '<td>'+s.heat+'</td>'
++      + '<td>'+(s.heat??'—')+'</td>'
+       + '<td class="dm-flagname">'+s.flagship.name+'</td>'
+       + '<td>'+pct(s.flagship.pct_chg)+'</td>'
+-      + '<td class="neu">'+(a.n_first!=null?(a.n_first+'次/'+(a.promote_rate!=null?a.promote_rate+'%':'—')):'—')+'</td>'
++      + '<td class="neu">'+(a.n_first!=null?(a.n_first+'次/'+(archiveRate(a)!=null?archiveRate(a)+'%':'待核')):'—')+'</td>'
+       + '<td>'+(s.fund_in!=null?('<span class="'+(s.fund_in>0?'up':'down')+'">'+(s.fund_in>0?'+':'')+s.fund_in+'亿</span>'):'—')+'</td>'
+-      + '<td>'+((s.watch||[]).length?('<span style="color:#f6c343" title="回调未破MA20+板块资金流入·状态描述非信号">👀'+s.watch.join('、')+'</span>'):'<span class="neu">—</span>')+'</td>'
++      + '<td>'+((s.watch||[]).length?('<span style="color:#f6c343" title="回调未破MA20+档案样本净额为正·状态描述非信号">👀'+s.watch.join('、')+'</span>'):'<span class="neu">—</span>')+'</td>'
+       + '<td>'+(open?'▲':'▼')+'</td></tr>'
+       + (open ? '<tr class="dm-detail"><td colspan="9">'+detailHtml(s)+'</td></tr>' : '');
+@@ -174,28 +236,16 @@
+ loadProfiles();
+
+-// ── 盘中实时涨幅：全推快照(2秒级)覆盖日档案的收盘涨幅 → "今日最强"排序变为实时 ──
+-let _lastLive = '';
++// 盘中报价独立保留。断流时恢复未被覆盖的档案，缺报价不拿历史值参与均涨。
++let lastSignature='';
+ async function pollLive(){
+-  try {
+-    const j = await (await fetch('/api/demons/live')).json();
+-    const el = document.getElementById('dm-live');
+-    if (j.ok && j.live && DM && DM.ok) {
+-      el.innerHTML = '<span style="color:#2ebd85">●</span> 实时 ' + new Date().toTimeString().slice(0,8);
+-      const sig = JSON.stringify(j.pct);
+-      if (sig !== _lastLive) {              // 涨幅没变就不重排——避免5秒一次的无谓滚动跳动
+-        _lastLive = sig;
+-        DM.sectors.forEach(s => {
+-          s.stocks.forEach(x => { if (j.pct[x.ts_code] != null) x.pct_chg = j.pct[x.ts_code]; });
+-          if (j.pct[s.flagship.ts_code] != null) s.flagship.pct_chg = j.pct[s.flagship.ts_code];
+-        });
+-        render();
+-      }
+-    } else {
+-      el.innerHTML = '<span class="neu">○ 休市·显示最近收盘数据</span>';
+-    }
+-  } catch(e) { /* 网络抖动静默·下轮再试 */ }
+-  setTimeout(pollLive, 5000);
+-}
+-document.getElementById('dm-search').addEventListener('input', render);
++  let j=null;
++  try { j=await (await fetch('/api/demons/live')).json(); } catch(e) { /* 回落到档案 */ }
++  liveQuotes=j?.ok&&j.live&&j.pct ? j.pct : null;
++  document.getElementById('dm-live').textContent=liveQuotes?'● 快照涨幅 · 逐股时刻未核，缺项不排名，资金与回踩沿用档案':'○ 无实时报价 · 档案涨幅 '+DM.date;
++  const sig=JSON.stringify(liveQuotes);
++  if(sig!==lastSignature){lastSignature=sig; render();}
++  setTimeout(pollLive,5000);
++}
++document.getElementById('dm-search').addEventListener('input', ()=>{exactIndustry='';render();});
+ document.querySelectorAll('.dm-sort[data-k]').forEach(b => b.addEventListener('click', ()=>{
+   document.querySelectorAll('.dm-sort[data-k]').forEach(x=>x.classList.remove('on'));

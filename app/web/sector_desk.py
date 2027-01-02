@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import hashlib
 import math
 import re
 import sqlite3
@@ -173,6 +174,10 @@ def _factors(a, prices):
             if code in prices and brief._number(close, .001) and abs(close-prices[code][0]) < .005}
 
 
+def _pool_id(matched, prices):
+    return hashlib.sha256(repr([(c, prices[c]) for c in sorted(matched)]).encode()).hexdigest()[:24]
+
+
 def _participation(row, codes, prices, factors, names, flows, kind):
     matched = codes.intersection(prices)
     n = len(matched)
@@ -180,6 +185,15 @@ def _participation(row, codes, prices, factors, names, flows, kind):
     if n < 5 or n < .9*len(codes):
         return
     row["up"] = sum(prices[c][1] > 0 for c in matched)
+    row["pool"] = _pool_id(matched, prices)
+    row["equal_pct"] = math.fsum(prices[c][1] for c in matched)/n
+    # Same paired denominator for both boards. The concept vendor's net is a different series.
+    paired = matched.intersection(flows)
+    row["paired"] = len(paired)
+    if len(paired) >= max(5, .9*len(codes)):
+        from app.strategy.sector_metrics import _safe_div
+        row["pressure"] = _safe_div(math.fsum(flows[c] for c in paired),
+                                    math.fsum(prices[c][2] for c in paired)/100000)
     # High turnover representatives, never a stock recommendation or top performer claim.
     row["stocks"] = [dict(code=c, name=names.get(c), pct=prices[c][1], net=flows.get(c))
                      for c in sorted(matched, key=lambda x: (-prices[x][2], x))[:2]]
@@ -213,7 +227,20 @@ def _context(a, boards):
             mapping = _optional(research.members, a, list(board), default={})
         for name, row in board.items():
             _participation(row, mapping.get(name, set()), prices, factors, names, flows, kind)
-    return dict(up=sum(x[1] > 0 for x in prices.values()), n=len(prices))
+        if kind == "concept":
+            # Compare the most active themes only, keeping all membership sets on the server.
+            top = sorted((n for n, r in board.items() if r.get("pool") and not r.get("broad") and r.get("path") and r["path"][-1]>=.005),
+                         key=lambda n: (-board[n]["path"][-1], n))[:10]
+            groups = {n: mapping[n].intersection(prices) for n in top}
+            for name, members in groups.items():
+                for other, peers in groups.items():
+                    if name == other:
+                        continue
+                    shared = len(members & peers)
+                    if shared*2 >= min(len(members),len(peers)):
+                        board[name].setdefault("overlap", []).append([other, shared, len(peers)])
+    return dict(up=sum(x[1] > 0 for x in prices.values()), n=len(prices),
+                equal_pct=math.fsum(x[1] for x in prices.values())/len(prices))
 
 
 def _heat(a, boards):
@@ -239,6 +266,7 @@ def _heat(a, boards):
 def _classify(row, market):
     """Decision aid, not an alpha score. No promotion on missing samples."""
     path = row.pop("path")
+    row["history"] = path
     last = path[-1]
     trail = path[-5:]
     prior = research.net(trail[:-1], 4)
@@ -283,6 +311,47 @@ def _classify(row, market):
     return "等扩散"
 
 
+def _phase(r, market):
+    """Close-only hypotheses. Net flows and participation are separate observations."""
+    if r.get("broad") or not market or r.get("up") is None or r.get("approx"):
+        return "待核"
+    r["relative"] = r["equal_pct"]-market["equal_pct"]
+    if min(r["matched"],r["reported"]) < .9*max(r["matched"],r["reported"]):
+        return "待核"
+    trail = r["flow"]
+    if None in trail or r["ma"][1] is None:
+        return "待核"
+    a, b = math.fsum(trail[:2])/2, math.fsum(trail[2:4])/2
+    last = trail[-1]
+    r["pace"] = [a,b,last]
+    r["accel"] = b-a
+    gross = math.fsum(x for x in trail if x>0)
+    r["balance"] = round(100*math.fsum(trail)/gross, 2) if gross >= .005 else None
+    spreading = r["up"]*2 > r["matched"] and r["relative"] > 0
+    healthy = r["ma"][1] > 50
+    if r.get("state") == "顶背离" or (last>=.005 and (r.get("pressure") or 0)<0):
+        return "分歧"
+    if last <= -.005:
+        if r["equal_pct"]>0 or r["prior"]>0:
+            return "分歧"
+        if r["five"]<0 and not healthy and r["relative"]<0:
+            return "退潮"
+    if last >= .005 and r["five"] >= .005:
+        if r.get("pressure") is None:
+            return "待核"
+        if spreading and a<0 and b>0 and healthy and r["equal_pct"]>0:
+            return "再启动观察"
+        if r["tag"] == "优先复核" and spreading and r["equal_pct"]>0:
+            if a>0 and b>a and last>b:
+                return "加速"
+            return "主升观察"
+        if abs(r["equal_pct"])<1 and r["positive"]>=3 and r["prior"]>0:
+            return "潜伏观察"
+        if spreading and r["equal_pct"]>0 and a<=0:
+            return "启动观察"
+    return "分歧" if r["tag"]=="价资分歧" else "等待确认"
+
+
 def _build(root, now, requested):
     days, versions = _sessions(root, now, requested)
     a = research.Archive(root, now, days)
@@ -295,6 +364,7 @@ def _build(root, now, requested):
         for name, row in sorted(board.items()):
             row.update(name=name, kind=kind)
             row["tag"] = _classify(row, market)
+            row["phase"] = _phase(row, market)
             rows.append(row)
     if heat is not None and _optional(brief._stamp, root/"theme_heat.db") != heat:
         heat = None
@@ -308,7 +378,7 @@ def _build(root, now, requested):
                for path, stamp in a.versions.items() if path.stem.startswith(a.day)}
     if heat:
         updated["heat"] = datetime.fromtimestamp(heat[3]/1e9, research.SHANGHAI).strftime("%m-%d %H:%M")
-    return dict(day=a.day, dates=days[-5:], market=market, rows=rows, updated=updated,
+    return dict(day=a.day, dates=days[-5:], history_days=days[-20:], market=market, rows=rows, updated=updated,
                 checked=now.strftime("%Y-%m-%d %H:%M:%S"))
 
 
