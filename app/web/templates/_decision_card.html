@@ -1,0 +1,78 @@
+{# Closed data only. Isolated from stock360's AI, saved reports and sharing. #}
+<style>
+.dc{background:#151c2b;border:1px solid #303d55;border-radius:15px;color:#eff3ff;text-align:left;padding:20px;margin:12px 0 20px;font:14px/1.65 -apple-system,"PingFang SC",sans-serif;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.dc .dc-top{display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px;justify-content:space-between}
+.dc strong{font-size:19px}.dc .dc-title{color:#ffd09a;font-size:15px}.dc small{display:block;font-size:12px;color:#a9b6ce}
+.dc .dc-numbers{margin:14px 0;display:grid;grid-template-columns:repeat(3,1fr);gap:10px;border-block:1px solid #2a364c;padding:12px 0}
+.dc b{font-weight:600}.dc .dc-numbers b{font-size:16px}.dc p{margin:7px 0}.dc p b{color:#a7c7ff;margin-right:9px}
+.dc .dc-foot{padding-top:10px;border-top:1px solid #2a364c;margin-top:12px}.dc details{margin-top:12px}.dc summary{cursor:pointer;color:#a7c7ff}
+@media(max-width:600px){.dc{padding:14px}.dc .dc-numbers{grid-template-columns:repeat(2,1fr)}.dc .dc-numbers b{font-size:14px}}
+</style>
+<script>
+(()=>{
+  const number=(n,unit='',digits=2)=>Number.isFinite(n)?n.toFixed(digits)+unit:'未核实';
+  const band=a=>a?.length===2?a.map(n=>number(n)).join(' – '):'缺少区间';
+  const add=(el,tag,text,cls='')=>{
+    const node=document.createElement(tag);node.textContent=text;node.className=cls;el.append(node);return node;
+  };
+  function line(el,k,v){
+    const p=add(el,'p','');add(p,'b',k);p.append(v);
+  }
+  function render(el,r){
+    el.replaceChildren();
+    add(el,'small','收盘决策卡　'+r.day+' · '+(r.latest?'最近收盘':'历史复算')+(r.technical_gap?' · 复权结构待核':' · 前复权'));
+    const top=add(el,'div','','dc-top');
+    add(top,'strong',(r.name||r.code)+'　'+number(r.close,' 元'));
+    add(top,'b',r.state,'dc-title');
+    add(el,'p',r.why);
+    const n=add(el,'div','','dc-numbers');
+    for(const [label,val] of [
+      ['前收支撑带（元）',band(r.support)],['前收压力带（元）',band(r.resistance)],
+      ['静态空间比',number(r.space.ratio,' 倍')],
+      ['到支撑下沿',number(r.space.down,'%')],['到压力下沿',number(r.space.up,'%')],
+      ['当日量 / 前五日均量',number(r.volume,' 倍')]]){
+      const item=add(n,'div','');add(item,'small',label);add(item,'b',val);
+    }
+    line(el,'下一步',r.confirm);
+    if(r.guard!=null) line(el,'失效条件',r.close<r.guard?'已跌破 '+number(r.guard,' 元',3)+'，原支撑待重建。':
+      '收盘低于 '+number(r.guard,' 元',3)+' 时，重新评估该支撑假设。');
+    else line(el,'失效条件','缺少可核对的支撑边界，不推算价格。');
+    line(el,'资金', '大单净额估算（亿）　当日 '+number(r.net)+'　近 5 日 '+number(r.net5)+'　近 20 日 '+number(r.net20));
+    const notes=[];
+    if(r.net5==null) notes.push('五日大单缺档，无法核对资金背离');
+    if(r.net5<0) notes.push('近五日大单合计净流出');
+    if(r.net<0&&r.net5>0) notes.push('当日资金与五日方向相反');
+    if(r.ma20!=null&&r.close<r.ma20) notes.push('收盘低于 MA20');
+    if(r.space.ratio!=null&&r.space.ratio<1) notes.push('上方空间小于到支撑下沿的距离');
+    if(r.volume==null) notes.push('成交量不可比或缺档');
+    if(r.winner==null) notes.push('筹码口径待核');
+    line(el,'反向证据',notes.join('。')||'已核对项目暂无额外冲突。公告与事件风险需另查。');
+    const d=add(el,'details','');add(d,'summary','查看形态、筹码和计算依据');
+    for(const ref of r.refs||[]) line(d,ref.mode,ref.test+' · '+ref.why+' · '+number(ref.level,' 元',3));
+    line(d,'MA20',number(r.ma20,' 元',3)+'　近 5 日 '+number(r.ret5,'%'));
+    line(d,'筹码估算','平均成本 '+number(r.cost,' 元')+'，P85 '+number(r.p85,' 元')+'，获利比例 '+number(r.winner,'%'));
+    if(r.missing?.length) line(d,'缺项',r.missing.join('、'));
+    add(d,'small','前一交易日已知价格结构，按所选收盘日前复权。空间比为至压力下沿的涨幅除以至支撑下沿的跌幅，缺位或跌破支撑时不算。重叠窗口不相加，筹码分位不代表实际抛单。');
+    add(el,'small','站内 TuShare 日线、复权因子、大单与超大单、筹码 · 连续配对 '+(r.bars||'不足')+' 日 · 最新文件 '+r.updated.slice(0,19).replace('T',' ')+' 北京时间','dc-foot');
+  }
+  const requests=new WeakMap();
+  window.closeStudy=async(el,symbol,day='',version='')=>{
+    if(!el)return;
+    requests.get(el)?.abort();
+    const controller=new AbortController();requests.set(el,controller);
+    el.hidden=false;el.className='dc';el.textContent='正在核对收盘和关键位…';
+    try{
+      const q=new URLSearchParams({view:'card',symbol,date:day,version});
+      const response=await fetch('/api/decision?'+q,{signal:controller.signal,cache:'no-store'});
+      const r=await response.json();
+      if(requests.get(el)!==controller)return;
+      if(!response.ok||r.error||(day&&r.day!==day))throw new Error(r.error||'请刷新后重新核对交易日');
+      render(el,r);
+    }catch(e){
+      if(requests.get(el)!==controller)return;
+      el.textContent='决策卡暂不可用。'+(e.message?.includes('请')?e.message:'请核对登录、证券代码及收盘资料。');
+      const b=add(el,'button','重新核对');b.type='button';b.onclick=()=>window.closeStudy(el,symbol,day,version);
+    }
+  };
+})();
+</script>

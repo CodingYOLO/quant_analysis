@@ -1,0 +1,37 @@
+// Browser layout and interaction fixture only. No personal records or actual quotes.
+const day='20010101';
+const fixture={day,checked:'示例',latest:true,market:{n:100,up:58},change:-5.4,turnover:13000,
+  heading:'上涨过半，成交偏低',note:'成交额低于此前五日均值。留意板块走强时，跟涨家数能否继续增加。',
+  series:[48,51,23,72,66,58].map(up=>({up,n:100})),dates:['20001225'],boards:{industry:100,concept:200},
+  picks:['先进制造','科技硬件','特色材料'].map((name,i)=>({name:name+'（示例）',kind:i===1?'concept':'industry',phase:['启动观察','主升观察','加速'][i],up:12-i,matched:16,positive:5-i,five:12.3+i,relative:1.2+i,pool:'demo'}))};
+const item=i=>({code:'示例'+i,name:'样本'+('甲乙丙丁戊己庚辛壬癸'[i%10]),industry:'示例行业',pct:i%2?1.4:-.2,close:12.1+i,volume:.55,net5:i%2?-2.19:.84,ref:{mode:'趋势回踩',test:'缩量收回'}});
+const views=[];
+window.fetch=async url=>{
+  const p=new URL(url,'https://example.invalid').searchParams,v=p.get('view');views.push(v);
+  let r;
+  if(v==='risks')r={day,alerts:1,unknown:1,items:[{state:'留意',name:'专属示例',why:'单元测试'},{state:'资料不足'}]};
+  if(v==='overview')r=fixture;
+  if(v==='scan')r={day,kind:p.get('kind')||'market',history:271,eligible:98,pool:100,mapped:102,total:13,updated:'示例',page:+p.get('page'),size:12,revision:'abc',version:'demo',items:Array.from({length:p.get('page')==='1'?1:12},(_,i)=>item(i+12*p.get('page')))};
+  if(v==='card')r={day,...item(1),state:'缩量收回',why:'示例',confirm:'继续观察',space:{up:2,down:1,ratio:2},updated:'示例',name:'<b>示例</b>',support:[10,11],resistance:[13,14]};
+  if(!r)throw Error('unexpected route');
+  return {ok:true,json:async()=>r};
+};
+window.addEventListener('load',()=>setTimeout(async()=>{
+  const q=s=>document.querySelector(s),test=(x,m)=>{if(!x)throw Error(m)},pause=()=>new Promise(resolve=>setTimeout(resolve,40));
+  const fits=()=>test(document.documentElement.scrollWidth<=innerWidth,'overflow '+document.documentElement.scrollWidth);
+  try{
+    test(views.join()==='risks,overview,scan','order '+views.join());fits();
+    test(document.querySelectorAll('.item').length===5,'first five');
+    test(!q('#risk').innerText.includes('专属示例'),'privacy');
+    if(!window.frameElement){q('#asof').textContent='布局示例 · 非真实金融数据';return}
+    q('#risk summary').click();fits();
+    q('#pager button').click();test(document.querySelectorAll('.item').length===12,'expand');
+    q('#pager button').click();await pause();test(q('.item').textContent.includes('示例12'),'page 2');
+    q('.item').click();await pause();test(q('#review').open&&q('.dc strong').textContent.includes('<b>')&&!q('.dc strong b'),'card text');fits();
+    q('#dismiss').click();q('.direction button').click();await pause();test(q('#scope').textContent==='先进制造（示例）','scope');
+    q('#actions button').click();await pause();test(q('#scope').textContent==='全市场','reset');
+    q('#modes button:nth-child(2)').click();await pause();test(q('#modes button:nth-child(2)').ariaPressed==='true','mode');
+    q('#tools').click();fits();q('#tools').click();
+    document.body.dataset.result='OK'+innerWidth;
+  }catch(e){document.body.dataset.result=e.message}
+},180));

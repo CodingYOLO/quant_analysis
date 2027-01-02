@@ -6,6 +6,7 @@ import math
 import re
 import time
 
+import numpy as np
 import pandas as pd
 from fastapi.responses import JSONResponse
 
@@ -25,6 +26,10 @@ def _chan(code, raw, adj, now):
     days = raw.trade_date.tolist()
     study = desk_chan.daily_study(raw.assign(ts_code=code), adj.assign(ts_code=code), days, as_of=now)
     cutoff = int(datetime.strptime(days[-5], "%Y%m%d").replace(tzinfo=research.SHANGHAI).timestamp())
+    return _recent_notice(study, cutoff)
+
+
+def _recent_notice(study, cutoff):
     for size in ("segment", "stroke"):
         events = study[size]["notices"]
         for e in reversed(events):
@@ -40,15 +45,76 @@ def _chan(code, raw, adj, now):
 def _pullback(frame, level, *, band=None):
     """Touch yesterday's level with the actual daily range. A gap above isn't a test."""
     last = frame.iloc[-1]
+    return _touch(last.low, last.high, last.close, level, band)
+
+
+def _touch(low, high, close, level, band=None):
     lo, hi = band if band else (level*.99, level*1.01)
-    same = last.low<=hi and last.high>=lo
-    if last.close<lo:
+    same = low<=hi and high>=lo
+    if close<lo:
         return "结构失守"
     if not same:
         return "尚未回踩"
-    if last.close<level:
+    if close<level:
         return "回踩待收回"
     return "已收回"
+
+
+def _patterns(days, close, low, high, ma, crossed, pct, market_pct, net, net5):
+    """Shared scalar rules on an uninterrupted adjusted suffix, before any pagination."""
+    hits, missing, refs = [], [], []
+
+    def hit(title, level, why):
+        hits.append(title)
+        refs.append(dict(mode=title, level=float(level), why=why,
+                         test=_touch(low[-1], high[-1], close[-1], level)))
+
+    if len(close)<271:
+        missing.append("年线金叉")
+    elif crossed is not None:
+        i = len(close)-2-crossed
+        intervening = low[i+1:-1] <= 1.01*ma[5][i:-2]
+        if (not intervening.any() and close[-2]>ma[5][-2]
+                and np.all((ma[5][i:]-ma[250][i:]).round(10)>0)):
+            hit("年线金叉", ma[5][-2], days[i]+" 上穿后首测前日 MA5")
+    if len(close)<61:
+        missing.append("趋势回踩")
+    elif (ma[5][-2]>ma[10][-2]>ma[20][-2]>ma[60][-2]
+          and ma[20][-2]>ma[20][-6] and close[-2]>ma[5][-2]):
+        choice = 10 if low[-1] <= ma[10][-2]*1.01 else 5
+        hit("趋势回踩", ma[choice][-2], f"前日均线多头 · 前日 MA{choice}")
+    if len(close)<31:
+        missing.append("平台突破")
+    else:
+        for i in range(len(close)-2,len(close)-12,-1):
+            cap = high[i-20:i].max()
+            if close[i]>cap and cap/low[i-20:i].min()<=1.15 and close[i:-1].min()>=cap*.99:
+                hit("平台突破",cap,days[i]+" 突破此前20日箱顶")
+                break
+    if net5 is None or net is None:
+        missing.append("资金潜伏")
+    elif net5>0 and net>0 and abs(100*(close[-1]/close[-6]-1))<3:
+        hits.append("资金潜伏")
+    if market_pct<0 and pct>=0 and close[-1]>ma[20][-1]:
+        hits.append("相对抗跌")
+    return hits, missing, refs
+
+
+def _chan_ref(chan):
+    return dict(mode="二买三买",level=chan["guard"],test="结构候选",guard=chan["guard"],
+                why=chan["day"]+" 日线"+chan["level"]+chan["label"]+"候选边界")
+
+
+def _grade(refs, support, vol, nonnegative):
+    for ref in refs:
+        # Chan guard is a strict invalidation level, not an artificial 1% band.
+        if ref["mode"]=="二买三买":
+            ref.update(test="结构候选",guard=ref["level"])
+            continue
+        ref["guard"]=support[0] if ref["mode"]=="前收支撑" else ref["level"]*.99
+        if ref["test"]=="已收回":
+            ref["test"]=("缩量收回" if vol is not None and vol<.8 and nonnegative
+                         else "收回待确认")
 
 
 def _technical(code, records, days, now, pct, market_pct, net, net5, net20):
@@ -62,71 +128,30 @@ def _technical(code, records, days, now, pct, market_pct, net, net5, net20):
     ma = {n:close.rolling(n).mean() for n in (5,10,20,60,250)}
     # Volume changes around corporate actions are not directly comparable.
     vol = float(last.vol/frame.vol.iloc[-6:-1].mean()) if adj.adj_factor.tail(6).nunique()==1 else None
-    hits, missing, refs = [], [], []
-    def hit(title, level=None, why=None):
-        hits.append(title)
-        if level is not None:
-            refs.append(dict(mode=title,level=float(level),test=_pullback(frame,level),why=why))
-    if len(frame)>=271:
-        # Identify the cross using only data through yesterday. The test level
-        # is frozen at the previous close, never today's closing average.
-        cross = _cross(frame.iloc[:-1], 20)
-        if cross.get("上穿日"):
-            i = len(frame)-2-cross["距今交易日"]
-            intervening = frame.low.iloc[i+1:-1] <= 1.01*ma[5].shift().iloc[i+1:-1]
-            if (not intervening.any() and close.iloc[-2]>ma[5].iloc[-2]
-                    and ((ma[5]-ma[250]).iloc[i:].round(10)>0).all()):
-                hit("年线金叉",ma[5].iloc[-2],cross["上穿日"]+" 上穿后首测前日 MA5")
-    else:
-        missing.append("年线金叉")
-    if len(frame)>=61:
-        if (ma[5].iloc[-2]>ma[10].iloc[-2]>ma[20].iloc[-2]>ma[60].iloc[-2]
-                and ma[20].iloc[-2]>ma[20].iloc[-6] and close.iloc[-2]>ma[5].iloc[-2]):
-            choice = 10 if last.low <= ma[10].iloc[-2]*1.01 else 5
-            hit("趋势回踩",ma[choice].iloc[-2],f"前日均线多头 · 前日 MA{choice}")
-    else:
-        missing.append("趋势回踩")
-    if len(frame)>=31:
-        for i in range(len(frame)-2,len(frame)-12,-1):
-            box = frame.iloc[i-20:i]
-            cap = box.high.max()
-            if (cap/box.low.min()<=1.15 and close[i]>cap
-                    and close.iloc[i:-1].min()>=cap*.99):
-                hit("平台突破",cap,raw.trade_date[i]+" 突破此前20日箱顶")
-                break
-    else:
-        missing.append("平台突破")
+    cross = _cross(frame.iloc[:-1], 20) if len(frame)>=271 else {}
+    hits, missing, refs = _patterns(
+        raw.trade_date.tolist(), close.to_numpy(), frame.low.to_numpy(), frame.high.to_numpy(),
+        {n:x.to_numpy() for n,x in ma.items()}, cross.get("距今交易日") if cross.get("上穿日") else None,
+        pct, market_pct, net, net5)
     if len(frame)>=60:
         try:
             chan = _chan(code,raw.tail(90).reset_index(drop=True),adj.tail(90).reset_index(drop=True),now)
             if chan:
-                hit("二买三买",chan["guard"],chan["day"]+" 日线"+chan["level"]+chan["label"]+"候选边界")
+                pos = sum(t in hits for t in ("年线金叉","趋势回踩","平台突破"))
+                hits.insert(pos,"二买三买")
+                refs.append(_chan_ref(chan))
         except sd.BAD:
             missing.append("二买三买")
     else:
         missing.append("二买三买")
     ret5 = 100*(last.close/close.iloc[-6]-1)
-    if net5 is None or net is None:
-        missing.append("资金潜伏")
-    elif net5>0 and net>0 and abs(ret5)<3:
-        hit("资金潜伏")
-    if market_pct<0 and pct>=0 and last.close>ma[20].iloc[-1]:
-        hit("相对抗跌")
     levels = build_key_levels(frame.iloc[:-1].copy()) or {}
     zone = levels.get("entry_zone")
     support = [zone["low"],zone["high"]] if zone else None
     resistance = next(([b["low"],b["high"]] for b in levels.get("resistance",[]) if b["high"]>=last.close),None)
     if support and not refs:
         refs.append(dict(mode="前收支撑",level=support[1],why="前收支撑带上沿",test=_pullback(frame,support[1],band=support)))
-    for ref in refs:
-        # Chan guard is a strict invalidation level, not an artificial 1% band.
-        if ref["mode"]=="二买三买":
-            ref.update(test="结构候选",guard=ref["level"])
-            continue
-        ref["guard"]=support[0] if ref["mode"]=="前收支撑" else ref["level"]*.99
-        if ref["test"]=="已收回":
-            ref["test"]=("缩量收回" if vol is not None and vol<.8 and last.close>=last.open
-                         else "收回待确认")
+    _grade(refs, support, vol, last.close>=last.open)
     return dict(code=code, bars=len(raw), close=float(last.close), pct=pct, net=net, net5=net5,
                 net20=net20, ret5=ret5, volume=vol, support=support, resistance=resistance,
                 ma20=float(ma[20].iloc[-1]), hits=hits, missing=missing, refs=refs,

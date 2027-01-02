@@ -1,0 +1,50 @@
+--- a/app/web/templates/stock360.html
++++ b/app/web/templates/stock360.html
+@@ -100,4 +100,8 @@
+ </div>
+
++{% if not share_mode %}
++{% include "_decision_card.html" %}
++<div id="stock-evidence" hidden></div>
++{% endif %}
+ <div id="result" style="display:none">
+   <div id="cap-head" style="margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid #2d3052">
+@@ -174,4 +178,5 @@
+ function go(){
+   const code=$('code').value.trim(); if(!code||busy) return;
++  if(window.closeStudy) window.closeStudy(document.getElementById('stock-evidence'),code);
+   busy=true; $('go').disabled=true; _lastCode=code; _lastName=code; _lastSector='';
+   $('hint').style.display='none'; $('result').style.display='block'; setReportTitle();
+--- a/tests/test_portfolio.py
++++ b/tests/test_portfolio.py
+@@ -6,4 +6,6 @@
+
+ from __future__ import annotations
++
++from datetime import date, timedelta
+
+ import app.strategy.portfolio as P
+@@ -56,10 +58,11 @@
+     _, f2 = P._health(_row(events={"holder_trade": {"de_count": 2, "in_count": 0}}))
+     assert any("减持" in f["text"] for f in f2)
++    today = date.today()
+     _, f3 = P._health(_row(events={"block": {"premium_avg": -4.0, "count": 1, "amount_yi": 0.5,
+-                                     "latest_raw": "20260827", "latest_date": "近日"}}))
++                                     "latest_raw": today.strftime("%Y%m%d"), "latest_date": "近日"}}))
+     assert any("大宗" in f["text"] and "最近" in f["text"] for f in f3), "文案必须带时效"
+     # ⭐时效门：旧大宗(40天前)不亮灯——20260827亨通7/21旧大宗被AI读成当日出货事件
+     _, f3o = P._health(_row(events={"block": {"premium_avg": -4.0, "count": 1, "amount_yi": 0.5,
+-                                      "latest_raw": "20260718", "latest_date": "旧"}}))
++                                      "latest_raw": (today - timedelta(days=40)).strftime("%Y%m%d"), "latest_date": "旧"}}))
+     assert not any("大宗" in f["text"] for f in f3o)
+     # 远期/小比例解禁不触发
+@@ -101,2 +104,9 @@
+ if __name__ == "__main__":
+     _run_all()
++
++
++def test_block_recency_boundary():
++    today = date.today()
++    for days, expected in [(30, True), (31, False)]:
++        stamp = (today - timedelta(days=days)).strftime("%Y%m%d")
++        assert P._within_days(stamp, 30) is expected

@@ -1,0 +1,40 @@
+--- a/app/web/main.py
++++ b/app/web/main.py
+@@ -267,8 +267,22 @@
+ # ──────────────────────────────────────────────
+
++@app.get("/api/decision")
++def decision_data(request: Request, _user: str = Depends(require_auth)):
++    settings = get_settings()
++    if not settings.web_password:
++        raise HTTPException(403, "仅限个人主站")
++    from app.web.decision import response
++    return response(settings.cache_dir, request.query_params)
++
++
+ @app.get("/", response_class=HTMLResponse)
+ async def index(request: Request, _user: str = Depends(require_auth)):
+     """报告中心：按类型分组展示（选股/盘前/盘中/盘后），各组内按时间倒序。"""
+     settings = get_settings()
++    if settings.web_password and request.query_params.get("reports") != "1":
++        return templates.TemplateResponse(
++            request=request, name="decision.html",
++            context={"page": "decision", "home_title": "收盘决策"},
++            headers={"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex"})
+     files = sorted(
+         Path(settings.report_dir).glob("*.md"),
+--- a/app/web/templates/base.html
++++ b/app/web/templates/base.html
+@@ -128,4 +128,5 @@
+     <div class="navrow">
+       <span class="rowlabel">盘面</span>
++      <a href="/">决策首页</a>
+       <a href="/macro" {% if page=='macro' %}class="active"{% endif %}>🌐 宏观传导</a>
+       <a href="/leadind" {% if page=='leadind' %}class="active"{% endif %}>🧭 领先指标</a>
+@@ -168,5 +169,5 @@
+       <a href="/tstock" {% if page=='tstock' %}class="active"{% endif %}>🎯 熟票筛选</a>
+       <a href="/hold" {% if page=='hold' %}class="active"{% endif %}>🤚 拿得住</a>
+-      <a href="/" {% if page=='index' %}class="active"{% endif %}>📂 报告中心</a>
++      <a href="/?reports=1" {% if page=='index' %}class="active"{% endif %}>📂 报告中心</a>
+       <a href="/chat" {% if page=='chat' %}class="active"{% endif %}>🤖 AI投研</a>
+       <a href="/plan" {% if page=='plan' %}class="active"{% endif %}>📝 交易计划</a>

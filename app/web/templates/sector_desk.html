@@ -530,6 +530,8 @@
     const bar=add(box,'div','','inline');
     const node=add(box,'div');
     if(r.pool){
+      const all=add(bar,'a','筛选整个板块 ↗');
+      all.href='/?'+new URLSearchParams({kind:r.kind,name:r.name,date:day,pool:r.pool})+'#screen';
       const show=button(bar,'筛选板块内个股',()=>{
         if(node.dataset.loaded){
           node.hidden=!node.hidden;
