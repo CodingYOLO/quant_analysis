@@ -1,0 +1,207 @@
+--- a/app/web/templates/base.html
++++ b/app/web/templates/base.html
+@@ -182,6 +182,84 @@
+     {% endif %}
+   </style>
+     {% endif %}
++  {% if not share_mode and page != 'share_login' %}
++  <style id="as-font-styles" media="screen">
++    html[data-as-font="comfort"] { --as-nav:17px; --as-step:2px; --as-floor:14px }
++    html[data-as-font="large"] { --as-nav:18px; --as-step:4px; --as-floor:16px }
++    html[data-as-font="largest"] { --as-nav:20px; --as-step:6px; --as-floor:18px }
++    body > nav .navrow > a {transition-property:background-color,color,border-color}
++    #as-font { position:relative; align-self:flex-start; flex:none; z-index:10005; margin:0; padding:0; border:0;
++      color:#e5edff; background:none; text-align:left; font:15px/1.5 -apple-system,"PingFang SC",sans-serif }
++    #as-font summary, #as-font button { cursor:pointer; font:inherit; color:inherit; border:1px solid #435581;
++      background:#202b45; border-radius:9px; padding:7px 10px; min-height:38px; white-space:nowrap }
++    #as-font summary { display:flex; align-items:center; gap:7px; list-style:none; font-weight:600 }
++    #as-font summary::-webkit-details-marker { display:none }
++    #as-font summary b { font-size:18px; color:#a7c9ff; letter-spacing:-.5px }
++    #as-font[open] summary,#as-font summary:hover,#as-font button:hover { border-color:#8caeff }
++    #as-font :focus-visible { outline:2px solid #bbd9ff; outline-offset:3px }
++    #as-font .as-menu { position:absolute; top:calc(100% + 8px); right:0; width:min(354px,calc(100vw - 24px));
++      max-height:65vh; overflow:auto; padding:17px; border:1px solid #425373; border-radius:14px;
++      background:#151e30; box-shadow:0 16px 48px #03071085 }
++    #as-font .as-heading { display:flex; justify-content:space-between; align-items:center; font-size:18px }
++    #as-font #as-close { padding:0 8px; min-height:30px; background:none; border:0; color:#c1cfe5; font-size:22px }
++    #as-font .as-choices { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin:13px 0 }
++    #as-font .as-choices button { padding:7px 2px; font-size:16px; min-width:0 }
++    #as-font button[aria-pressed="true"] { color:#0b1c36; background:#a9cdff; border-color:#a9cdff; font-weight:650 }
++    #as-font .as-example { font-size:calc(16px + var(--as-step,0px)); line-height:1.65; color:#f3f6ff;
++      padding:10px 12px; border-radius:9px; background:#0e1625 }
++    #as-font .as-meta { font-size:max(var(--as-floor,0px),calc(12px + var(--as-step,0px))); color:#bbcae4 }
++    #as-font #as-saved { margin-top:12px; font-size:14px; color:#b7c8e3 }
++    @media(max-width:980px) {
++      body > nav { position:relative }
++      #as-font { position:absolute; right:10px; top:9px }
++      #as-font summary { gap:4px; padding:6px }
++      {% if page == 'decision' %}
++      body > nav { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:3px; align-items:center }
++      body > nav .brand { grid-column:1; grid-row:1; align-self:center; padding-inline:0 }
++      body > nav #expand-nav { position:static; grid-column:2; grid-row:1; font-size:clamp(14px,3vw,17px); padding:6px 3px }
++      body > nav .navgroups { grid-column:1/-1; grid-row:2 }
++      #as-font { position:relative; grid-column:3; grid-row:1; right:auto; top:auto; align-self:center }
++      @media(max-width:400px) { body > nav .brand {font-size:16px} }
++      {% elif page == 'chat' %}
++      @media(max-width:720px) {body > nav .navgroups {margin-right:84px}}
++      @media(min-width:721px) { #as-font {position:relative;top:auto;right:auto}}
++      {% else %}
++      body > nav .navgroups { margin-right:84px }
++      {% endif %}
++    }
++    html[data-as-font] body > nav .navgroups { min-width:0 }
++    html[data-as-font] body > nav .navrow > a { font-size:var(--as-nav); line-height:1.4; padding-inline:5px }
++    html[data-as-font] .cpg #cpg-size::before {content:"基础"}
++    @media(min-width:981px) {
++      html[data-as-font] body > nav .navrow {gap:3px 5px}
++      html[data-as-font] body > nav .navrow > a {padding-block:4px}
++    }
++    html[data-as-font] .container :is(.tile,.mcard,.anomaly-row,.cal-row,.l-cell) { min-width:0; overflow-wrap:anywhere }
++    html[data-as-font] .container .thermo { grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)) }
++    html[data-as-font] .container :is(.cal-note,.tile .sub,.note-line,.rt-note) {color:#b6c2db}
++    html[data-as-font] #liq .l-grid {grid-template-columns:repeat(4,minmax(0,1fr))}
++    html[data-as-font] #liq .l-head {row-gap:10px}
++    html[data-as-font] #liq .l-num {line-height:1.5; margin:6px 0}
++    html[data-as-font] .container :is(.card,.chart-card) {min-width:0}
++    @media(max-width:1150px) {
++      html[data-as-font] #liq .l-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
++      html[data-as-font] #sd .screen {grid-template-columns:minmax(0,1fr)}
++    }
++    @media(max-width:980px) {
++      html[data-as-font] #home .focus {grid-template-columns:minmax(0,1fr)}
++      html[data-as-font] #home .direction {min-width:0}
++      html[data-as-font] .container .cols > .col {min-width:0;flex-basis:100%}
++    }
++    @media(max-width:580px) {
++      html[data-as-font] #liq .l-grid {grid-template-columns:1fr}
++      html[data-as-font] .container select {min-width:0; max-width:100%}
++      html[data-as-font] .container .cal-row {flex-wrap:wrap; gap:4px 10px}
++      html[data-as-font] .container .mac-toolbar {gap:6px}
++      html[data-as-font] .container .mac-toolbar h2 {width:100%}
++    }
++  </style>
++  <style media="print"> #as-font {display:none} </style>
++  {% endif %}
+ </head>
+ <body>
+ {% if not share_mode %}
+@@ -241,6 +319,22 @@
+   {# 策略验证/前向追踪暂从导航隐藏（数据未积累、归因功能已并入个股回测）；路由保留可直达 #}
+   {# <a href="/strategy" {% if page=='strategy' %}class="active"{% endif %}>📊 策略验证</a> #}
+   {# <a href="/tracking" {% if page=='tracking' %}class="active"{% endif %}>前向追踪</a> #}
++  {% if page != 'share_login' %}
++  <details id="as-font" hidden>
++    <summary title="调整全站字号" aria-label="调整全站字号"><b aria-hidden="true">Aa</b><span id="as-label">字号</span></summary>
++    <div class="as-menu">
++      <div class="as-heading"><strong>全站字号</strong><button type="button" id="as-close" aria-label="关闭字号设置">×</button></div>
++      <div class="as-choices" role="group" aria-label="选择全站字号">
++        <button type="button" data-level="original">原版</button>
++        <button type="button" data-level="comfort">舒适</button>
++        <button type="button" data-level="large">大字</button>
++        <button type="button" data-level="largest">特大</button>
++      </div>
++      <div class="as-example">市场广度与资金变化<div class="as-meta">小字预览 · 数据来源与更新时间</div></div>
++      <div id="as-saved" role="status"></div>
++    </div>
++  </details>
++  {% endif %}
+ </nav>
+ {% endif %}
+ <div class="container">
+@@ -325,5 +419,96 @@
+ })();
+ </script>
+ {% endif %}
++  {% if not share_mode and page != 'share_login' %}
++  <script id="as-font-init">
++  (() => {
++    const control = document.getElementById('as-font');
++    if (!control) return;
++    const key = 'astock.site.font.v1';
++    const label = document.getElementById('as-label');
++    const saved = document.getElementById('as-saved');
++    const buttons = [...control.querySelectorAll('button[data-level]')];
++    const root = document.documentElement;
++    const valid = value => buttons.some(b => b.dataset.level === value);
++    function read() {
++      try { return localStorage.getItem(key) } catch { return null }
++    }
++
++    // 只处理本站嵌入样式里的独立字号。继承和相对单位随父级变化，避免每层重复放大。
++    // 遍历规则一次，不扫描行情行或监听每次行情刷新。屏幕变量在打印时回落为零。
++    const sized = value => 'max(var(--as-floor,0px),calc(' + value + ' + var(--as-step,0px)))';
++    function adapt(rules) {
++      for (const rule of rules) {
++        if (rule.type === CSSRule.MEDIA_RULE || rule.type === CSSRule.SUPPORTS_RULE) {
++          adapt(rule.cssRules);
++          continue;
++        }
++        if (rule.type !== CSSRule.STYLE_RULE) continue;
++        const css = rule.style, value = css.fontSize;
++        if (!value) continue;
++        const px = /^([\d.]+)px$/.exec(value);
++        const fixed = px && Number(px[1]) >= 8 && Number(px[1]) <= 36;
++        const token = /^var\(--(data|meta|read|reading|figures|caption)\)$/.test(value);
++        const fluid = /^clamp\(/.test(value) && !/em|%/.test(value);
++        if (fixed || token || fluid)
++          css.setProperty('font-size', sized(value), css.getPropertyPriority('font-size'));
++      }
++    }
++    let installed = false;
++    function install() {
++      if (installed) return;
++      installed = true;
++      for (const node of document.querySelectorAll('style:not(#as-font-styles)')) {
++        if (node.sheet && !node.closest('svg')) adapt(node.sheet.cssRules);
++      }
++      // 模板和异步返回的说明使用行内像素字号。只对带字体声明的 HTML 元素生效。
++      const inline = document.createElement('style');
++      inline.media = 'screen';
++      const rules = [];
++      for (let n = 8; n <= 30; n += .5) {
++        const css = 'font-size:' + sized(n + 'px') + '!important';
++        const selectors = ['', ' '].map(space =>
++          ':where(html[data-as-font] body) [style*="font-size:' + space + n + 'px" i]:not(:where(svg,svg *))');
++        rules.push(selectors.join(',') + '{' + css + '}');
++      }
++      inline.textContent = rules.join('\n');
++      document.head.append(inline);
++    }
++    function apply(value, persist) {
++      const level = valid(value) ? value : 'original';
++      if (level !== 'original') {
++        install();
++        root.dataset.asFont = level;
++      } else {
++        delete root.dataset.asFont;
++      }
++      for (const b of buttons) {
++        const current = b.dataset.level === level;
++        b.setAttribute('aria-pressed', String(current));
++        if (current) label.textContent = level === 'original' ? '字号' : b.textContent;
++      }
++      saved.textContent = '当前浏览器记住选择，跨页面生效。选「原版」可还原。';
++      try {
++        if (persist) localStorage.setItem(key,level);
++        else localStorage.getItem(key);
++      } catch { saved.textContent = '浏览器限制了保存，当前页面仍可调整。' }
++    }
++    function close(focus) {
++      control.open = false;
++      if (focus) control.querySelector('summary').focus();
++    }
++    for (const b of buttons) b.addEventListener('click', () => apply(b.dataset.level, true));
++    document.getElementById('as-close').addEventListener('click', () => close(true));
++    document.addEventListener('click', e => { if (control.open && !control.contains(e.target)) close(false) });
++    document.addEventListener('keydown', e => {
++      if (e.key === 'Escape' && control.open) { e.preventDefault(); close(true) }
++    });
++    window.addEventListener('storage', e => { if (e.key === key || e.key === null) apply(read(), false) });
++    window.addEventListener('pageshow', e => { if (e.persisted) apply(read(), false) });
++    apply(read(), false);
++    control.hidden = false;
++  })();
++  </script>
++  {% endif %}
+ </body>
+ </html>
